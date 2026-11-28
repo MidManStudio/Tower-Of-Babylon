@@ -51,6 +51,7 @@
 #include "lobby/lobby_ui.h"
 #include "lobby/lobby_net.h"
 #include "lobby/session_ui.h"
+#include "lobby/play_hands.h"
 #include "lobby/play_ui.h"
 #include "net/net_session.h"
 #include "net/net_play.h"
@@ -168,6 +169,7 @@ static CharSelect g_charSel;
 static NetSession g_session;                 // a hosted or joined game (net/net_session.h); idle until the lobby starts one
 static NetPlay g_netPlay;                    // walking in it: the fingers' commands and the view (net/net_play.h)
 static bool g_walkBegun;                     // the walk's first frame has built the session's lighting
+static PlayHands g_hands;                    // the player's own fists on a session's screen (lobby/play_hands.h)
 static bool g_netLightingDirty;              // the lights were built for a session's floor: a new run rebuilds solo's
 static float g_leaveArmed;                   // seconds left of a first press of the keyboard's leave
 
@@ -311,6 +313,7 @@ static void NetWalkFrame(void)
     if (dt > MAX_FRAME_DT) dt = MAX_FRAME_DT;
     if (!g_walkBegun) {                                   // the first frame of the walk: the lights of the session's floor
         PlayUI_Begin(&g_session);
+        PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
         g_netLightingDirty = true;
         g_walkBegun = true;
     }
@@ -326,6 +329,7 @@ static void NetWalkFrame(void)
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
+    if (PlayHands_Update(&g_hands, dt, in.fire, me->health.isAlive)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
 
     bool leave = false;
     Vector2 tap = { 0 };
@@ -354,6 +358,10 @@ static void NetWalkFrame(void)
             ViewClip_Apply(&cam, WORLD_NEAR, WORLD_FAR);
             PlayUI_Draw3D(&g_session, &cam, nowMs);
             Highp_FlashlightOff();
+            if (me->health.isAlive) {                         // the hands, over everything else in the 3D view, as in single play
+                const AimFrame aim = Aim_FromCamera(&cam);
+                Viewmodel_Draw(&g_hands.arsenal, &aim, PlayHands_Walk01(PlayerSpeed(me), PLAYER_WALK_SPEED, me->isGrounded), (float)GetTime(), Lighting_AtPoint(me->position));
+            }
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
         PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f);
