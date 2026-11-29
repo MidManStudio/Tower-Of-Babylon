@@ -329,7 +329,13 @@ static void NetWalkFrame(void)
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
-    if (PlayHands_Update(&g_hands, dt, in.fire, me->health.isAlive)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
+    const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
+    if (PlayHands_Update(&g_hands, dt, in.fire, standing)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
+    {
+        static bool prevFire = false;                                                          // the audience: a tap of fire watches the next player
+        if (g_session.client.vit.status == NETV_AUDIENCE && in.fire && !prevFire) NetPlay_SpectateNext(&g_netPlay, &g_session.client);
+        prevFire = in.fire;
+    }
 
     bool leave = false;
     Vector2 tap = { 0 };
@@ -343,7 +349,8 @@ static void NetWalkFrame(void)
     if (g_session.state == NETS_FAILED || g_session.state == NETS_ENDED) { EndNet(true); return; }
 
     Camera3D cam;
-    NetPlay_Camera(&g_netPlay, &g_session.client, &cam);
+    if (g_session.client.vit.status != NETV_AUDIENCE || !NetPlay_SpectateCamera(&g_netPlay, &g_session.client, nowMs, &cam))
+        NetPlay_Camera(&g_netPlay, &g_session.client, &cam);       // the audience see through a teammate's eyes; everyone else through their own
     {
         const float fl = sqrtf((cam.target.x - cam.position.x) * (cam.target.x - cam.position.x) + (cam.target.z - cam.position.z) * (cam.target.z - cam.position.z));
         const float fx = fl > 0.0001f ? (cam.target.x - cam.position.x) / fl : 0.0f, fz = fl > 0.0001f ? (cam.target.z - cam.position.z) / fl : 1.0f;
@@ -358,7 +365,7 @@ static void NetWalkFrame(void)
             ViewClip_Apply(&cam, WORLD_NEAR, WORLD_FAR);
             PlayUI_Draw3D(&g_session, &cam, nowMs);
             Highp_FlashlightOff();
-            if (me->health.isAlive) {                         // the hands, over everything else in the 3D view, as in single play
+            if (standing) {                                   // the hands, over everything else in the 3D view, as in single play (not downed, not in the audience)
                 const AimFrame aim = Aim_FromCamera(&cam);
                 Viewmodel_Draw(&g_hands.arsenal, &aim, PlayHands_Walk01(PlayerSpeed(me), PLAYER_WALK_SPEED, me->isGrounded), (float)GetTime(), Lighting_AtPoint(me->position));
             }
@@ -679,6 +686,7 @@ int main(void)
     FloorGame_Register();             // and floor.mdix, the stair clock's numbers
     Characters_Register();            // and characters.mdix, the roster
     Swarm_Register();                 // and swarm.mdix, the worm swarm
+    Vitals_Register();                // and vitals.mdix, how much a player in a session can take and how they come back
     GameConfig_Init();                // weapon and projectile numbers: the baked copy now, the .mdix files once the wasm is up
     CharSelect_Init(&g_charSel, Characters_Count());
     Lobby_Init(&g_lobby);                          // the game starts on the lobby

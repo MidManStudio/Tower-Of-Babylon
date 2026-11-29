@@ -13,6 +13,7 @@
 #include "../gvex/gvex_world.h"
 #include "../hud/hud.h"
 #include "../input/input.h"
+#include "../net/net_vitals.h"
 #include "../lighting/lighting.h"
 #include "../platform/platform.h"
 #include "../ui/screen_fx.h"
@@ -38,9 +39,21 @@ static Color Lit(Color c, float light)
 }
 
 // One other player: a body, a head and a nose that shows which way they face; as dark as the place they stand in.
-static void DrawFigure(Vector3 feet, float yaw, int id)
+static float g_vitFlash;                    // drawing only: the red flash after the player lost health or extra health, 1 down to 0
+static float g_vitLast = -1.0f;             // and the hp + extra the server last said, to see a loss
+
+// Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
+static void DrawFigure(Vector3 feet, float yaw, int id, bool downed)
 {
-    const Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
+    Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
+    if (downed) {
+        col = (Color){ (unsigned char)(col.r / 2 + 70), (unsigned char)(col.g / 2 + 70), (unsigned char)(col.b / 2 + 70), 255 };
+        const float lx = sinf(yaw), lz = cosf(yaw);
+        const Vector3 a = { feet.x - lx * 0.32f, feet.y + 0.14f, feet.z - lz * 0.32f }, b = { feet.x + lx * 0.28f, feet.y + 0.14f, feet.z + lz * 0.28f };
+        DrawCylinderEx(a, b, 0.16f, 0.14f, 10, col);
+        DrawSphere((Vector3){ b.x + lx * 0.12f, b.y + 0.02f, b.z + lz * 0.12f }, 0.10f, col);
+        return;
+    }
     DrawCylinderEx((Vector3){ feet.x, feet.y + 0.05f, feet.z }, (Vector3){ feet.x, feet.y + 0.50f, feet.z }, 0.17f, 0.15f, 10, col);
     DrawSphere((Vector3){ feet.x, feet.y + 0.62f, feet.z }, 0.10f, col);
     const float fx = sinf(yaw), fz = cosf(yaw);
@@ -98,7 +111,9 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
     for (int id = 0; id < NET_MAX_PLAYERS; ++id) {
         if (id == c->id) continue;
         Vector3 pos; float yaw;
-        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id);
+        const uint8_t flags = NetClient_RemoteFlags(c, (uint8_t)id);
+        if (flags & NET_REM_AUDIENCE) continue;                                                     // out of the match: not in the world any more
+        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0);
     }
     static double lastMs = 0.0;                                          // the screen's frame time, for easing the attack pose
     float dt = (float)((nowMs - lastMs) / 1000.0);
@@ -159,12 +174,48 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         DrawText(k, 790 - MeasureText(k, 12), 44, 12, leaveArmed ? RED : Fade(WHITE, 0.6f));
     }
 
+    // The player's own health, as the server says it (docs/vitals.md). The regular health is never a bar: the screen's red edge and flash show it. The extra health is
+    // a bar only while there is some. Downed, the player sees how long they have and who is healing them; in the audience, whom they are watching.
+    const NetClientVitals *vt = &c->vit;
+    {
+        const float total = (float)vt->hp + (float)vt->extra, frame = GetFrameTime();
+        if (g_vitLast >= 0.0f && total < g_vitLast - 1.0f) g_vitFlash = 1.0f;                       // lost some (regenerating is not a flash)
+        g_vitLast = total;
+        g_vitFlash = g_vitFlash - frame * 4.0f > 0.0f ? g_vitFlash - frame * 4.0f : 0.0f;
+        if (vt->status != NETV_AUDIENCE) ScreenFx_DrawHealthEffects(800, 450, (float)vt->hp / 255.0f, g_vitFlash, (float)GetTime());
+    }
+    if (vt->status == NETV_DOWNED) {
+        const float pulse = 0.7f + 0.3f * sinf((float)GetTime() * 5.0f);
+        DrawRectangle(0, 0, 800, 450, Fade((Color){ 90, 0, 0, 255 }, 0.16f));
+        const char *t1 = "YOU ARE DOWN", *t2 = vt->heal > 0 ? "BEING HEALED" : "BLEEDING OUT: A TEAMMATE CAN HEAL YOU";
+        DrawText(t1, 400 - MeasureText(t1, 30) / 2, 128, 30, Fade(RED, pulse));
+        DrawText(t2, 400 - MeasureText(t2, 12) / 2, 164, 12, Fade(WHITE, 0.9f));
+        DrawRectangle(290, 182, 220, 8, Fade(BLACK, 0.6f));
+        DrawRectangle(291, 183, (int)(218.0f * (float)vt->bleed / 255.0f), 6, ORANGE);
+        if (vt->heal > 0) {
+            DrawRectangle(290, 196, 220, 8, Fade(BLACK, 0.6f));
+            DrawRectangle(291, 197, (int)(218.0f * (float)vt->heal / 255.0f), 6, GREEN);
+        }
+    } else if (vt->status == NETV_AUDIENCE) {
+        DrawRectangle(0, 0, 800, 40, Fade(BLACK, 0.55f));
+        const char *t = "YOU ARE OUT OF THE MATCH: WATCHING YOUR TEAM";
+        const char *t2 = "TAP FIRE TO WATCH SOMEONE ELSE";
+        DrawText(t, 400 - MeasureText(t, 16) / 2, 6, 16, Fade(WHITE, 0.9f));
+        DrawText(t2, 400 - MeasureText(t2, 11) / 2, 25, 11, Fade(WHITE, 0.6f));
+    } else {
+        uint8_t downedId = 0;                                                                       // a teammate on the floor within reach: the prompt to heal
+        if (NetClient_NearestDowned(c, GetTime() * 1000.0, VitalsConfig_Get()->reviveRange, &downedId)) {
+            const char *t = TextFormat("HOLD USE TO HEAL P%d", downedId + 1);
+            DrawText(t, 400 - MeasureText(t, 18) / 2, 300, 18, Fade(GREEN, 0.5f + 0.4f * sinf((float)GetTime() * 6.0f)));
+        }
+    }
+    if (vt->status != NETV_AUDIENCE) HudExtra_Draw((float)vt->extra / 255.0f);
     HudStamina_Draw(p->stamina / PLAYER_STAMINA_MAX, p->exhausted, STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX);      // the same always-on bar the single-player HUD draws
 
 #if TOWER_INPUT_TOUCH
     if (Input_Scheme() == INPUT_SCHEME_TOUCH) {
         HudView hv = { 0 };
-        hv.alive = p->health.isAlive; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
+        hv.alive = p->health.isAlive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
         hv.tooTiredToSlide = p->stamina < STAMINA_SLIDE_COST; hv.tooTiredToDive = p->exhausted || p->stamina < STAMINA_DIVE_COST;

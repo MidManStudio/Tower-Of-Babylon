@@ -102,6 +102,7 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     memcpy(cl->character, h->character, sizeof cl->character);
     NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
     Arsenal_Init(&cl->arsenal);                                                       // hands only: a player starts with nothing else
+    NetVitals_Init(&cl->vit, VitalsConfig_Get());                                      // standing, at full health
     cl->welcomed = true;
     NetMsg m; memset(&m, 0, sizeof m);
     m.kind = NET_MSG_WELCOME;
@@ -191,10 +192,23 @@ static int StepCreatures(NetServer *s, NetMonster *out)
     memset(targets, 0, sizeof targets);
     for (int i = 0; i < NET_MAX_PLAYERS && i < GVEX_MAX_TARGETS; ++i) {
         const NetServerClient *cl = &s->c[i];
-        if (!cl->used || !cl->welcomed || !cl->started) continue;
-        targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, PlayerNoise(&cl->player) };
+        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE) continue;       // the audience is out of the game
+        targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, PlayerNoise(&cl->player), cl->vit.status == NETV_DOWNED };
     }
     GvexWorld_Step(s->gvex, targets, GVEX_MAX_TARGETS, NET_TICK_SECS);
+    // The blows the creatures landed: the extra health takes them first, then the health; a player who is hit is shoved away from the creature (as in single play).
+    GvexHit hits[GVEX_MAX_CREATURES];
+    const int nHits = GvexWorld_Hits(s->gvex, hits, GVEX_MAX_CREATURES);
+    for (int k = 0; k < nHits; ++k) {
+        if (hits[k].target >= NET_MAX_PLAYERS) continue;
+        NetServerClient *cl = &s->c[hits[k].target];
+        if (!cl->used || !cl->welcomed || !cl->started) continue;
+        const NetVitalStatus before = (NetVitalStatus)cl->vit.status;
+        if (!NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage)) continue;
+        if (before != NETV_ALIVE) continue;                                            // a downed player takes the blow that ends them where they lie
+        const float dx = cl->player.position.x - hits[k].fromX, dz = cl->player.position.z - hits[k].fromZ, len = sqrtf(dx * dx + dz * dz);
+        if (len > 0.01f) cl->player.knock = (Vector3){ dx / len * PLAYER_KNOCKBACK_SPEED, 0.0f, dz / len * PLAYER_KNOCKBACK_SPEED };
+    }
     GvexRecord recs[NET_MAX_MONSTERS];
     const int n = GvexWorld_Records(s->gvex, recs, NET_MAX_MONSTERS);
     for (int i = 0; i < n; ++i) {
@@ -232,6 +246,27 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 #endif
 }
 
+// Health comes back, the downed bleed, and a teammate heals: a downed player is being healed while another player who is standing, within the revive range
+// (and a step's height), holds USE. (There are no teams yet: everyone in a session is on the one.)
+static void TickVitals(NetServer *s)
+{
+    const VitalsConfig *vc = VitalsConfig_Get();
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        NetServerClient *cl = &s->c[i];
+        if (!cl->used || !cl->welcomed || !cl->started) continue;
+        bool healed = false;
+        if (cl->vit.status == NETV_DOWNED) {
+            for (int j = 0; j < NET_MAX_PLAYERS && !healed; ++j) {
+                const NetServerClient *o = &s->c[j];
+                if (j == i || !o->used || !o->welcomed || !o->started || o->vit.status != NETV_ALIVE || !(o->buttons & NET_BTN_USEHELD)) continue;
+                const float dx = o->player.position.x - cl->player.position.x, dz = o->player.position.z - cl->player.position.z, dy = o->player.position.y - cl->player.position.y;
+                healed = dx * dx + dz * dz <= vc->reviveRange * vc->reviveRange && fabsf(dy) <= 1.5f;
+            }
+        }
+        NetVitals_Tick(&cl->vit, vc, NET_TICK_SECS, healed);
+    }
+}
+
 void NetServer_Tick(NetServer *s, double nowMs)
 {
     s->nowMs = nowMs;
@@ -252,9 +287,12 @@ void NetServer_Tick(NetServer *s, double nowMs)
             cmd = cl->lastCmd; cmd.moveX = 0; cmd.moveY = 0; cmd.buttons = 0;
             ++cl->ticksNeutral;
         }
+        cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
+        cl->buttons = cmd.buttons;
         NetSim_Step(&cl->player, &cmd, &s->map);
         RunHands(s, cl, &cmd);
     }
+    TickVitals(s);
 #if TOWER_GVEX
     NetMonster mons[NET_MAX_MONSTERS];
     const int nMons = StepCreatures(s, mons);
@@ -275,9 +313,18 @@ void NetServer_Tick(NetServer *s, double nowMs)
         m.kind = NET_MSG_SNAPSHOT;
         m.u.snap.serverTick = T; m.u.snap.started = cl->started ? 1 : 0; m.u.snap.margin = cl->margin;
         NetSim_Capture(&cl->player, &m.u.snap.owner);
+        {
+            const VitalsConfig *vc = VitalsConfig_Get();
+            NetOwnerState *o = &m.u.snap.owner;
+            o->hp = NetVitals_Hp255(&cl->vit, vc); o->extra = NetVitals_Extra255(&cl->vit, vc); o->status = cl->vit.status;
+            o->bleed = NetVitals_Bleed255(&cl->vit, vc); o->heal = NetVitals_Heal255(&cl->vit, vc);
+        }
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
             if (j == i || !s->c[j].used || !s->c[j].welcomed) continue;
-            NetSim_Remote(&s->c[j].player, s->c[j].id, &m.u.snap.remote[m.u.snap.nRemote++]);
+            NetRemote *r = &m.u.snap.remote[m.u.snap.nRemote++];
+            NetSim_Remote(&s->c[j].player, s->c[j].id, r);
+            if (s->c[j].vit.status == NETV_DOWNED) r->flags |= NET_REM_DOWNED;
+            else if (s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;
         }
 #if TOWER_GVEX
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);

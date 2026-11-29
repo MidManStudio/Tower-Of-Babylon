@@ -13,7 +13,7 @@
 // replaced by the next, and the client repeats its last few commands in every Input so that a lost one is rarely missed) and a reliable,
 // ordered channel (Hello, Welcome, Disconnect). Every packet starts with 'T' 'B' and a kind byte. Decoding checks everything (lengths,
 // counts, finite numbers, known flag bits, leftover bytes) and refuses what is wrong; nothing a stranger sends can run off a buffer.
-#define NET_PROTOCOL_VERSION 5             // 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
+#define NET_PROTOCOL_VERSION 6             // 6: the owner state carries the player's health, extra health, status (standing, downed, audience) and the two timers, and the remote flags say who is downed or in the audience (docs/vitals.md); 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
 #define NET_TICK_RATE        30
 #define NET_TICK_SECS        (1.0f / 30.0f)
 #define NET_MAX_PLAYERS      4
@@ -47,10 +47,14 @@ typedef struct {
     float stamina, staminaDelay, slideT, slideSpeed0, slideCooldown, slideDirX, slideDirZ;
     float diveT, diveDirX, diveDirZ, lieStickX, lieStickY;          // the dive, its roll and lying down after it
     uint8_t flags;
+    uint8_t hp, extra;                       // 0 to 255 for 0 to the maximum (vitals.mdix): the health that regenerates, the extra health that does not
+    uint8_t status;                          // 0 standing, 1 downed, 2 audience (NetVitalStatus, net_vitals.h)
+    uint8_t bleed, heal;                     // downed: the bleed-out time left, and the healing a teammate has done, each 0 to 255 for 0 to its full time
 } NetOwnerState;
+#define NET_STATUS_MAX 2                     // a status byte above this is refused
 
 // What others are told about a player: rounded (millimetres, a 65536th of a turn), enough to draw them.
-enum { NET_REM_SPRINTING = 1, NET_REM_SLIDING = 2, NET_REM_GROUNDED = 4 };
+enum { NET_REM_SPRINTING = 1, NET_REM_SLIDING = 2, NET_REM_GROUNDED = 4, NET_REM_DOWNED = 8, NET_REM_AUDIENCE = 16 };   // downed and audience are never both set
 typedef struct { uint8_t id; int32_t px, py, pz; uint16_t yaw; int16_t pitch; uint8_t flags; } NetRemote;
 
 // A creature of the server's world (src/gvex/gvex_world.h, G.V.E.X.): what a client needs to draw it. 19 bytes on the wire.

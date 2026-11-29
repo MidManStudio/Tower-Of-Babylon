@@ -22,8 +22,13 @@ typedef enum { GVEX_KIND_GHOUL = 0, GVEX_KIND_COUNT } GvexKind;                /
 typedef enum { GVEX_STATE_IDLE = 0, GVEX_STATE_CHASE, GVEX_STATE_ATTACK, GVEX_STATE_COUNT } GvexState;
 #define GVEX_GRADES 3               // the Ghoul's mobility grades: 0 slow, 1 medium-velocity, 2 high-velocity runner
 
-// A player the creatures can sense this tick: where, and how far the noise they make carries (PlayerNoise, player.md).
-typedef struct { bool present; float x, y, z, noise; } GvexTarget;
+// A player the creatures can sense this tick: where, and how far the noise they make carries (PlayerNoise, player.md). A DOWNED player (docs/vitals.md) is
+// only picked when nobody standing is present: the creatures go for those on their feet first, and finish the downed only when that is all there is.
+typedef struct { bool present; float x, y, z, noise; bool downed; } GvexTarget;
+
+// A blow a creature landed on a player in the last step: the creature, which target (the index it was given in GvexWorld_Step), how much it does, and where
+// it came from (for the shove). The server applies them (net_server.c); the world knows nothing of health.
+typedef struct { uint16_t creature; uint8_t target; float damage, fromX, fromZ; } GvexHit;
 
 // What the server tells the clients about one creature.
 typedef struct {
@@ -46,6 +51,10 @@ void GvexWorld_Destroy(GvexWorld *w);
 
 // One fixed step: every creature senses the targets and moves. dt is NET_TICK_SECS.
 void GvexWorld_Step(GvexWorld *w, const GvexTarget *targets, int nTargets, float dt);
+
+// The blows the creatures landed in the last GvexWorld_Step (at most one each). A creature in its attack winds up for GVEX_ATTACK_WINDUP seconds and, if
+// its target is still within reach when the windup ends, lands the blow; then it waits GVEX_ATTACK_COOLDOWN before the next windup. Returns how many were written.
+int  GvexWorld_Hits(const GvexWorld *w, GvexHit *out, int max);
 
 int  GvexWorld_Count(const GvexWorld *w);                            // creatures alive
 int  GvexWorld_Records(GvexWorld *w, GvexRecord *out, int max);      // the living, in id order; returns how many were written

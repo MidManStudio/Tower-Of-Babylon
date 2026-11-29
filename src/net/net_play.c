@@ -3,6 +3,7 @@
 // live in docs/net.md, section "net_play.h and net_play.c"
 // ============================================================================
 #include "net_play.h"
+#include "net_vitals.h"
 
 #include <math.h>
 
@@ -11,6 +12,7 @@ void NetPlay_Init(NetPlay *n, float yaw)
     SimCmd_Init(&n->latch);
     InitPlayerController(&n->look, 0.0f, 0.0f);
     n->look.yaw = yaw;
+    n->spectateId = -1;
 }
 
 void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx)
@@ -59,6 +61,27 @@ void NetPlay_Camera(const NetPlay *n, const NetClient *c, Camera3D *out)
     PlayerSyncCamera(&v);
     *out = v.camera;
     out->fovy = PlayerViewFov(&v, 0.0f);
+    if (c->vit.status == NETV_DOWNED) { out->position.y -= 0.9f; out->target.y -= 0.9f; }   // down on the floor: the eye is near it (a drop of 0.9 m from a standing eye)
+}
+
+bool NetPlay_SpectateCamera(NetPlay *n, const NetClient *c, double nowMs, Camera3D *out)
+{
+    if (!NetClient_CanSpectate(c, n->spectateId)) n->spectateId = NetClient_NextSpectatable(c, -1);
+    if (n->spectateId < 0) return false;
+    Vector3 pos; float yaw;
+    if (!NetClient_RemoteView(c, (uint8_t)n->spectateId, nowMs, &pos, &yaw)) return false;
+    PlayerController v = c->player;
+    v.position = pos; v.yaw = yaw; v.pitch = 0.0f;
+    PlayerSyncCamera(&v);
+    *out = v.camera;
+    out->fovy = PlayerViewFov(&v, 0.0f);
+    return true;
+}
+
+void NetPlay_SpectateNext(NetPlay *n, const NetClient *c)
+{
+    const int next = NetClient_NextSpectatable(c, n->spectateId);
+    if (next >= 0) n->spectateId = next;
 }
 
 bool NetPlay_SlideShown(const PlayerController *p) { return p->health.isAlive && (PlayerSprintingForward(p) || p->sliding); }

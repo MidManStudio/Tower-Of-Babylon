@@ -6,9 +6,10 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +19,7 @@
 #include "net/net_client.h"
 #include "net/net_loopback.h"
 #include "net/net_server.h"
+#include "net/net_vitals.h"
 #include "net/net_wire.h"
 #include "weapons/weapons.h"
 
@@ -40,13 +42,16 @@ static GvexRecord g_hist[4096][GVEX_MAX_CREATURES];       // what the server's w
 static int g_histN[4096];
 
 static int g_sprint[2];                                    // set by the test: the client holds forward and sprint (what the player's fingers would do)
+typedef struct { int on, pl, id, towards; float dx, dz, dist; } KeepSpec;
+static KeepSpec g_keep;                                    // see Run: the fists tests keep a player standing at a set distance from a creature
+static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
 static NetCmd Cmd(void *user, uint32_t tick)
 {
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
-    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], 0, (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0)));
+    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], 0, (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0)));
 }
 
 static void World(float latency, float jitter, float loss)
@@ -55,7 +60,9 @@ static void World(float latency, float jitter, float loss)
     memset(g_histN, 0, sizeof g_histN);
     memset(g_sprint, 0, sizeof g_sprint);
     memset(g_fire, 0, sizeof g_fire);
+    memset(g_use, 0, sizeof g_use);
     memset(g_yaw, 0, sizeof g_yaw);
+    memset(&g_keep, 0, sizeof g_keep);
     NetServer_Init(&g_srv, SEED, FLOOR);
     for (int k = 0; k < 2; ++k) {
         NetLoopback_Init(&g_lb[k], 31u + (uint32_t)k);
@@ -79,7 +86,14 @@ static void Step1ms(void)
     }
     for (int k = 0; k < 2; ++k) NetClient_Update(&g_cl[k], g_now, Cmd, &g_sprint[k]);
 }
-static void Run(double ms) { const double end = g_now + ms; while (g_now < end) Step1ms(); }
+// The fists tests keep a player standing a set distance from a creature, at full health, however the creature shoves them (it hurts players now: S2): every 30 ms the
+// player is put back (Keep, below) and their health made full again.
+static void Keep(void);
+static void Run(double ms)
+{
+    const double end = g_now + ms; double nextKeep = g_now;
+    while (g_now < end) { if (g_keep.on && g_now >= nextKeep) { Keep(); nextKeep = g_now + 30.0; } Step1ms(); }
+}
 static void Finish(void) { NetServer_Free(&g_srv); }
 
 // A creature (other than skipId) with clear floor to one side of it, and which side: (dx, dz) points from the creature to where a player can stand.
@@ -116,6 +130,17 @@ static void Stand(int pl, const GvexRecord *c, float dx, float dz, float dist, i
     if (yaw < 0.0f) yaw += 6.28318531f;
     g_yaw[pl] = yaw;
 }
+
+static void Keep(void)
+{
+    GvexRecord c;
+    if (!RecOf(g_keep.id, &c)) return;
+    Stand(g_keep.pl, &c, g_keep.dx, g_keep.dz, g_keep.dist, g_keep.towards);
+    NetVitals *v = &g_srv.c[g_keep.pl].vit;
+    v->hp = VitalsConfig_Get()->maxHealth; v->status = NETV_ALIVE; v->extra = VitalsConfig_Get()->maxExtra;
+}
+static void KillAll(void) { for (int i = 0; i < NET_MAX_MONSTERS; ++i) GvexWorld_Damage(g_srv.gvex, i, 100000.0f); }
+#define KEEP(pl, id, dx, dz, dist, towards) (g_keep = (KeepSpec){ 1, (pl), (id), (towards), (dx), (dz), (dist) })
 
 static const GvexRecord *Hist(uint32_t tick, int id) { if (tick >= 4096) return NULL; for (int i = 0; i < g_histN[tick]; ++i) if (g_hist[tick][i].id == id) return &g_hist[tick][i]; return NULL; }
 static const NetMonsterView *View(const NetMonsterView *v, int n, int id) { for (int i = 0; i < n; ++i) if (v[i].id == id) return &v[i]; return NULL; }
@@ -355,8 +380,10 @@ int main(void)
         GvexRecord c;
         RecOf(id, &c);
         const float maxHp = c.maxHealth;
+        const GvexRecord start = c;
         Check(Arsenal_OwnedCount(&g_srv.c[0].arsenal) == 1 && g_srv.c[0].arsenal.current == WEAPON_HANDS && Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 0 && g_srv.c[1].arsenal.current == WEAPON_HANDS, "a player in a session starts with their hands and nothing else, in hand");
         Stand(0, &c, dx, dz, 1.2f, 1);
+        KEEP(0, id, dx, dz, 1.2f, 1);
         Run(1500.0);
         RecOf(id, &c);
         Check(c.health == maxHp, "a player standing in front of a creature, not firing, does it no harm (1.5 s)");
@@ -371,8 +398,8 @@ int main(void)
             const NetMonsterView *a = View(va, na, id), *b = View(vb, nb, id);
             Check(a && b && fabsf(a->health - c.health / maxHp) < 0.008f && fabsf(b->health - c.health / maxHp) < 0.008f, "the puncher's screen and the other player's both show the creature with the health the server left it");
             Check(a && b && hypotf(a->pos.x - c.x, a->pos.z - c.z) < 1.0f, "and it is still where the punches left it (knocked back and closing in, not thrown away)");
-            const float away = hypotf(c.x - g_srv.c[0].player.position.x, c.z - g_srv.c[0].player.position.z);
-            Check(away > 1.35f && away < 2.6f, "the blows knocked it back from the 1.2 m it started at (and it closes up to its reach again: not flung away)");
+            const float drift = hypotf(c.x - start.x, c.z - start.z);
+            Check(drift > 0.8f && drift < 3.0f, "the blows pushed it along (about 0.4 m a blow, from where it stood: 0.8 to 3 m after four or five of them)");
             Vector3 hp3;
             Check(NetMonHistory_PosAt(&g_srv.mhist, g_srv.tick, id, &hp3) && fabsf(hp3.x - c.x) < 0.002f && fabsf(hp3.z - c.z) < 0.002f, "the server's history of the creature has where it is (to the millimetre the snapshot carries)");
         }
@@ -396,6 +423,7 @@ int main(void)
         Check(FindSide(&id, &dx, &dz, -1), "(set up again)");
         RecOf(id, &c);
         Stand(0, &c, dx, dz, 1.7f, 0);
+        KEEP(0, id, dx, dz, 1.7f, 0);
         g_fire[0] = 1; Run(1500.0); g_fire[0] = 0; Run(200.0);
         GvexRecord c2;
         Check(RecOf(id, &c2) && c2.health == maxHp, "a creature 1.7 m behind a player who is punching the other way is not hit");
@@ -445,6 +473,170 @@ int main(void)
         Check(NetServer_MeleeTargets(&g_srv, 3, nearP, yaw, hands, ids, 0) == 0 && NetServer_MeleeTargets(&g_srv, 3, nearP, yaw, NULL, ids, 8) == 0 && NetServer_MeleeTargets(&g_srv, 3, nearP, yaw, hands, NULL, 8) == 0, "no room for results, no weapon, or nowhere to write: nothing, and no crash");
         Check(GvexWorld_Damage(g_srv.gvex, id, 10000.0f) && NetServer_MeleeTargets(&g_srv, 3, nearP, yaw, hands, ids, 8) == 0, "a creature that has died since is not a target, however far back the puncher's screen shows it alive");
         Finish();
+    }
+
+    printf("players take blows: health, extra health, being downed\n");
+    {
+        const VitalsConfig *vc = VitalsConfig_Get();
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        Check(g_srv.c[0].vit.status == NETV_ALIVE && g_cl[0].vit.status == 0 && g_cl[0].vit.hp == 255 && g_cl[0].vit.extra == 0, "a player starts standing at full health with no extra health, and says so to their own screen");
+
+        // what the server says reaches the screen: set by hand, checked after the round trip
+        NetVitals_GiveExtra(&g_srv.c[0].vit, vc, 25.0f);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 40.0f);                          // 25 off the extra health, 15 off the health
+        Run(300.0);
+        Check(g_cl[0].vit.hp == NetVitals_Hp255(&g_srv.c[0].vit, vc) && g_cl[0].vit.extra == 0 && g_cl[0].vit.hp > 200 && g_cl[0].vit.hp < 255, "the player's own screen has the health the server left them with (85 of 100), and none of the extra health");
+        Check(g_cl[1].vit.hp == 255, "and the other player's screen has its own");
+        Run(7000.0);
+        Check(g_srv.c[0].vit.hp > 85.0f && abs((int)g_cl[0].vit.hp - (int)NetVitals_Hp255(&g_srv.c[0].vit, vc)) <= 10, "after the wait, the health comes back, and the screen follows it (to within a snapshot's worth: it is still coming back)");
+        Run(6000.0);
+        Check(g_srv.c[0].vit.hp == vc->maxHealth && g_cl[0].vit.hp == 255, "all the way to full");
+        Finish();
+
+        // a creature's blow: the extra health goes first
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        int id = -1; float dx = 0.0f, dz = 0.0f;
+        Check(FindSide(&id, &dx, &dz, -1), "(set up: a creature with clear floor to one side was found)");
+        GvexRecord c; RecOf(id, &c);
+        NetVitals_GiveExtra(&g_srv.c[0].vit, vc, 30.0f);
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        const Vector3 startPos = g_srv.c[0].player.position;
+        float hpAt = -1.0f, extraAt = -1.0f;
+        for (int i = 0; i < 60 && hpAt < 0.0f; ++i) {
+            Run(50.0);
+            if (g_srv.c[0].vit.extra < 30.0f || g_srv.c[0].vit.hp < vc->maxHealth) { hpAt = g_srv.c[0].vit.hp; extraAt = g_srv.c[0].vit.extra; }
+        }
+        Check(hpAt == vc->maxHealth && extraAt == 15.0f, "a ghoul's first blow (15) comes out of the 30 extra health: health untouched, extra health 15");
+        Run(300.0);
+        const float moved = hypotf(g_srv.c[0].player.position.x - startPos.x, g_srv.c[0].player.position.z - startPos.z);
+        Check(moved > 0.4f, "and it shoves the player away from it (at least 0.4 m in the next third of a second)");
+        Check(g_cl[0].vit.extra > 0 && g_cl[0].vit.extra < 255 && g_cl[0].vit.hp == 255, "the screen shows the extra health that is left and the health still full");
+        Finish();
+
+        // downed: the health goes to 0
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 95.0f);                          // 5 health left
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        int down = 0;
+        for (int i = 0; i < 80 && !down; ++i) { Run(50.0); down = g_srv.c[0].vit.status == NETV_DOWNED; }
+        Check(down && g_srv.c[0].vit.hp == 0.0f, "a ghoul's blow on a player with 5 health downs them: 0 health, downed");
+        Run(300.0);
+        Check(g_cl[0].vit.status == 1 && g_cl[0].vit.hp == 0 && g_cl[0].vit.bleed > 200, "their own screen says so, with nearly all of the bleed-out time left");
+        Check(NetClient_RemoteFlags(&g_cl[1], 0) & NET_REM_DOWNED, "and the other player's screen shows them as downed");
+        Check(!(NetClient_RemoteFlags(&g_cl[1], 0) & NET_REM_AUDIENCE) && !(NetClient_RemoteFlags(&g_cl[0], 1) & (NET_REM_DOWNED | NET_REM_AUDIENCE)), "(not in the audience, and the other player is still standing)");
+        // downed players crawl: sprinting about for a second moves them a little
+        const Vector3 before = g_srv.c[0].player.position;
+        const unsigned corr0 = g_cl[0].corrections, hard0 = g_cl[0].hardSnaps;
+        g_sprint[0] = 1; Run(1000.0); g_sprint[0] = 0;
+        Check(g_cl[0].corrections - corr0 < 12 && g_cl[0].hardSnaps == hard0, "the player's own screen crawled the same way: hardly a correction, and no hard snap, in that second (it did not run ahead and get pulled back)");
+        const float crawled = hypotf(g_srv.c[0].player.position.x - before.x, g_srv.c[0].player.position.z - before.z);
+        Check(crawled < 1.8f, "a downed player holding sprint and forward for a second crawls (under 1.8 m; a sprint is over 7 m a second)");
+        Check(g_srv.c[0].buttons == 0, "and the server took every button out of their command");
+        {   // a hacked client that does not hold itself to the crawl: the server holds it
+            const Vector3 b2 = g_srv.c[0].player.position;
+            g_sprint[0] = 1; g_fire[0] = 1;
+            for (int i = 0; i < 33; ++i) { g_cl[0].vit.status = 0; Run(30.0); }          // the client insists it is standing
+            g_sprint[0] = 0; g_fire[0] = 0;
+            Check(hypotf(g_srv.c[0].player.position.x - b2.x, g_srv.c[0].player.position.z - b2.z) < 1.8f && g_srv.c[0].buttons == 0, "and a client that insists it is standing and sends the full sprint is held to the crawl by the server too, with no buttons");
+        }
+        Check(hypotf(g_cl[0].player.position.x - g_srv.c[0].player.position.x, g_cl[0].player.position.z - g_srv.c[0].player.position.z) < 1.0f, "and the player's own screen crawled the same way (predicted within a metre of the server, not a sprint ahead of it)");
+        // the ghoul that downed them goes for the one who is standing, not the one on the floor
+        float lost = g_srv.c[0].vit.bleed;
+        Check(g_srv.c[0].vit.status == NETV_DOWNED && lost < vc->bleedSecs && lost > vc->bleedSecs - 3.0f, "(they are bleeding: about two seconds gone)");
+
+        // a teammate within reach who holds use heals them (with the creatures gone: the one that downed them would be after the teammate)
+        KillAll();
+        g_srv.c[1].player.position = (Vector3){ g_srv.c[0].player.position.x + 1.0f, g_srv.c[0].player.position.y, g_srv.c[0].player.position.z };
+        uint8_t healId = 99;
+        Run(200.0);
+        Check(NetClient_NearestDowned(&g_cl[1], g_now, vc->reviveRange, &healId) && healId == 0, "the teammate's screen finds the downed player within reach (the prompt to hold use)");
+        Check(!NetClient_NearestDowned(&g_cl[0], g_now, vc->reviveRange, &healId), "and the downed player's own screen finds nobody (the other one is not downed)");
+        Run(1500.0);
+        Check(g_srv.c[0].vit.heal == 0.0f, "(not healing before use is held)");
+        g_use[1] = 1; Run(1500.0);
+        Check(g_srv.c[0].vit.status == NETV_DOWNED && g_srv.c[0].vit.heal > 1.0f && g_srv.c[0].vit.heal < 2.2f, "holding use for 1.5 s: 1.5 s of healing done (of 3)");
+        Check(g_cl[0].vit.heal > 100 && g_cl[0].vit.heal < 160, "and the downed player's screen shows the progress, about half");
+        g_use[1] = 0; Run(600.0);
+        Check(g_srv.c[0].vit.heal < 1.0f, "letting go loses the progress at twice the rate");
+        g_use[1] = 1; Run(4000.0); g_use[1] = 0;
+        Check(g_srv.c[0].vit.status == NETV_ALIVE && g_srv.c[0].vit.hp >= vc->maxHealth * vc->reviveHealth - 1.0f, "held for long enough: the player is up again, with about 35% of the health");
+        Run(300.0);
+        Check(g_cl[0].vit.status == 0 && !(NetClient_RemoteFlags(&g_cl[1], 0) & NET_REM_DOWNED), "and both screens say so");
+        Finish();
+
+        // a teammate too far away does not heal
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 1000.0f);
+        g_srv.c[1].player.position = (Vector3){ g_srv.c[0].player.position.x + 4.0f, g_srv.c[0].player.position.y, g_srv.c[0].player.position.z };
+        g_use[1] = 1; Run(4000.0); g_use[1] = 0;
+        Check(g_srv.c[0].vit.status == NETV_DOWNED && g_srv.c[0].vit.heal == 0.0f, "a teammate 4 m away holding use for four seconds heals nothing (the range is 2 m)");
+        uint8_t farId = 99;
+        Check(!NetClient_NearestDowned(&g_cl[1], g_now, vc->reviveRange, &farId) && NetClient_NearestDowned(&g_cl[1], g_now, 6.0f, &farId) && farId == 0, "and their screen finds no downed player within 2 m (but finds the one 4 m away when asked for 6)");
+        Finish();
+
+        // the downed player bleeds out into the audience
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 1000.0f);
+        Run(29000.0);
+        Check(g_srv.c[0].vit.status == NETV_DOWNED, "(still downed after 29 s of the 30)");
+        Run(2500.0);
+        Check(g_srv.c[0].vit.status == NETV_AUDIENCE && g_cl[0].vit.status == 2 && (NetClient_RemoteFlags(&g_cl[1], 0) & NET_REM_AUDIENCE), "after 30 s the bleed-out ends it: both screens say they are in the audience");
+        const Vector3 still = g_srv.c[0].player.position;
+        g_sprint[0] = 1; Run(1500.0); g_sprint[0] = 0;
+        Check(hypotf(g_srv.c[0].player.position.x - still.x, g_srv.c[0].player.position.z - still.z) < 0.05f, "a player in the audience does not move, whatever their fingers do");
+        Check(NetClient_NextSpectatable(&g_cl[0], -1) == 1 && NetClient_CanSpectate(&g_cl[0], 1) && !NetClient_CanSpectate(&g_cl[0], 0), "they can watch the other player, and not themselves");
+        Check(NetClient_NextSpectatable(&g_cl[1], -1) == -1 && !NetClient_CanSpectate(&g_cl[1], 0), "and the other player cannot watch them: they are not in the world");
+        Check(GvexWorld_Count(g_srv.gvex) > 0, "(the game goes on)");
+        Finish();
+
+        // killed while downed: with nobody standing, a blow finishes them
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 1000.0f);
+        g_srv.c[1].vit.status = NETV_AUDIENCE;                                  // nobody else is standing
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        int out = 0;
+        for (int i = 0; i < 80 && !out; ++i) { Run(50.0); out = g_srv.c[0].vit.status == NETV_AUDIENCE; }
+        Check(out, "a creature with nobody standing to go for finishes the downed player with a blow: the audience, far sooner than the 30 s");
+        Finish();
+
+        // downed players are second choice: a ghoul beside a downed player leaves them alone while someone stands
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 1000.0f);
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        Run(6000.0);
+        Check(g_srv.c[0].vit.status == NETV_DOWNED, "a downed player beside a ghoul, with another player standing in the game, is not finished off in six seconds");
+        Finish();
+    }
+
+    printf("who the audience can watch\n");
+    {
+        static NetClient cx;
+        memset(&cx, 0, sizeof cx);
+        cx.id = 0; cx.snapCount = 1; cx.snaps[0].n = 3;
+        cx.snaps[0].r[0] = (NetRemote){ 1, 0, 0, 0, 0, 0, NET_REM_DOWNED };
+        cx.snaps[0].r[1] = (NetRemote){ 2, 0, 0, 0, 0, 0, NET_REM_GROUNDED };
+        cx.snaps[0].r[2] = (NetRemote){ 3, 0, 0, 0, 0, 0, NET_REM_AUDIENCE };
+        Check(NetClient_NextSpectatable(&cx, -1) == 2, "of a downed player, a standing one and one in the audience, the standing one is watched first");
+        Check(NetClient_NextSpectatable(&cx, 2) == 2, "and after it, with nobody else standing, it comes round to the same one (never the downed, never the audience, never oneself)");
+        Check(NetClient_CanSpectate(&cx, 1) && NetClient_CanSpectate(&cx, 2) && !NetClient_CanSpectate(&cx, 3) && !NetClient_CanSpectate(&cx, 0) && !NetClient_CanSpectate(&cx, -1) && !NetClient_CanSpectate(&cx, 9), "the downed can be watched, the audience, oneself, and ids that do not exist cannot");
+        cx.snaps[0].r[0].flags = 0;
+        Check(NetClient_NextSpectatable(&cx, -1) == 1 && NetClient_NextSpectatable(&cx, 1) == 2 && NetClient_NextSpectatable(&cx, 2) == 1, "two standing: one after the other, round and round");
+        cx.snaps[0].r[1].flags = NET_REM_DOWNED; cx.snaps[0].r[0].flags = NET_REM_DOWNED;
+        Check(NetClient_NextSpectatable(&cx, -1) == 1, "with only downed players left, a downed one is watched");
+        cx.snaps[0].r[0].flags = NET_REM_AUDIENCE; cx.snaps[0].r[1].flags = NET_REM_AUDIENCE;
+        Check(NetClient_NextSpectatable(&cx, -1) == -1, "and with everybody out there is nobody to watch");
+        cx.snapCount = 0;
+        Check(NetClient_NextSpectatable(&cx, -1) == -1 && NetClient_RemoteFlags(&cx, 1) == 0, "and with no snapshot yet, nobody and no flags");
     }
 
     printf("the server frees its world\n");

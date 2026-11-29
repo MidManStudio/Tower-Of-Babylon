@@ -20,9 +20,15 @@
 typedef struct {
     SimCmd           latch;                // presses and held states since the last tick
     PlayerController look;                 // only its yaw and pitch are used: the view the player is turning
+    int              spectateId;           // the audience: the player being watched (-1: none chosen yet)
 } NetPlay;
 
 void NetPlay_Init(NetPlay *n, float yaw);
+// The camera of a player in the audience (docs/vitals.md): through the eyes of a teammate (`n->spectateId`, chosen by NetClient_NextSpectatable when there is none or the
+// one watched has gone out too), at their yaw, level. False when there is nobody to watch (the caller keeps the ordinary camera). Call once a frame.
+bool NetPlay_SpectateCamera(NetPlay *n, const NetClient *c, double nowMs, Camera3D *out);
+// Switches to the next player who can be watched.
+void NetPlay_SpectateNext(NetPlay *n, const NetClient *c);
 // Once per frame, after Input_Update: keeps the presses and turns the view by the frame's look movement (pixels; a swipe longer than maxLookPx is cut to it).
 void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx);
 // The command for the next tick (the latched presses are used up).

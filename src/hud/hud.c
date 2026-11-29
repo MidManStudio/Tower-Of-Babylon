@@ -101,6 +101,18 @@ void HudStamina_Draw(float stamina01, bool exhausted, float exhaustRecover01)
     ScreenFx_DrawStaminaBar((int)b.x, (int)b.y, (int)b.w, (int)b.h, stamina01, exhausted, exhaustRecover01, (float)GetTime());
 }
 
+void HudExtra_Draw(float extra01)
+{
+    if (!(extra01 > 0.0f)) return;
+    if (extra01 > 1.0f) extra01 = 1.0f;
+    const UiRect b = HudLayout_ExtraBar();
+    const char *label = "EXTRA";
+    DrawText(label, (int)b.x - 6 - MeasureText(label, 12), (int)b.y - 2, 12, (Color){ 120, 210, 255, 255 });
+    DrawRectangle((int)b.x, (int)b.y, (int)b.w, (int)b.h, Fade(BLACK, 0.55f));
+    DrawRectangle((int)b.x + 1, (int)b.y + 1, (int)((b.w - 2.0f) * extra01), (int)b.h - 2, (Color){ 80, 190, 255, 255 });
+    DrawRectangleLines((int)b.x, (int)b.y, (int)b.w, (int)b.h, Fade(WHITE, 0.6f));
+}
+
 void Hud_Draw(const HudView *v)
 {
 #if TOWER_INPUT_TOUCH
@@ -123,10 +135,6 @@ void Hud_Draw(const HudView *v)
         DrawRectangle(x, y, w, 3, Fade(BLACK, 0.6f));
         DrawRectangle(x, y, (int)((float)w * (v->stim01 > 1.0f ? 1.0f : v->stim01)), 3, cyan);
     }                                                                   // (the stamina it fills is the always-on bar below)
-
-#if HUD_VITALS_ALWAYS_ON
-    ScreenFx_DrawHealthBar(800 / 2 - 100, 450 - 54, 200, 12, v->hp, v->maxHp);          // above the stamina bar and its label's row
-#endif
 
     if (g_toastT > 0.0f) {
         const int tw = MeasureText(g_toast, 18);

@@ -11,6 +11,7 @@
 #include "net_transport.h"
 #include "../dungeon/dungeon_types.h"
 #include "../weapons/weapons.h"
+#include "net_vitals.h"
 
 // The authoritative side: it owns the floor and every player, runs them at NET_TICK_RATE from the commands the clients send (never from
 // positions the clients claim), and tells each client the result in a snapshot every tick. The caller drives time: NetServer_Poll as
@@ -29,6 +30,8 @@ typedef struct {
     char        character[NET_CHARACTER_LEN];
     double      lastHeardMs, connectedMs;
     PlayerController player;
+    NetVitals   vit;                 // health, extra health, standing or downed or in the audience (net_vitals.h, docs/vitals.md); the server's alone: the clients are told it in every snapshot
+    uint16_t    buttons;             // the buttons of the command this tick, after what a downed player may send was taken out of it (NetVitals_Allow): the heal looks at USEHELD
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
     NetCmd      ring[NET_INPUT_RING];
     uint32_t    ringTick[NET_INPUT_RING];

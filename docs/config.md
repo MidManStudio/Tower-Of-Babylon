@@ -80,6 +80,9 @@ Modelled on `com.midmanstudio.mdix.webgl` in the DixScript-Rust repository, whic
 ### `assets/config/floor.mdix`
 The stair clock: `stair_clock` is one table of nine values (hold time, drain, reach, the monsters the console calls and their spacing, the countdown, the collapse time and pace, the monsters' rage). Baked by `tools/mdix_bake.mjs` as an object-shaped file like the flashlight; read by `src/floor/floor_config.c`, which checks every range (`floor_run.md`). Registered with `GameConfig_RegisterExtra` by `FloorGame_Register`.
 
+### `assets/config/vitals.mdix`
+How much a player in a session can take and how they come back (`docs/vitals.md`): nine numbers, registered by `Vitals_Register()` (`src/net/net_vitals_load.c`, called from `main.c` and `server_main.c` before the config is loaded) and baked like the others (`tools/mdix_bake.mjs`, table `g_bakedVitals`). `VitalsConfig_Defaults` in `net_vitals.c` holds the same numbers for a program that has not loaded the file; `tests/vitals_headless.c` checks that they match.
+
 ### `assets/config/swarm.mdix`
 One object table, `swarm:` (24 numbers: whole numbers where a count is meant, floats elsewhere), baked as `g_bakedSwarm` and read by `src/swarm/swarm_config.c`, which checks every range (and that the dots fit the arrays). Registered with `GameConfig_RegisterExtra` by `Swarm_Register`, before `GameConfig_Init`. What each number does is in the file and in `swarm.md`.
 

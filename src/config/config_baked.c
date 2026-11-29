@@ -1322,3 +1322,17 @@ static const MdixBakedEntry k_swarm[] = {
     { "swarm.worms", 'i', "24" },
 };
 const MdixBaked g_bakedSwarm = { "swarm.mdix", 0x3d26a0ffu, k_swarm, (int)(sizeof k_swarm / sizeof k_swarm[0]) };
+
+// vitals.mdix   FNV-1a 0xb6449810
+static const MdixBakedEntry k_vitals[] = {
+    { "vitals.bleed_secs", 'f', "30" },
+    { "vitals.max_extra", 'f', "50" },
+    { "vitals.max_health", 'f', "100" },
+    { "vitals.regen_delay", 'f', "6" },
+    { "vitals.regen_rate", 'f', "12" },
+    { "vitals.revive_health", 'f', "0.35" },
+    { "vitals.revive_range", 'f', "2" },
+    { "vitals.revive_secs", 'f', "3" },
+    { "vitals.start_extra", 'f', "0" },
+};
+const MdixBaked g_bakedVitals = { "vitals.mdix", 0xb6449810u, k_vitals, (int)(sizeof k_vitals / sizeof k_vitals[0]) };

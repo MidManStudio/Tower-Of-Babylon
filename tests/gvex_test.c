@@ -40,7 +40,7 @@ static int SameRecords(const GvexRecord *a, const GvexRecord *b, int n)
 
 static const GvexRecord *ById(const GvexRecord *r, int n, int id) { for (int i = 0; i < n; ++i) if (r[i].id == id) return &r[i]; return NULL; }
 static float Dist(const GvexRecord *r, float x, float z) { return hypotf(r->x - x, r->z - z); }
-static GvexTarget Target(float x, float z, float noise) { return (GvexTarget){ true, x, 0.0f, z, noise }; }
+static GvexTarget Target(float x, float z, float noise) { return (GvexTarget){ true, x, 0.0f, z, noise, false }; }
 
 // A floor tile centre at 3 to 11 metres from (x, z), with (clear == true) or without a clear line from it, that nothing blocks a 0.8 m body to stand on.
 static bool FindSpotAt(float x, float z, bool clear, float dMin, float dMax, float *ox, float *oz)
@@ -59,6 +59,30 @@ static bool FindSpotAt(float x, float z, bool clear, float dMin, float dMax, flo
 }
 
 static bool FindSpot(float x, float z, bool clear, float *ox, float *oz) { return FindSpotAt(x, z, clear, 5.0f, 11.0f, ox, oz); }
+
+// A creature with 3 m of clear floor and clear sight to one side, and which side: (dx, dz) points from the creature to where a player can stand.
+static int FindClearSide(int tier, int *outId, float *dx, float *dz)
+{
+    GvexRecord rec[GVEX_MAX_CREATURES];
+    static const float dirs[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    for (int cand = 0; cand < 24; ++cand) {
+        GvexWorld *w = GvexWorld_Create(&g_map, tier);
+        const int n = GvexWorld_Records(w, rec, GVEX_MAX_CREATURES);
+        const GvexRecord *c = ById(rec, n, cand);
+        int found = 0;
+        if (c) for (int k = 0; k < 4 && !found; ++k) {
+            int clear = 1;
+            for (float d = 0.8f; d <= 3.0f; d += 0.2f) {
+                const float px = c->x + dirs[k][0] * d, pz = c->z + dirs[k][1] * d;
+                if (EnemyWalk_Blocked(&g_map, px, pz, 0.7f) || !EnemyWalk_LineOfSight(&g_map, (Vector3){ c->x, 0, c->z }, (Vector3){ px, 0, pz })) { clear = 0; break; }
+            }
+            if (clear) { *outId = cand; *dx = dirs[k][0]; *dz = dirs[k][1]; found = 1; }
+        }
+        GvexWorld_Destroy(w);
+        if (found) return 1;
+    }
+    return 0;
+}
 
 int main(void)
 {
@@ -122,7 +146,7 @@ int main(void)
         for (int i = 0; i < 90; ++i) GvexWorld_Step(w, NULL, 0, DT);
         GvexWorld_Records(w, rec, GVEX_MAX_CREATURES);
         Check(SameRecords(before, rec, n), "with no player in the game nobody moves or wakes");
-        GvexTarget absent = { false, 0, 0, 0, 99.0f };
+        GvexTarget absent = { false, 0, 0, 0, 99.0f, false };
         for (int i = 0; i < 30; ++i) GvexWorld_Step(w, &absent, 1, DT);
         GvexWorld_Records(w, rec, GVEX_MAX_CREATURES);
         Check(SameRecords(before, rec, n), "and a player who is not there (not started, or gone) is nobody");
@@ -435,6 +459,113 @@ int main(void)
             }
         Check(tried > 100 && inWall == 0, "a metre's push from sixteen directions on every creature, one after another: nobody ever ends up in a wall");
         GvexWorld_Destroy(kw);
+    }
+
+    printf("blows on players\n");
+    {
+        int aid = -1; float adx = 0.0f, adz = 0.0f;
+        Check(FindClearSide(tier, &aid, &adx, &adz), "(set up: a creature with clear floor and sight to one side was found)");
+        if (aid >= 0) {
+            GvexWorld *aw = GvexWorld_Create(&g_map, tier);
+            GvexWorld_Records(aw, rec, GVEX_MAX_CREATURES);
+            const GvexRecord a0 = *ById(rec, GvexWorld_Count(aw), aid);
+            #define AT(dist) Target(a0.x + adx * (dist), a0.z + adz * (dist), 0.0f)
+            GvexHit hits[GVEX_MAX_CREATURES];
+
+            // a player one and a bit metres away: the windup, then a blow, then the wait, then the next
+            int first = -1, second = -1, total = 0; GvexHit h1 = { 0 };
+            for (int t = 1; t <= 120; ++t) {
+                GvexTarget p = AT(1.2f);
+                GvexWorld_Step(aw, &p, 1, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) {
+                    if (hits[i].creature != aid) continue;
+                    ++total;
+                    if (first < 0) { first = t; h1 = hits[i]; } else if (second < 0) second = t;
+                }
+            }
+            Check(first >= 12 && first <= 17, "a creature in reach of a player winds up for about 0.45 s before its first blow lands (tick 12 to 17)");
+            Check(h1.creature == aid && h1.target == 0 && h1.damage == 15.0f, "it is this creature's blow, on target 0, for 15");
+            Check(fabsf(h1.fromX - a0.x) < 0.01f && fabsf(h1.fromZ - a0.z) < 0.01f, "from where the creature stands (for the shove)");
+            Check(second - first >= 40 && second - first <= 50, "the next one comes about 1.5 s later (the second of waiting, then a windup)");
+            Check(total >= 3 && total <= 4, "four seconds of it: three or four blows, one at a time");
+
+            // the list is the last step's: a step with no blow is an empty list
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            GvexTarget p0 = AT(1.2f);
+            GvexWorld_Step(aw, &p0, 1, DT);
+            Check(GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES) == 0 && GvexWorld_Hits(aw, NULL, 4) == 0 && GvexWorld_Hits(NULL, hits, 4) == 0 && GvexWorld_Hits(aw, hits, 0) == 0, "a step with no blow leaves the list empty, and no list, no room or no world is nothing");
+
+            // a player who steps out of reach during the windup is not hit
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            int firstBlow = -1;
+            for (int t = 1; t <= 60; ++t) {
+                GvexTarget p = AT(t < 6 ? 1.2f : 2.7f);                              // 1.2 m for five ticks (the windup starts), then 2.7 m, past the hold band
+                GvexWorld_Step(aw, &p, 1, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid && firstBlow < 0) firstBlow = t;
+            }
+            Check(firstBlow == -1 || firstBlow >= 24, "a player who steps back out of the attack to 2.7 m: the swing is off (no blow at the 15 ticks it would have landed); a blow only comes after it has closed up and begun a new one");
+
+            // far away: never
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            int hurt = 0;
+            for (int t = 1; t <= 60; ++t) {
+                GvexTarget p = AT(30.0f); GvexWorld_Step(aw, &p, 1, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid) ++hurt;
+            }
+            Check(hurt == 0, "a player 30 m away, beyond its sight and making no noise: no blow in two seconds");
+
+            // the index of the target is the index it was given
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            int idxSeen = -1;
+            for (int t = 1; t <= 30 && idxSeen < 0; ++t) {
+                GvexTarget two[2] = { { false, 0, 0, 0, 0, false }, AT(1.2f) };
+                GvexWorld_Step(aw, two, 2, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid) idxSeen = hits[i].target;
+            }
+            Check(idxSeen == 1, "with the first slot empty and the player in the second, the blow is on target 1");
+
+            // killed in its windup: no blow
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            hurt = 0;
+            for (int t = 1; t <= 40; ++t) {
+                GvexTarget p = AT(1.2f);
+                if (t == 8) GvexWorld_Damage(aw, aid, 10000.0f);
+                GvexWorld_Step(aw, &p, 1, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid) ++hurt;
+            }
+            Check(hurt == 0, "a creature killed in its windup lands nothing");
+
+            // downed players are second choice: a standing player far off, a downed one beside it
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            hurt = 0; int onStanding = 0;
+            for (int t = 1; t <= 45; ++t) {
+                GvexTarget two[2] = { AT(1.2f), AT(1.2f) };
+                two[0].downed = true;                                               // player 0 is down beside it; player 1 is standing, also close
+                two[1] = (GvexTarget){ true, a0.x - adx * 9.0f, 0.0f, a0.z - adz * 9.0f, 80.0f, false };    // 9 m the other way, loud
+                GvexWorld_Step(aw, two, 2, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid) { if (hits[i].target == 0) ++hurt; else ++onStanding; }
+            }
+            Check(hurt == 0, "with a downed player beside it and a standing one 9 m off, it never swings at the downed one (it goes for the standing one)");
+            GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);
+            int finished = 0;
+            for (int t = 1; t <= 45; ++t) {
+                GvexTarget two[2] = { AT(1.2f), { false, 0, 0, 0, 0, false } };
+                two[0].downed = true;
+                GvexWorld_Step(aw, two, 2, DT);
+                const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
+                for (int i = 0; i < n; ++i) if (hits[i].creature == aid && hits[i].target == 0) ++finished;
+            }
+            Check(finished >= 1, "and with nobody standing in the game it does finish the downed one");
+            (void)onStanding;
+            GvexWorld_Destroy(aw);
+            #undef AT
+        }
     }
 
     printf("hurting\n");

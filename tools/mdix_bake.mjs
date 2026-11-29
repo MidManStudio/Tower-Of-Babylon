@@ -72,6 +72,11 @@ const SWARM_FIELDS = {
   death_secs: ["float"], bite_damage: ["float"], bite_windup: ["float"], bite_interval: ["float"], bite_cap: ["float"], bite_reach: ["float"],
 };
 
+const VITALS_FIELDS = {
+  max_health: ["float"], max_extra: ["float"], start_extra: ["float"], regen_delay: ["float"], regen_rate: ["float"],
+  bleed_secs: ["float"], revive_secs: ["float"], revive_health: ["float"], revive_range: ["float"],
+};
+
 const CHARACTER_FIELDS = Object.fromEntries(["id", "name", "call", "role", "overview", "backstory", "passive", "activatable", "special"].map((k) => [k, ["string"]]));
 
 const SOUND_IDS = ["footstep", "jump", "land", "slide", "pipe_swing", "pipe_hit", "pistol", "shotgun", "shotgun_pump", "rifle", "dry_fire",
@@ -87,6 +92,7 @@ const FILES = [
   { file: "floor.mdix", array: "stair_clock", symbol: "g_bakedFloor", shape: "object" },
   { file: "characters.mdix", array: "characters", symbol: "g_bakedCharacters", shape: "array" },
   { file: "swarm.mdix", array: "swarm", symbol: "g_bakedSwarm", shape: "object" },
+  { file: "vitals.mdix", array: "vitals", symbol: "g_bakedVitals", shape: "object" },
 ];
 
 // ---- helpers -----------------------------------------------------------------------------------------------
@@ -234,6 +240,11 @@ if (dbs.stair_clock) {
 if (dbs.swarm) {
   // The ranges are checked by the C loader (src/swarm/swarm_config.c), which tests/swarm_headless.c runs on this very table.
   checkFields(dbs.swarm, "swarm", SWARM_FIELDS);
+}
+
+if (dbs.vitals) {
+  // The ranges are checked by the C loader (src/net/net_vitals_load.c), which tests/vitals_headless.c runs on this very table.
+  checkFields(dbs.vitals, "vitals", VITALS_FIELDS);
 }
 
 if (dbs.characters) {

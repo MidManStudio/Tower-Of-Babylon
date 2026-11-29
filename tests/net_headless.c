@@ -3,7 +3,7 @@
 // a server and up to four clients moving players with the game's own movement, client prediction, reconciliation against the server,
 // the clock lead, interpolation of other players, and what the server does with commands that are late, early, doubled, forged or
 // flooding. No window, no raylib calls, no real network. Run from the project root:
-//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
+//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
 #ifdef NET_HEADLESS_TEST
 
 #include <math.h>
@@ -170,6 +170,7 @@ int main(void)
         for (int i = 0; i < 4; ++i) msgs[3].u.input.cmds[i] = NetCmd_Make(0.5f, -0.5f, (float)i, 0.1f, (uint16_t)(i * 211));
         msgs[4].kind = NET_MSG_SNAPSHOT; msgs[4].u.snap.serverTick = 555; msgs[4].u.snap.started = 1; msgs[4].u.snap.margin = -3;
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
+        msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
         msgs[4].u.snap.nRemote = 3;
         for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
@@ -183,6 +184,11 @@ int main(void)
             if (NetProto_Encode(&back, again, sizeof again) != lens[i] || memcmp(again, buf, lens[i]) != 0) roundtrip = 0;
         }
         Check(roundtrip, "every kind of message encodes, decodes, and encodes to the very same bytes");
+        {
+            NetMsg back;
+            const size_t n4 = NetProto_Encode(&msgs[4], buf, sizeof buf);
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
+        }
         printf("    (sizes: Hello %zu, Welcome %zu, Disconnect %zu, Input %zu, Snapshot with 3 others %zu, with none %zu bytes)\n", lens[0], lens[1], lens[2], lens[3], lens[4], lens[5]);
         Check(lens[3] < 64 && lens[4] < 200 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
 
@@ -206,11 +212,20 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
+        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 5, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags and its five bytes of health), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
-        buf[3 + 4 + 1 + 1 + 80 + 1 + 1 + 1 + 12 + 4] = 0xF0;                           // the first other player's flags byte (the owner's eight flag bits all mean something now)
+        buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte (the owner's eight flag bits all mean something now)
         Check(!NetProto_Decode(buf, lens[4], &o), "unknown flag bits on another player are refused"); memcpy(buf, save, lens[4]);
-        buf[3 + 4 + 1 + 1 + 80 + 1] = 9;
+        buf[FLAGS_AT] = NET_REM_DOWNED | NET_REM_AUDIENCE;
+        Check(!NetProto_Decode(buf, lens[4], &o), "a player who is both downed and in the audience is refused"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT] = NET_REM_DOWNED | NET_REM_GROUNDED;
+        Check(NetProto_Decode(buf, lens[4], &o) && (o.u.snap.remote[0].flags & NET_REM_DOWNED), "a downed player (with the other flags) is fine"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT] = NET_REM_AUDIENCE;
+        Check(NetProto_Decode(buf, lens[4], &o) && (o.u.snap.remote[0].flags & NET_REM_AUDIENCE), "and one in the audience"); memcpy(buf, save, lens[4]);
+        buf[3 + 4 + 1 + 1 + 80 + 1 + 2] = 3;                                          // the owner's status byte: 0 standing, 1 downed, 2 audience
+        Check(!NetProto_Decode(buf, lens[4], &o), "a status that is none of the three is refused"); memcpy(buf, save, lens[4]);
+        buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         NetMsg bad = msgs[0]; strcpy(bad.u.hello.character, "Steve!");
         Check(NetProto_Encode(&bad, buf, sizeof buf) == 0, "a character id with capitals or marks is not even sent");

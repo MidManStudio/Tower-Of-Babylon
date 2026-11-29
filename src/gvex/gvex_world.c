@@ -20,6 +20,13 @@
 #define GVEX_ALERT_SECS     3.0f    // keeps chasing this long after it last saw or heard a player (the cylinder enemies' ENEMY_ALERT_SECS)
 #define GVEX_SIGHT_RANGE   14.0f    // the cylinder enemies' aggroRange
 #define GVEX_ATTACK_RANGE   1.8f
+// Placeholders, as the grade speeds are (the dossier gives no numbers; they will move to monsters.mdix with the registry, slice S5): a blow after a windup of
+// 0.45 s, one a second at most, 15 damage (the extra health goes first, docs/vitals.md). It lands if the target is still within reach plus a little slack
+// (15%) when the windup ends, so a player who steps back as it swings can get away.
+#define GVEX_ATTACK_WINDUP   0.45f
+#define GVEX_ATTACK_COOLDOWN 1.0f
+#define GVEX_ATTACK_DAMAGE   15.0f
+#define GVEX_HIT_SLACK       1.15f
 #define GVEX_ATTACK_HOLD    1.35f   // once it is attacking it keeps at it until the player is this many reaches away (2.43 m), so a player wobbling across the 1.8 m line does not make it flicker between attacking and chasing
 
 // Placeholders, not the dossier's: it names the three grades and gives no numbers. Medium is the single-player cylinder's chase speed for the floor's
@@ -39,16 +46,19 @@ typedef struct { uint16_t id; uint8_t kind, variant; } GvIdent;
 typedef struct { float sight, alert; } GvSenses;                  // alert: seconds of chasing left
 typedef struct { float speed, attackRange; } GvMove;
 typedef struct { uint8_t v; } GvState;
-typedef struct { float x, z, dist; uint8_t has; } GvTarget;        // who it is after this tick
+typedef struct { float x, z, dist; uint8_t has; int8_t idx; } GvTarget;   // who it is after this tick (idx: its index in the targets of GvexWorld_Step)
+typedef struct { float windup, cooldown; int8_t target; } GvAttack;       // a windup in progress (windup > 0) and who it is for; the wait after a blow
 
 struct GvexWorld {
     ecs_world_t *w;
     const FloorMap *map;
-    ecs_entity_t cPos, cYaw, cBody, cHealth, cIdent, cSenses, cMove, cState, cTarget;
+    ecs_entity_t cPos, cYaw, cBody, cHealth, cIdent, cSenses, cMove, cState, cTarget, cAttack;
     ecs_query_t *qRecords;
     ecs_entity_t byId[GVEX_MAX_CREATURES];
     GvexTarget targets[GVEX_MAX_TARGETS];
     int nTargets;
+    GvexHit hits[GVEX_MAX_CREATURES];       // the blows of the last step
+    int nHits;
 };
 
 static ecs_entity_t Define(ecs_world_t *w, const char *name, size_t size, size_t align)
@@ -72,12 +82,14 @@ static void GhoulSense(ecs_iter_t *it)
     GvTarget *tg = ecs_field(it, GvTarget, 4);
     const GvMove *mv = ecs_field(it, GvMove, 5);
     (void)body;
+    bool anyStanding = false;                                                       // a downed player is only picked when nobody standing is in the game
+    for (int t = 0; t < g->nTargets; ++t) if (g->targets[t].present && !g->targets[t].downed) anyStanding = true;
     for (int i = 0; i < it->count; ++i) {
         int nearest = -1, nearestSensed = -1;
         float dNearest = 1e30f, dSensed = 1e30f;
         for (int t = 0; t < g->nTargets; ++t) {
             const GvexTarget *p = &g->targets[t];
-            if (!p->present) continue;
+            if (!p->present || (p->downed && anyStanding)) continue;
             const float dx = p->x - pos[i].x, dz = p->z - pos[i].z, d = sqrtf(dx * dx + dz * dz);
             if (d < dNearest) { dNearest = d; nearest = t; }
             const bool sees = d <= sn[i].sight && EnemyWalk_LineOfSight(g->map, (Vector3){ pos[i].x, pos[i].y, pos[i].z }, (Vector3){ p->x, p->y, p->z });
@@ -89,7 +101,7 @@ static void GhoulSense(ecs_iter_t *it)
         else if (sn[i].alert > 0.0f) sn[i].alert -= it->delta_time;
         const int pick = nearestSensed >= 0 ? nearestSensed : nearest;
         const float d = nearestSensed >= 0 ? dSensed : dNearest;
-        tg[i].has = 1; tg[i].x = g->targets[pick].x; tg[i].z = g->targets[pick].z; tg[i].dist = d;
+        tg[i].has = 1; tg[i].idx = (int8_t)pick; tg[i].x = g->targets[pick].x; tg[i].z = g->targets[pick].z; tg[i].dist = d;
         const bool attacking = st[i].v == GVEX_STATE_ATTACK;                    // the state it had last tick: a creature that is attacking holds on to it across a wider band than it started in
         if (d <= mv[i].attackRange || (attacking && d <= mv[i].attackRange * GVEX_ATTACK_HOLD)) st[i].v = GVEX_STATE_ATTACK;
         else if (sn[i].alert > 0.0f)     st[i].v = GVEX_STATE_CHASE;
@@ -127,6 +139,33 @@ static void GhoulMove(ecs_iter_t *it)
     }
 }
 
+// A creature in its attack winds up, and when the windup ends it lands the blow if its target is still within reach. The blows go on a list the server reads.
+static void GhoulAttack(ecs_iter_t *it)
+{
+    GvexWorld *g = (GvexWorld *)it->ctx;
+    const GvPos *pos = ecs_field(it, GvPos, 0);
+    const GvIdent *id = ecs_field(it, GvIdent, 1);
+    const GvState *st = ecs_field(it, GvState, 2);
+    const GvTarget *tg = ecs_field(it, GvTarget, 3);
+    const GvMove *mv = ecs_field(it, GvMove, 4);
+    GvAttack *atk = ecs_field(it, GvAttack, 5);
+    for (int i = 0; i < it->count; ++i) {
+        if (atk[i].cooldown > 0.0f) atk[i].cooldown -= it->delta_time;
+        const bool on = st[i].v == GVEX_STATE_ATTACK && tg[i].has;
+        if (!on || (atk[i].windup > 0.0f && tg[i].idx != atk[i].target)) { atk[i].windup = -1.0f; continue; }     // no longer attacking, or after someone else now: the swing is off
+        if (atk[i].windup > 0.0f) {
+            atk[i].windup -= it->delta_time;
+            if (atk[i].windup <= 0.0f) {
+                atk[i].windup = -1.0f; atk[i].cooldown = GVEX_ATTACK_COOLDOWN;
+                if (tg[i].dist <= mv[i].attackRange * GVEX_HIT_SLACK && g->nHits < GVEX_MAX_CREATURES)
+                    g->hits[g->nHits++] = (GvexHit){ id[i].id, (uint8_t)tg[i].idx, GVEX_ATTACK_DAMAGE, pos[i].x, pos[i].z };
+            }
+        } else if (atk[i].cooldown <= 0.0f) {
+            atk[i].windup = GVEX_ATTACK_WINDUP; atk[i].target = tg[i].idx;
+        }
+    }
+}
+
 // ---- the world ----
 
 // A system runs in the pipeline's update phase, in the order the systems are declared.
@@ -143,11 +182,14 @@ static bool SetUp(GvexWorld *g)
     g->cPos = DEFINE(w, GvPos);       g->cYaw = DEFINE(w, GvYaw);       g->cBody = DEFINE(w, GvBody);
     g->cHealth = DEFINE(w, GvHealth); g->cIdent = DEFINE(w, GvIdent);   g->cSenses = DEFINE(w, GvSenses);
     g->cMove = DEFINE(w, GvMove);     g->cState = DEFINE(w, GvState);   g->cTarget = DEFINE(w, GvTarget);
+    g->cAttack = DEFINE(w, GvAttack);
 
     ecs_system(w, { .entity = SystemEntity(w, "GhoulSense"),
                     .query.expr = "GvPos, GvBody, GvSenses, GvState, GvTarget, GvMove", .callback = GhoulSense, .ctx = g });
     ecs_system(w, { .entity = SystemEntity(w, "GhoulMove"),
                     .query.expr = "GvPos, GvYaw, GvBody, GvMove, GvState, GvTarget", .callback = GhoulMove, .ctx = g });
+    ecs_system(w, { .entity = SystemEntity(w, "GhoulAttack"),
+                    .query.expr = "GvPos, GvIdent, GvState, GvTarget, GvMove, GvAttack", .callback = GhoulAttack, .ctx = g });
     g->qRecords = ecs_query(w, { .expr = "GvIdent, GvPos, GvYaw, GvState, GvHealth" });
     return g->qRecords != NULL;
 }
@@ -168,7 +210,8 @@ static void SpawnGhoul(GvexWorld *g, int index, const EnemySpawn *sp, int tier)
     SET(g, e, cSenses, GvSenses, { GVEX_SIGHT_RANGE, 0.0f });
     SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), GVEX_ATTACK_RANGE });
     SET(g, e, cState, GvState, { GVEX_STATE_IDLE });
-    SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0 });
+    SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0, -1 });
+    SET(g, e, cAttack, GvAttack, { -1.0f, 0.0f, -1 });
     g->byId[index] = e;
 }
 
@@ -202,7 +245,16 @@ void GvexWorld_Step(GvexWorld *g, const GvexTarget *targets, int nTargets, float
     if (!g) return;
     g->nTargets = (targets && nTargets > 0) ? (nTargets > GVEX_MAX_TARGETS ? GVEX_MAX_TARGETS : nTargets) : 0;
     if (g->nTargets) memcpy(g->targets, targets, (size_t)g->nTargets * sizeof g->targets[0]);
+    g->nHits = 0;
     ecs_progress(g->w, dt);
+}
+
+int GvexWorld_Hits(const GvexWorld *g, GvexHit *out, int max)
+{
+    if (!g || !out || max < 1) return 0;
+    const int n = g->nHits < max ? g->nHits : max;
+    memcpy(out, g->hits, (size_t)n * sizeof out[0]);
+    return n;
 }
 
 int GvexWorld_Records(GvexWorld *g, GvexRecord *out, int max)

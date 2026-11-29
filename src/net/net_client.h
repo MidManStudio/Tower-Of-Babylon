@@ -30,6 +30,10 @@ typedef struct { uint32_t serverTick; double arrivedMs; int n; NetRemote r[NET_M
 // A creature of the server's world as the screen draws it (NetClient_MonsterViews). health is 0 to 1.
 typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float yaw; float health; } NetMonsterView;
 
+// What the server last said about the player's own health (NetOwnerState; docs/vitals.md): each 0 to 255, and the status (0 standing, 1 downed, 2 audience).
+// Both the screen (the extra health bar, the downed and audience overlays) and the prediction (a downed player crawls: NetVitals_Allow) read it.
+typedef struct { uint8_t hp, extra, status, bleed, heal; } NetClientVitals;
+
 typedef struct {
     NetTransport    tp;
     NetClientState  state;
@@ -63,6 +67,9 @@ typedef struct {
 
     unsigned        corrections, hardSnaps, snapshotsSeen, snapshotsOld, ticksRun, starved;
     float           lastError, maxError;
+
+    NetClientVitals vit;                       // the newest the server has said (hp 255, standing, until it says otherwise)
+    uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
 void NetClient_Init(NetClient *c, NetTransport tp, const char *character, double nowMs);   // sends Hello
@@ -76,7 +83,16 @@ bool NetClient_Link(const NetClient *c, NetLinkInfo *out);
 // snapshots have it (or held where the newest one has it, when only one does); one that is gone from the newest snapshots goes at once. Returns how many were written.
 int  NetClient_MonsterViews(const NetClient *c, double nowMs, NetMonsterView *out, int max);
 
-Vector3 NetClient_ViewPos(const NetClient *c);                                              // where to draw the player: predicted, plus the fading jump
+Vector3 NetClient_ViewPos(const NetClient *c);
+// The flags (NET_REM_*) of another player in the newest snapshot that has them; 0 for one that is not there. Downed players are drawn lying and can be healed;
+// the audience is not drawn at all.
+uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id);
+// The downed player nearest to this player, within `range` metres (as the screen shows both), and its id. False if there is none. The prompt to hold USE.
+bool    NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint8_t *id);
+// For the audience: the next player after `afterId` (wrapping round, never this player) who can be watched: not in the audience, standing ones before downed ones.
+// -1 if there is nobody. Start with afterId = -1.
+int     NetClient_NextSpectatable(const NetClient *c, int afterId);
+bool    NetClient_CanSpectate(const NetClient *c, int id);          // there, in a snapshot, and not in the audience (a downed player can be watched)                                              // where to draw the player: predicted, plus the fading jump
 // The same, between the last two ticks: alpha is 0 at the older and 1 at the newest (NetClient_Alpha is how far the next tick has got), so
 // a screen faster than the 30 ticks a second still sees smooth movement. A correction does not show as a jump here either.
 Vector3 NetClient_ViewPosAt(const NetClient *c, float alpha);

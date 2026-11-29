@@ -448,6 +448,12 @@ int main(void)
         Check(barOnControl == 0 && !UiRect_Overlaps(sb, inv) && !UiRect_Overlaps(sb, b) && !UiRect_Overlaps(sb, p), "and clear of every control, the INV and STATS buttons and the popup");
         Check(sb.w >= 150.0f && sb.h >= 8.0f, "and big enough to read (the old bars were 5 and 6 px high)");
         Check(sb.x + sb.w <= 520.0f, "and clear of the weapon readout (right-aligned at x 620, about 100 wide)");
+        const UiRect eb = HudLayout_ExtraBar();
+        int extraOnControl = 0;
+        for (int i = 0; i < nr; ++i) if (UiCircle_OverlapsRect(round[i], eb)) { ++extraOnControl; printf("      the extra health bar covers: %s\n", rnames[i]); }
+        Check(eb.x >= 0 && eb.y >= 0 && eb.x + eb.w <= TC_SCREEN_W && eb.y + eb.h <= TC_SCREEN_H, "the extra health bar is inside the screen");
+        Check(extraOnControl == 0 && !UiRect_Overlaps(eb, inv) && !UiRect_Overlaps(eb, b) && !UiRect_Overlaps(eb, p) && !UiRect_Overlaps(eb, sb), "and clear of every control, the buttons, the popup and the stamina bar");
+        Check(eb.y + eb.h < sb.y && eb.x + eb.w <= 520.0f, "above the stamina bar and clear of the weapon readout");
     }
 
     printf("The layout is the one in the sketch\n");

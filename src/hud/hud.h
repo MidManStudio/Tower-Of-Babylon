@@ -17,9 +17,9 @@
 //
 // The stats (health, stamina, weapon and ammo, flashlight charge, the floor and its generator numbers, enemies, FPS) are in a
 // popup behind the STATS button, so the screen stays clear to play on. The STAMINA bar is the exception: it is always on the screen
-// (HudStamina_Draw, bottom centre), because running, sliding and diving are all paid for with it. Set HUD_VITALS_ALWAYS_ON to 1 to
-// keep a health bar on the screen as well.  The weapon with its ammo is always on the screen too.
-#define HUD_VITALS_ALWAYS_ON 0
+// (HudStamina_Draw, bottom centre), because running, sliding and diving are all paid for with it. The player's regular HEALTH is never on
+// the HUD (the owner's rule, docs/vitals.md): the screen's red edge and flash say how hurt you are. The EXTRA health has a bar above the
+// stamina bar, drawn only while there is some (HudExtra_Draw). The weapon with its ammo is always on the screen too.
 
 typedef struct {
     int   depthBits, msaaSamples;       // what the browser or the phone gave (-1 = unknown)
@@ -73,6 +73,8 @@ void HudRun_Draw(const HudView *v);
 void HudDebug_Draw(const HudView *v);
 // The always-on stamina bar, from plain values: the solo HUD and a session's screen both call it, so there is one bar, in one place (HudLayout_StaminaBar).
 void HudStamina_Draw(float stamina01, bool exhausted, float exhaustRecover01);
+// The extra health (docs/vitals.md): a bar above the stamina bar, 0 to 1, drawn ONLY while there is some (nothing at 0). The player's regular health is never on the HUD.
+void HudExtra_Draw(float extra01);
 bool HudDebug_HandleTap(Vector2 where);
 
 #endif

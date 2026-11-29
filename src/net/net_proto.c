@@ -57,6 +57,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
                           o->diveT, o->diveDirX, o->diveDirZ, o->lieStickX, o->lieStickY };
     for (int i = 0; i < 20; ++i) NetW_F32(w, f[i]);
     NetW_U8(w, o->flags);
+    NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -65,8 +66,9 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->px = f[0]; o->py = f[1]; o->pz = f[2]; o->velY = f[3]; o->moveVx = f[4]; o->moveVz = f[5]; o->knockX = f[6]; o->knockZ = f[7];
     o->stamina = f[8]; o->staminaDelay = f[9]; o->slideT = f[10]; o->slideSpeed0 = f[11]; o->slideCooldown = f[12]; o->slideDirX = f[13]; o->slideDirZ = f[14];
     o->diveT = f[15]; o->diveDirX = f[16]; o->diveDirZ = f[17]; o->lieStickX = f[18]; o->lieStickY = f[19];
-    o->flags = NetR_U8(r);
-    return true;                                                           // all eight flag bits mean something
+    o->flags = NetR_U8(r);                                                 // all eight flag bits mean something
+    o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
+    return o->status <= NET_STATUS_MAX;
 }
 
 static bool CharacterOk(const char *s, size_t n)                          // lowercase letters, digits and _ (a roster id), at most NET_CHARACTER_LEN - 1
@@ -173,7 +175,7 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         for (int i = 0; i < s->nRemote; ++i) {
             NetRemote *m = &s->remote[i];
             m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r);
-            if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED))) return false;
+            if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE)) || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
         }
         s->nMonster = NetR_U8(&r);
         if (s->nMonster > NET_MAX_MONSTERS) return false;

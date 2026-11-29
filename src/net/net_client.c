@@ -9,6 +9,7 @@
 
 #include "../dungeon/dungeon_generator.h"
 #include "net_driver.h"
+#include "net_vitals.h"
 
 #define TICK_MS (1000.0 / (double)NET_TICK_RATE)
 
@@ -138,6 +139,10 @@ void NetClient_Poll(NetClient *c, double nowMs)
         ++c->snapshotsSeen;
         if (m.u.snap.serverTick > c->lastServerTick) { c->lastServerTick = m.u.snap.serverTick; c->lastSnapMs = nowMs; }
         AddSnapshot(c, &m.u.snap, nowMs);
+        if (m.u.snap.started && m.u.snap.serverTick >= c->vitTick) {                   // the newest word on the player's own health
+            c->vitTick = m.u.snap.serverTick;
+            c->vit = (NetClientVitals){ m.u.snap.owner.hp, m.u.snap.owner.extra, m.u.snap.owner.status, m.u.snap.owner.bleed, m.u.snap.owner.heal };
+        }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);
     }
@@ -155,6 +160,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
 
 static void RunTick(NetClient *c, NetCmd cmd)
 {
+    cmd = NetVitals_Allow(cmd, c->vit.status);                                  // a downed player crawls and presses nothing, as the server will have it
     const int i = (int)(c->tick % NET_HISTORY);
     c->prevPos = c->player.position;
     NetSim_Step(&c->player, &cmd, &c->map);
@@ -277,6 +283,52 @@ bool NetClient_RemoteView(const NetClient *c, uint8_t id, double nowMs, Vector3 
     const NetRemote *r = Find(hold, id);
     *pos = RemotePos(r); *yaw = RemoteYaw(r);
     return true;
+}
+
+uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id)
+{
+    for (int i = 0; i < c->snapCount; ++i) {                                                // newest first
+        const NetRemote *r = Find(&c->snaps[i], id);
+        if (r) return r->flags;
+    }
+    return 0;
+}
+
+bool NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint8_t *id)
+{
+    const Vector3 me = NetClient_ViewPos(c);
+    float best = range * range; bool found = false;
+    for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
+        if (j == c->id || !(NetClient_RemoteFlags(c, (uint8_t)j) & NET_REM_DOWNED)) continue;
+        Vector3 pos; float yaw;
+        if (!NetClient_RemoteView(c, (uint8_t)j, nowMs, &pos, &yaw)) continue;
+        const float dx = pos.x - me.x, dz = pos.z - me.z, d2 = dx * dx + dz * dz;
+        if (d2 <= best && fabsf(pos.y - me.y) <= 1.5f) { best = d2; found = true; if (id) *id = (uint8_t)j; }
+    }
+    return found;
+}
+
+bool NetClient_CanSpectate(const NetClient *c, int id)
+{
+    if (id < 0 || id >= NET_MAX_PLAYERS || id == c->id) return false;
+    for (int i = 0; i < c->snapCount; ++i) {                                                // the newest snapshot that has them says
+        const NetRemote *r = Find(&c->snaps[i], (uint8_t)id);
+        if (r) return !(r->flags & NET_REM_AUDIENCE);
+    }
+    return false;
+}
+
+int NetClient_NextSpectatable(const NetClient *c, int afterId)
+{
+    for (int pass = 0; pass < 2; ++pass) {                                                  // standing players first (pass 0), then the downed
+        for (int k = 1; k <= NET_MAX_PLAYERS; ++k) {
+            const int j = (afterId + k + NET_MAX_PLAYERS * 2) % NET_MAX_PLAYERS;
+            if (!NetClient_CanSpectate(c, j)) continue;
+            if (pass == 0 && (NetClient_RemoteFlags(c, (uint8_t)j) & NET_REM_DOWNED)) continue;
+            return j;
+        }
+    }
+    return -1;
 }
 
 static const NetMonster *FindMon(const NetClientSnap *s, uint16_t id) { for (int i = 0; i < s->nm; ++i) if (s->m[i].id == id) return &s->m[i]; return NULL; }
