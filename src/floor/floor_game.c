@@ -46,6 +46,7 @@ static uint32_t Mix(uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; 
 // either alcove, with a metre of room round it. Chosen from the floor's own seed, so the same floor always has it in the same place.
 static void PlaceConsole(const FloorMap *map, int floorNumber, float *outX, float *outZ)
 {
+    if (Floor_ConsolePoint(map, outX, outZ)) return;           // the generator gave the floor a console socket: use it
     static int cand[MAP_MAX * MAP_MAX];
     const int W = map->w, H = map->h;
     const FloorShell sh = Floor_Shell(map);

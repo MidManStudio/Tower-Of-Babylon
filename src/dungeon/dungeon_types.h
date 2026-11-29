@@ -120,11 +120,31 @@ typedef enum {
 #define WALL_PILLAR    2
 
 // MapCell.flags
-#define CELL_RESERVED 0x01
+#define CELL_RESERVED 0x01   // the shell, zone borders and start rooms: the layout passes leave them alone
+#define CELL_PORTAL   0x02   // a tile of an opening cut through a zone border
+#define CELL_SOCKET   0x04   // inside the footprint of a socket (start room, console, elevator)
+
+// ---- the zone skeleton (docs/design/08, sections 5.2 to 5.4) ----------------------------------------------------------------
+// The floor west of the east strip is a grid of rectangular zones separated by one-tile walls; two zones that share a border are
+// joined by portals, openings 3 to 5 tiles wide. A socket is a reserved place with a role. Coordinates are tiles, rectangles are
+// inclusive, and a zone's rectangle is its interior (the border walls are outside it).
+#define ZONES_MAX   96
+#define PORTALS_MAX 192
+#define SOCKETS_MAX 64
+#define START_ROOM_TILES 9     // a start room is 9 by 9 tiles with 7 by 7 inside and a door 3 tiles wide
+
+enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
+enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3 };
+enum { DIR_EAST = 0, DIR_WEST = 1, DIR_SOUTH = 2, DIR_NORTH = 3 };   // the way a start room's door faces
+
+typedef struct { uint8_t x0, z0, x1, z1, kind, pad; } Zone;
+typedef struct { uint8_t a, b, x0, z0, x1, z1, vertical, pad; } Portal;   // a, b: the zones; vertical 1 = in a wall that runs along z
+typedef struct { uint8_t kind, zone, x0, z0, x1, z1, slot, dir; } Socket;  // the footprint; slot: team slot of a start room
 
 // The stages of one generation, for the timings in the report (FloorMap.stageMicros).
 typedef enum {
-    GEN_STAGE_SHELL = 0,    // the fixed shell and the bit grid
+    GEN_STAGE_SHELL = 0,    // the fixed shell
+    GEN_STAGE_SKELETON,     // the zones, the zone graph, the sockets, and stamping them
     GEN_STAGE_PROTECT,      // the protect mask
     GEN_STAGE_HALLS,        // choosing the pillar halls
     GEN_STAGE_PARTITIONS,   // the probe-driven partition pass
@@ -149,9 +169,18 @@ typedef struct {
 
     float startX, startZ;               // arrival from below (world units)
     float stairsX, stairsZ;             // up pad
-    float elevatorX, elevatorZ;         // unused, kept for existing code
+    float elevatorX, elevatorZ;         // the elevator socket (world units); 0, 0 when the floor has none
     float downX, downZ;                 // down pad
     float arriveAboveX, arriveAboveZ;   // arrival from above
+
+    // The skeleton: zones, the portals between them, the sockets. All zero on a floor built by hand.
+    int    zoneCount, portalCount, socketCount;
+    int    startCount;                  // start rooms: floor 1 only, one per team (clamped to the rooms that fit)
+    float  consoleX, consoleZ;          // the console socket (world units); consoleSet says whether there is one
+    bool   consoleSet;
+    Zone   zones[ZONES_MAX];
+    Portal portals[PORTALS_MAX];
+    Socket sockets[SOCKETS_MAX];
 
     // Generation report
     int   attempts;

@@ -111,4 +111,45 @@ static inline float Floor_CeilY(const FloorMap *f, float x, float z, float y)
 // these calls with a walk over the decks of a column; until then the roof is one plane.
 static inline float Floor_RoofY(const FloorMap *f) { (void)f; return WALL_HEIGHT; }
 
+// ---- the skeleton and its sockets (round R1) -----------------------------------------------------------------------------------
+// How many start rooms the floor has (floor 1 only; one per team, as many as fit and are fair).
+static inline int Floor_StartCount(const FloorMap *f) { return f->startCount; }
+
+// Where team slot `slot` starts: the middle of its start room, and the way it faces (towards the room's door). False when there is no
+// such room (every floor but the first, or a slot beyond the rooms): the caller then arrives from below, at the down door.
+static inline bool Floor_StartPoint(const FloorMap *f, int slot, float *x, float *z, float *yaw)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_START || s->slot != slot) continue;
+        *x = ((float)s->x0 + (float)s->x1) * 0.5f * TILE_SIZE;
+        *z = ((float)s->z0 + (float)s->z1) * 0.5f * TILE_SIZE;
+        const float pi2 = 1.5707963f;
+        *yaw = s->dir == DIR_EAST ? pi2 : (s->dir == DIR_WEST ? -pi2 : (s->dir == DIR_SOUTH ? 2.0f * pi2 : 0.0f));
+        return true;
+    }
+    return false;
+}
+
+// The console socket (world x, z of the middle of its 3 by 3 footprint), or false when the floor has none.
+static inline bool Floor_ConsolePoint(const FloorMap *f, float *x, float *z)
+{
+    if (!f->consoleSet) return false;
+    *x = f->consoleX;
+    *z = f->consoleZ;
+    return true;
+}
+
+// Whether tile (tx, tz) is within `tiles` tiles of the middle of any start room: where nothing hostile may spawn.
+static inline bool Floor_NearStart(const FloorMap *f, int tx, int tz, int tiles)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_START) continue;
+        const int dx = tx - (s->x0 + s->x1) / 2, dz = tz - (s->z0 + s->z1) / 2;
+        if (dx * dx + dz * dz < tiles * tiles) return true;
+    }
+    return false;
+}
+
 #endif

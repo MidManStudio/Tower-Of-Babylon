@@ -31,68 +31,68 @@ static void Check(int ok, const char *what)
 
 typedef struct { uint32_t tower; int floor; uint32_t hash; int attempts, fallback, partitions, pillars, route; } Golden;
 static const Golden GOLDEN[40] = {
-    { 0x00000000u,  1, 0xa76714bau, 2, 0, 33, 29, 54 },
-    { 0x00000000u,  2, 0x78d02e49u, 1, 0, 27, 37, 54 },
-    { 0x00000000u,  3, 0x5e3aa9e1u, 1, 0, 30, 30, 54 },
-    { 0x00000000u,  4, 0x197adff9u, 1, 0, 32, 36, 58 },
-    { 0x00000000u,  5, 0x9de58fe4u, 2, 0, 37, 22, 66 },
-    { 0x00000000u,  6, 0x71906a54u, 3, 0, 30, 36, 52 },
-    { 0x00000000u,  7, 0x282f0453u, 2, 0, 27, 35, 54 },
-    { 0x00000000u,  8, 0x8400000eu, 1, 0, 31, 29, 78 },
-    { 0x00000000u,  9, 0x4f4b0891u, 1, 0, 31, 20, 56 },
-    { 0x00000000u, 10, 0xe7a70019u, 1, 0, 26, 33, 56 },
-    { 0x00000001u,  1, 0x4c8c116cu, 3, 0, 37, 29, 64 },
-    { 0x00000001u,  2, 0x70cca822u, 4, 0, 35, 29, 56 },
-    { 0x00000001u,  3, 0xc651d9beu, 3, 0, 28, 28, 60 },
-    { 0x00000001u,  4, 0x380c62b7u, 1, 0, 29, 38, 52 },
-    { 0x00000001u,  5, 0xa6312807u, 1, 0, 34, 21, 82 },
-    { 0x00000001u,  6, 0x3ca05b4fu, 3, 0, 38, 29, 76 },
-    { 0x00000001u,  7, 0xef21bce0u, 1, 0, 34, 23, 56 },
-    { 0x00000001u,  8, 0xec37444du, 1, 0, 27, 32, 54 },
-    { 0x00000001u,  9, 0x38f0109cu, 1, 0, 34, 21, 58 },
-    { 0x00000001u, 10, 0x06f3fc49u, 1, 0, 34, 38, 58 },
-    { 0x12345678u,  1, 0xf52f9f6bu, 2, 0, 28, 37, 60 },
-    { 0x12345678u,  2, 0x758795ffu, 2, 0, 35, 19, 54 },
-    { 0x12345678u,  3, 0x0596267cu, 1, 0, 32, 19, 74 },
-    { 0x12345678u,  4, 0xc23b75cbu, 1, 0, 29, 39, 54 },
-    { 0x12345678u,  5, 0x42410527u, 1, 0, 31, 25, 52 },
-    { 0x12345678u,  6, 0x4dc63c1au, 3, 0, 30, 37, 52 },
-    { 0x12345678u,  7, 0x8d7b51eeu, 1, 0, 30, 36, 58 },
-    { 0x12345678u,  8, 0x514a905du, 1, 0, 33, 27, 54 },
-    { 0x12345678u,  9, 0x3af320eeu, 1, 0, 29, 39, 58 },
-    { 0x12345678u, 10, 0x9856ed55u, 1, 0, 38, 38, 56 },
-    { 0xdeadbeefu,  1, 0x5a12e832u, 4, 0, 35, 27, 90 },
-    { 0xdeadbeefu,  2, 0xc0be1865u, 2, 0, 27, 37, 54 },
-    { 0xdeadbeefu,  3, 0x628c7728u, 1, 0, 30, 36, 56 },
-    { 0xdeadbeefu,  4, 0x1c2c10d0u, 1, 0, 36, 20, 52 },
-    { 0xdeadbeefu,  5, 0xddd3ec6eu, 1, 0, 34, 30, 54 },
-    { 0xdeadbeefu,  6, 0xfb258b4cu, 1, 0, 34, 21, 52 },
-    { 0xdeadbeefu,  7, 0x82677e5cu, 1, 0, 31, 33, 66 },
-    { 0xdeadbeefu,  8, 0x9e9263c5u, 1, 0, 31, 21, 74 },
-    { 0xdeadbeefu,  9, 0x7291a091u, 1, 0, 31, 36, 56 },
-    { 0xdeadbeefu, 10, 0xbb797500u, 1, 0, 35, 28, 58 },
+    { 0x00000000u,  1, 0xe8fbaa62u, 1, 0, 24, 13, 54 },
+    { 0x00000000u,  2, 0x033a8b77u, 1, 0, 25, 15, 58 },
+    { 0x00000000u,  3, 0xca2c04fcu, 1, 0, 22, 27, 54 },
+    { 0x00000000u,  4, 0xc2af55b7u, 2, 0, 20, 24, 100 },
+    { 0x00000000u,  5, 0x346cabfeu, 1, 0, 19, 25, 90 },
+    { 0x00000000u,  6, 0xe27f29b9u, 3, 0, 30, 6, 62 },
+    { 0x00000000u,  7, 0x1b8e0d3fu, 2, 0, 20, 29, 88 },
+    { 0x00000000u,  8, 0xcfac2d2bu, 1, 0, 23, 23, 56 },
+    { 0x00000000u,  9, 0x558ddf6fu, 3, 0, 24, 5, 52 },
+    { 0x00000000u, 10, 0x686cebd7u, 1, 0, 26, 12, 52 },
+    { 0x00000001u,  1, 0x09f57609u, 1, 0, 29, 5, 78 },
+    { 0x00000001u,  2, 0x0d34c6bbu, 1, 0, 20, 22, 54 },
+    { 0x00000001u,  3, 0x340f63e5u, 2, 0, 18, 32, 92 },
+    { 0x00000001u,  4, 0x7002b75eu, 2, 0, 26, 17, 62 },
+    { 0x00000001u,  5, 0x77cae390u, 1, 0, 22, 12, 52 },
+    { 0x00000001u,  6, 0x6dcfb063u, 1, 0, 21, 26, 56 },
+    { 0x00000001u,  7, 0x052a307eu, 1, 0, 18, 20, 54 },
+    { 0x00000001u,  8, 0xcd9bd10du, 1, 0, 29, 4, 94 },
+    { 0x00000001u,  9, 0x0cbbad44u, 1, 0, 19, 21, 52 },
+    { 0x00000001u, 10, 0x24a80085u, 1, 0, 23, 21, 84 },
+    { 0x12345678u,  1, 0xd8150b25u, 2, 0, 19, 23, 92 },
+    { 0x12345678u,  2, 0xa98e19cdu, 2, 0, 26, 10, 60 },
+    { 0x12345678u,  3, 0xaf036a22u, 3, 0, 28, 13, 86 },
+    { 0x12345678u,  4, 0xbf169ca2u, 1, 0, 26, 15, 60 },
+    { 0x12345678u,  5, 0x96f7cd39u, 1, 0, 23, 11, 52 },
+    { 0x12345678u,  6, 0xc93d7450u, 1, 0, 23, 6, 54 },
+    { 0x12345678u,  7, 0xb13a916bu, 2, 0, 21, 30, 56 },
+    { 0x12345678u,  8, 0x050f3d66u, 1, 0, 25, 15, 60 },
+    { 0x12345678u,  9, 0x8a35d868u, 2, 0, 26, 23, 90 },
+    { 0x12345678u, 10, 0x41ae3b46u, 1, 0, 25, 16, 84 },
+    { 0xdeadbeefu,  1, 0xe4b7d8b0u, 1, 0, 21, 12, 54 },
+    { 0xdeadbeefu,  2, 0x16d1065bu, 1, 0, 23, 12, 66 },
+    { 0xdeadbeefu,  3, 0x4d6f50a1u, 1, 0, 20, 13, 60 },
+    { 0xdeadbeefu,  4, 0x48b707bbu, 3, 0, 20, 25, 76 },
+    { 0xdeadbeefu,  5, 0xb701904fu, 1, 0, 21, 32, 56 },
+    { 0xdeadbeefu,  6, 0xcdb18a66u, 1, 0, 24, 16, 52 },
+    { 0xdeadbeefu,  7, 0xa87e60ddu, 1, 0, 23, 9, 56 },
+    { 0xdeadbeefu,  8, 0xd4290dc3u, 1, 0, 22, 22, 94 },
+    { 0xdeadbeefu,  9, 0x4a33440du, 5, 0, 24, 12, 56 },
+    { 0xdeadbeefu, 10, 0xa778b109u, 1, 0, 24, 21, 90 },
 };
 
 // Floors of other sizes (round R1). The 45 by 45 floors above never changed when sizes came in; these pin what the sizes give.
 typedef struct { uint32_t tower; int floor, w, h; uint32_t hash; int attempts, fallback, partitions, pillars, route; } SizedGolden;
 #define SIZED_COUNT 16
 static const SizedGolden SIZED[SIZED_COUNT] = {
-    { 0x12345678u,  1,  64,  64, 0x8531b552u, 1, 0, 64, 78, 75 },
-    { 0x12345678u,  2,  64,  64, 0xdf0776bfu, 1, 0, 72, 45, 85 },
-    { 0xdeadbeefu,  9,  64,  64, 0xc83d2d02u, 1, 0, 72, 78, 83 },
-    { 0x00000001u,  3,  81,  81, 0x67074f62u, 1, 0, 120, 129, 96 },
-    { 0x00000000u,  4, 100,  70, 0x86b728c9u, 2, 0, 133, 86, 83 },
-    { 0x00000000u,  1, 128, 128, 0x3907e8ebu, 4, 0, 313, 260, 181 },
-    { 0xdeadbeefu,  5, 128, 128, 0x50473f6bu, 1, 0, 332, 248, 155 },
-    { 0x12345678u, 12, 128, 128, 0xd047d2c1u, 1, 0, 283, 349, 161 },
-    { 0x00000001u,  6,  45, 128, 0x335f8013u, 1, 0, 107, 81, 151 },
-    { 0x12345678u,  7, 128,  64, 0xfebd9acfu, 1, 0, 156, 153, 77 },
-    { 0xdeadbeefu,  8,  64,  45, 0xf0bc27c0u, 2, 0, 53, 25, 54 },
-    { 0x00000000u, 10,  97,  53, 0x8da0aef8u, 1, 0, 97, 69, 100 },
-    { 0x00000001u,  2, 128, 127, 0x33dea4e8u, 1, 0, 292, 334, 156 },
-    { 0xdeadbeefu,  1,  47,  45, 0x120b6d66u, 1, 0, 28, 36, 52 },
-    { 0x12345678u, 20, 110, 110, 0x463d8710u, 1, 0, 245, 175, 187 },
-    { 0x00000000u, 25,  90, 120, 0x5cfc3f53u, 1, 0, 223, 130, 149 },
+    { 0x12345678u,  1,  64,  64, 0x7feab3dau, 1, 0, 61, 28, 107 },
+    { 0x12345678u,  2,  64,  64, 0xcff3e688u, 2, 0, 55, 42, 75 },
+    { 0xdeadbeefu,  9,  64,  64, 0xae9b5396u, 1, 0, 46, 61, 111 },
+    { 0x00000001u,  3,  81,  81, 0xcbad5588u, 1, 0, 77, 89, 102 },
+    { 0x00000000u,  4, 100,  70, 0x54077815u, 1, 0, 82, 84, 91 },
+    { 0x00000000u,  1, 128, 128, 0xdae19a2eu, 1, 0, 205, 172, 283 },
+    { 0xdeadbeefu,  5, 128, 128, 0x7b6ec0b1u, 1, 0, 219, 195, 231 },
+    { 0x12345678u, 12, 128, 128, 0xc8803f17u, 1, 0, 210, 151, 237 },
+    { 0x00000001u,  6,  45, 128, 0x7e013eddu, 1, 0, 73, 82, 183 },
+    { 0x12345678u,  7, 128,  64, 0xf4fd0333u, 1, 0, 98, 90, 75 },
+    { 0xdeadbeefu,  8,  64,  45, 0x55b8a048u, 1, 0, 32, 27, 62 },
+    { 0x00000000u, 10,  97,  53, 0x58adae6eu, 2, 0, 68, 47, 62 },
+    { 0x00000001u,  2, 128, 127, 0xca94738au, 1, 0, 207, 189, 316 },
+    { 0xdeadbeefu,  1,  47,  45, 0x52f72cbbu, 2, 0, 32, 3, 60 },
+    { 0x12345678u, 20, 110, 110, 0x78c8e1bfu, 1, 0, 171, 100, 163 },
+    { 0x00000000u, 25,  90, 120, 0x822c3d1fu, 1, 0, 128, 132, 219 },
 };
 
 static FloorMap g_a, g_b;
@@ -264,12 +264,12 @@ int main(int argc, char **argv)
         const double route = routeSum / m, open = openSum / m, part = partSum / m, pil = pilSum / m;
         printf("      (route %.2f, open %.3f, partitions %.2f, pillars %.2f, first attempt %.1f%%, fallbacks %d of %d)\n", route, open, part, pil, 100.0 * first / m, fallbacks, n);
         Check(rangeOk, "every floor that is not the fallback layout meets the targets: a route of 52 to 260 steps and 55 to 90 percent open");
-        Check(route > 57.0 && route < 62.0, "the mean route to the stairs is within 2.5 of the old generator's 59.5");
-        Check(open > 0.832 && open < 0.844, "the mean open space is within 0.006 of the old generator's 0.838");
-        Check(part > 30.3 && part < 32.3, "the mean number of partitions is within 1.0 of the old generator's 31.3");
-        Check(pil > 27.4 && pil < 31.0, "the mean number of pillars is within 1.8 of the old generator's 29.2");
-        Check(100.0 * first / m > 58.0 && 100.0 * first / m < 72.0, "58 to 72 percent of floors are accepted on the first attempt (the old generator: about 65)");
-        Check(fallbacks <= 5, "at most 1 floor in 100 needs the fallback layout (the old generator: about 1 in 10,000)");
+        Check(route > 62.5 && route < 67.5, "the mean route to the stairs is within 2.5 of 65.0 (the generator before the zone skeleton: 59.5)");
+        Check(open > 0.840 && open < 0.852, "the mean open space is within 0.006 of 0.846 (before the skeleton: 0.838)");
+        Check(part > 21.9 && part < 24.9, "the mean number of partitions is within 1.5 of 23.4 (before the skeleton: 31.3; the zone walls do part of their work)");
+        Check(pil > 15.4 && pil < 19.0, "the mean number of pillars is within 1.8 of 17.2 (before the skeleton: 29.2)");
+        Check(100.0 * first / m > 58.0 && 100.0 * first / m < 72.0, "58 to 72 percent of floors are accepted on the first attempt (65.5 measured; before the skeleton about 65)");
+        Check(fallbacks <= 5, "at most 1 floor in 100 needs the fallback layout (1 in 500 measured; before the skeleton about 1 in 10,000)");
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

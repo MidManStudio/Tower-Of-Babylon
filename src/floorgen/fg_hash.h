@@ -44,6 +44,26 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
     h = FgHashU32(h, (uint32_t)f->pathLength);
     h = FgHashU32(h, (uint32_t)f->attempts);
     h = FgHashByte(h, f->usedFallback ? 1u : 0u);
+    // The skeleton: the zones, the portals, the sockets (the console and elevator points follow from them).
+    h = FgHashByte(h, (uint32_t)f->zoneCount);
+    h = FgHashByte(h, (uint32_t)f->portalCount);
+    h = FgHashByte(h, (uint32_t)f->socketCount);
+    h = FgHashByte(h, (uint32_t)f->startCount);
+    h = FgHashByte(h, f->consoleSet ? 1u : 0u);
+    for (int i = 0; i < f->zoneCount; ++i) {
+        const Zone *q = &f->zones[i];
+        h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0); h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->kind);
+    }
+    for (int i = 0; i < f->portalCount; ++i) {
+        const Portal *q = &f->portals[i];
+        h = FgHashByte(h, q->a); h = FgHashByte(h, q->b); h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0);
+        h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->vertical);
+    }
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *q = &f->sockets[i];
+        h = FgHashByte(h, q->kind); h = FgHashByte(h, q->zone); h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0);
+        h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->slot); h = FgHashByte(h, q->dir);
+    }
     return h;
 }
 

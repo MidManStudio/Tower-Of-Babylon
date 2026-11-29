@@ -16,6 +16,7 @@
 #include "../enemies/enemy_manager.h"
 #include "../floor/floor_game.h"
 #include "../swarm/swarm_config.h"
+#include "../dungeon/floor_access.h"
 #include "../dungeon/staircase.h"
 
 // This file is what SimTick and the functions around it in main.c became, moved as they were (docs/sim.md, "How it was moved"). The
@@ -145,12 +146,24 @@ static void TryDive(GameSim *s, Vector2 move)
     if (PlayerDiveAvailable(&s->player) && (s->player.exhausted || s->player.stamina < STAMINA_DIVE_COST)) Say(s, "TOO TIRED TO DIVE");
 }
 
+// Where the player starts or comes back to life: in the first start room on floor 1 (which has them), in front of the down door otherwise.
+static void SpawnPoint(const GameSim *s, Vector3 *pos, float *yaw)
+{
+    float x, z, a;
+    if (s->window.currentFloor == 1 && Floor_StartPoint(s->map, 0, &x, &z, &a)) {
+        *pos = (Vector3){ x, 0.0f, z };
+        *yaw = a;
+        return;
+    }
+    Staircase_SpawnBelow(pos, yaw);
+}
+
 static void RespawnPlayer(GameSim *s)
 {
     ResetPlayerHealth(&s->player);
     Vector3 pos;
     float yaw;
-    Staircase_SpawnBelow(&pos, &yaw);
+    SpawnPoint(s, &pos, &yaw);
     TeleportPlayer(&s->player, pos, yaw);
     s->prevEye = s->player.camera.position;
     s->prevAim = s->player.aimBlend; s->prevLean = s->player.leanBlend;
@@ -566,7 +579,7 @@ void GameSim_Begin(GameSim *s)
     {
         Vector3 spawn;
         float spawnYaw;
-        Staircase_SpawnBelow(&spawn, &spawnYaw);
+        SpawnPoint(s, &spawn, &spawnYaw);
         InitPlayerController(&s->player, spawn.x, spawn.z);
         TeleportPlayer(&s->player, spawn, spawnYaw);
     }

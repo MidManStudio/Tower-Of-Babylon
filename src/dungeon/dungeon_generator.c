@@ -13,6 +13,7 @@
 #include "../floorgen/fg_clock.h"
 #include "../floorgen/fg_fixed.h"
 #include "../floorgen/fg_probe.h"
+#include "../floorgen/fg_skeleton.h"
 #include "../floorgen/fg_rng.h"
 
 // Integer only: no float, no double and no libm in this file (docs/floorgen.md). The one float, the display fraction in the
@@ -76,7 +77,7 @@ uint32_t DungeonFloorSeed(uint32_t towerSeed, int floorNum)
 
 const char *GenStageName(int stage)
 {
-    static const char *const names[GEN_STAGE_COUNT] = { "shell", "protect", "halls", "partitions", "pillars", "pockets", "measure" };
+    static const char *const names[GEN_STAGE_COUNT] = { "shell", "skeleton", "protect", "halls", "partitions", "pillars", "pockets", "measure" };
     return stage >= 0 && stage < GEN_STAGE_COUNT ? names[stage] : "?";
 }
 
@@ -94,7 +95,11 @@ typedef struct {
     bool         hall[MAP_MAX][MAP_MAX];          // kept open of partitions, filled with pillars
     int          hallX[MAX_HALLS], hallZ[MAX_HALLS], hallCount;
     bool         trackProbes;                     // while set, SetWall keeps the probe field in step (the partition pass)
+    int          teams;                           // start rooms wanted on floor 1
+    FgSkeleton   sk;                              // the grid the zones were cut from
 } Ctx;
+
+static FgGraph g_graph;                           // the zone graph's distances, for the fairness choice (36 KB, static: not for the stack)
 
 static inline bool InB(const Ctx *c, int x, int z) { return x >= 0 && z >= 0 && x < c->w && z < c->h; }
 
@@ -177,6 +182,123 @@ static void StampShell(FloorMap *f)
     f->arriveAboveZ = Tile_ToWorld(sh.arriveAboveZ);
 }
 
+// ---- the skeleton, stamped ---------------------------------------------------------------------------------------------------
+// The zones, portals and sockets are decided by fg_skeleton.h; these put them on the tiles.
+
+// A wall of the skeleton or of a start room: reserved, so the layout passes leave it alone. The shell's own walls stay as they are.
+static void StampBorderWall(FloorMap *f, int x, int z)
+{
+    MapCell *cell = &f->grid[z][x];
+    if (cell->type == TILE_WALL && (cell->flags & CELL_RESERVED)) return;
+    cell->type = TILE_WALL;
+    cell->variant = WALL_PARTITION;
+    cell->flags |= CELL_RESERVED;
+}
+
+static void OpenCell(FloorMap *f, int x, int z, uint8_t flags)
+{
+    MapCell *cell = &f->grid[z][x];
+    cell->type = TILE_FLOOR;
+    cell->variant = WALL_SHELL;
+    cell->flags = flags;
+}
+
+// One-tile walls between the zones (the wall at the east strip only where there is no alcove), the gaps merging left in them, and
+// the portals.
+static void StampZones(Ctx *c)
+{
+    FloorMap *f = c->f;
+    const FgSkeleton *sk = &c->sk;
+    for (int i = 1; i <= sk->cols; ++i) {
+        const int x = sk->bx[i];
+        const int z0 = (i == sk->cols) ? 9 : 1, z1 = (i == sk->cols) ? c->h - 10 : c->h - 2;
+        for (int z = z0; z <= z1; ++z) StampBorderWall(f, x, z);
+    }
+    for (int j = 1; j < sk->rows; ++j)
+        for (int x = 1; x <= c->w - 10; ++x) StampBorderWall(f, x, sk->bz[j]);
+    for (int k = 0; k < sk->openCount; ++k)
+        for (int t = sk->open[k].lo; t <= sk->open[k].hi; ++t) {
+            if (sk->open[k].vertical) OpenCell(f, sk->open[k].coord, t, 0); else OpenCell(f, t, sk->open[k].coord, 0);
+        }
+    for (int p = 0; p < f->portalCount; ++p) {
+        const Portal *q = &f->portals[p];
+        for (int z = q->z0; z <= q->z1; ++z)
+            for (int x = q->x0; x <= q->x1; ++x) OpenCell(f, x, z, CELL_PORTAL);
+    }
+}
+
+// Start rooms: a 9 by 9 ring of reserved wall, 7 by 7 reserved floor inside, a door of three tiles in the middle of the side that faces
+// the floor. The console and the elevator are only marked (CELL_SOCKET), so nothing is built on them.
+static void StampSockets(Ctx *c)
+{
+    FloorMap *f = c->f;
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind == SOCKET_START) {
+            for (int z = s->z0; z <= s->z1; ++z)
+                for (int x = s->x0; x <= s->x1; ++x) {
+                    const bool ring = x == s->x0 || x == s->x1 || z == s->z0 || z == s->z1;
+                    if (ring) StampBorderWall(f, x, z);
+                    else OpenCell(f, x, z, CELL_RESERVED | CELL_SOCKET);
+                }
+            for (int k = 3; k <= 5; ++k) {
+                int x = 0, z = 0;
+                switch (s->dir) {
+                    case DIR_EAST:  x = s->x1;     z = s->z0 + k; break;
+                    case DIR_WEST:  x = s->x0;     z = s->z0 + k; break;
+                    case DIR_SOUTH: x = s->x0 + k; z = s->z1;     break;
+                    default:        x = s->x0 + k; z = s->z0;     break;
+                }
+                OpenCell(f, x, z, CELL_RESERVED | CELL_SOCKET);
+            }
+        } else {
+            for (int z = s->z0; z <= s->z1; ++z)
+                for (int x = s->x0; x <= s->x1; ++x) f->grid[z][x].flags |= CELL_SOCKET;
+        }
+    }
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        const int cx = (s->x0 + s->x1) / 2, cz = (s->z0 + s->z1) / 2;
+        if (s->kind == SOCKET_START && s->slot == 0) { f->startX = Tile_ToWorld(cx); f->startZ = Tile_ToWorld(cz); }
+        else if (s->kind == SOCKET_CONSOLE) { f->consoleX = Tile_ToWorld(cx); f->consoleZ = Tile_ToWorld(cz); }
+        else if (s->kind == SOCKET_ELEVATOR) { f->elevatorX = Tile_ToWorld(cx); f->elevatorZ = Tile_ToWorld(cz); }
+    }
+}
+
+// Stages 1 to 3 on the floor: the skeleton, the zone graph and the sockets, from their own streams, then stamped. False when the start
+// rooms cannot be made fair to the teams (the attempt is thrown away); the fallback attempt takes any assignment, so it cannot fail.
+static bool BuildSkeleton(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
+{
+    FloorMap *f = c->f;
+    FgPcg32 rng;
+    f->zoneCount = f->portalCount = f->socketCount = f->startCount = 0;
+    f->consoleSet = false;
+    f->consoleX = f->consoleZ = f->elevatorX = f->elevatorZ = Tile_ToWorld(0);
+    FgStream(&rng, seed64, FG_STREAM_SKELETON, 0, attempt);
+    FgSkeleton_Build(f, &rng, &c->sk);
+    FgStream(&rng, seed64, FG_STREAM_GRAPH, 0, attempt);
+    FgGraph_Build(f, &rng, (f->zoneCount + 2) / 3, &g_graph);
+    const int fairPercent = fallback ? 100000 : FG_FAIR_PERCENT;
+    bool ok = false;
+    for (int t = 0; t < 16 && !ok; ++t) {
+        FgStream(&rng, seed64, FG_STREAM_SOCKETS, (uint32_t)t, attempt);
+        ok = FgSockets_Assign(f, &rng, &g_graph, c->teams, fairPercent);
+    }
+    if (!ok) return false;
+    StampZones(c);
+    StampSockets(c);
+    return true;
+}
+
+static void MarkProt(Ctx *c, int x0, int z0, int x1, int z1)
+{
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > c->w - 1) x1 = c->w - 1;
+    if (z1 > c->h - 1) z1 = c->h - 1;
+    for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) c->prot[z][x] = true;
+}
+
 static void BuildProtectMask(Ctx *c)
 {
     const int r2 = OPEN_RADIUS_TILES * OPEN_RADIUS_TILES;
@@ -190,6 +312,19 @@ static void BuildProtectMask(Ctx *c)
             if (dx * dx + dz * dz <= r2) p = true;
             c->prot[z][x] = p;
         }
+    // Nothing is built in a portal or two tiles round it, on the console or the elevator or a tile round them, or in front of a door.
+    const FloorMap *f = c->f;
+    for (int i = 0; i < f->portalCount; ++i) MarkProt(c, f->portals[i].x0 - 2, f->portals[i].z0 - 2, f->portals[i].x1 + 2, f->portals[i].z1 + 2);
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_START) { MarkProt(c, s->x0 - 1, s->z0 - 1, s->x1 + 1, s->z1 + 1); continue; }
+        switch (s->dir) {
+            case DIR_EAST:  MarkProt(c, s->x1 + 1, s->z0 + 2, s->x1 + 3, s->z0 + 6); break;
+            case DIR_WEST:  MarkProt(c, s->x0 - 3, s->z0 + 2, s->x0 - 1, s->z0 + 6); break;
+            case DIR_SOUTH: MarkProt(c, s->x0 + 2, s->z1 + 1, s->x0 + 6, s->z1 + 3); break;
+            default:        MarkProt(c, s->x0 + 2, s->z0 - 3, s->x0 + 6, s->z0 - 1); break;
+        }
+    }
 }
 
 // Squared distance from a tile to the nearer of the two approach points.
@@ -577,6 +712,7 @@ typedef struct {
     int   pockets;
     int   openTiles;
     int   routeMax;                    // the longest route to the stairs this floor's size allows
+    bool  socketsOk;                   // false when the start rooms could not be made fair to the teams
 } Metrics;
 
 static void Measure(const FloorMap *f, Metrics *m)
@@ -605,6 +741,7 @@ static void Measure(const FloorMap *f, Metrics *m)
     m->arriveAboveReached = g_dist[sh.arriveAboveZ * W + sh.arriveAboveX] >= 0;
     m->pathLength = m->upPadReached ? g_dist[sh.upPadZ * W + sh.upPadX] : -1;
     m->routeMax = RouteMaxFor(W, H);
+    m->socketsOk = true;
 
     int open = 0;
     for (int z = 0; z < H; ++z)
@@ -617,6 +754,7 @@ static void Measure(const FloorMap *f, Metrics *m)
 // The rules every floor must satisfy, including the fallback layout. NULL when they hold.
 static const char *MetricsError(const Metrics *m)
 {
+    if (!m->socketsOk)                  return "no fair start rooms for the teams";
     if (!m->reservedIntact)             return "fixed shell or stair alcoves were changed";
     if (!m->upPadReached)               return "up pad not reachable from arrival";
     if (!m->arriveAboveReached)         return "arrival from above not reachable";
@@ -625,11 +763,65 @@ static const char *MetricsError(const Metrics *m)
     return NULL;
 }
 
+// The skeleton of a floor: zones inside the floor and apart, portals open and between the zones they join, sockets where they say. NULL
+// when it is sound or the floor has none (one built by hand).
+static const char *SkeletonError(const FloorMap *f)
+{
+    if (f->zoneCount == 0) return NULL;
+    if (f->zoneCount > ZONES_MAX || f->portalCount > PORTALS_MAX || f->socketCount > SOCKETS_MAX) return "skeleton tables are over full";
+    for (int a = 0; a < f->zoneCount; ++a) {
+        const Zone *A = &f->zones[a];
+        if (A->x0 < 1 || A->z0 < 1 || A->x1 > f->w - 2 || A->z1 > f->h - 2 || A->x0 > A->x1 || A->z0 > A->z1) return "a zone is outside the map";
+        for (int b = a + 1; b < f->zoneCount; ++b) {
+            const Zone *B = &f->zones[b];
+            if (!(A->x1 < B->x0 || B->x1 < A->x0 || A->z1 < B->z0 || B->z1 < A->z0)) return "two zones overlap";
+        }
+    }
+    for (int p = 0; p < f->portalCount; ++p) {
+        const Portal *q = &f->portals[p];
+        const int len = q->vertical ? q->z1 - q->z0 + 1 : q->x1 - q->x0 + 1;
+        if (q->a >= f->zoneCount || q->b >= f->zoneCount || len < 3 || len > 5) return "a portal is malformed";
+        for (int z = q->z0; z <= q->z1; ++z)
+            for (int x = q->x0; x <= q->x1; ++x)
+                if (f->grid[z][x].type == TILE_WALL || !(f->grid[z][x].flags & CELL_PORTAL)) return "a portal is not open";
+    }
+    int rooms = 0;
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind == SOCKET_START) {
+            ++rooms;
+            if (s->x1 - s->x0 + 1 != START_ROOM_TILES || s->z1 - s->z0 + 1 != START_ROOM_TILES) return "a start room is not 9 by 9";
+            for (int z = s->z0 + 1; z < s->z1; ++z)
+                for (int x = s->x0 + 1; x < s->x1; ++x)
+                    if (f->grid[z][x].type == TILE_WALL || !(f->grid[z][x].flags & CELL_RESERVED)) return "a start room is not open inside";
+            int doors = 0;
+            for (int k = 0; k < START_ROOM_TILES; ++k) {
+                int x, z;
+                switch (s->dir) {
+                    case DIR_EAST: x = s->x1; z = s->z0 + k; break;
+                    case DIR_WEST: x = s->x0; z = s->z0 + k; break;
+                    case DIR_SOUTH: x = s->x0 + k; z = s->z1; break;
+                    default: x = s->x0 + k; z = s->z0; break;
+                }
+                if (f->grid[z][x].type != TILE_WALL) ++doors;
+            }
+            if (doors != 3) return "a start room has not exactly one door of three tiles";
+        } else {
+            for (int z = s->z0; z <= s->z1; ++z)
+                for (int x = s->x0; x <= s->x1; ++x)
+                    if (f->grid[z][x].type == TILE_WALL || !(f->grid[z][x].flags & CELL_SOCKET)) return "a socket is not open ground";
+        }
+    }
+    if (rooms != f->startCount) return "start room count does not match the sockets";
+    return NULL;
+}
+
 bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
 {
     Metrics m;
     Measure(f, &m);
     const char *err = MetricsError(&m);
+    if (!err) err = SkeletonError(f);
     if (err && why && whySize) snprintf(why, whySize, "%s", err);
     return err == NULL;
 }
@@ -648,7 +840,7 @@ static void StageEnd(FloorMap *f, GenStage s, uint32_t t0) { f->stageMicros[s] +
 
 // One attempt. Every random choice comes from a stream of its own (the zone's halls, partitions and pillars), keyed by the floor's
 // seed and the attempt number, so the stages do not disturb each other.
-static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool fallback, Metrics *m)
+static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool fallback, int teams, Metrics *m)
 {
     static Ctx c;
     const uint64_t seed64 = FgFloorSeed64(floorSeed);
@@ -660,13 +852,25 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     c.probeCols = ((c.w - 1 - FG_PROBE_ORIGIN) / FG_PROBE_STRIDE) + 1;
     c.probeRows = ((c.h - 1 - FG_PROBE_ORIGIN) / FG_PROBE_STRIDE) + 1;
     c.maxPartitions = ScaleByArea(MAX_PARTITIONS, c.hallArea);
+    c.teams = teams;
     uint32_t t = FgClockMicros();
 
     StampShell(f);
-    SyncBits(&c);
     StageEnd(f, GEN_STAGE_SHELL, t);
 
     t = FgClockMicros();
+    const bool socketsOk = BuildSkeleton(&c, seed64, attempt, fallback);
+    StageEnd(f, GEN_STAGE_SKELETON, t);
+    if (!socketsOk) {                                              // no fair start rooms: the attempt is over before the layout
+        memset(m, 0, sizeof *m);
+        m->reservedIntact = true;
+        m->routeMax = RouteMaxFor(f->w, f->h);
+        m->socketsOk = false;
+        return;
+    }
+
+    t = FgClockMicros();
+    SyncBits(&c);
     BuildProtectMask(&c);
     StageEnd(f, GEN_STAGE_PROTECT, t);
 
@@ -697,9 +901,11 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     StageEnd(f, GEN_STAGE_MEASURE, t);
 }
 
-void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, int w, int h)
+void GenerateFloorMapEx(FloorMap *outFloor, int floorNum, uint32_t baseSeed, const GenParams *params)
 {
     const uint32_t started = FgClockMicros();
+    const int w = params->w, h = params->h;
+    const int teams = params->teams < 1 ? 1 : (params->teams > 4 ? 4 : params->teams);
     outFloor->w = w < FLOOR_TILES_MIN ? FLOOR_TILES_MIN : (w > FLOOR_TILES_MAX ? FLOOR_TILES_MAX : w);
     outFloor->h = h < FLOOR_TILES_MIN ? FLOOR_TILES_MIN : (h > FLOOR_TILES_MAX ? FLOOR_TILES_MAX : h);
     const uint32_t floorSeed = DungeonFloorSeed(baseSeed, floorNum);
@@ -709,7 +915,7 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
 
     Metrics m;
     for (int attempt = 0; attempt < GEN_MAX_ATTEMPTS; ++attempt) {
-        BuildAttempt(outFloor, floorSeed, (uint32_t)attempt, false, &m);
+        BuildAttempt(outFloor, floorSeed, (uint32_t)attempt, false, teams, &m);
         if (MetricsError(&m) == NULL && MeetsTargets(outFloor)) {
             outFloor->attempts = attempt + 1;
             outFloor->usedFallback = false;
@@ -718,7 +924,7 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
         }
     }
     // Pillar hall with no partitions. It always passes, so the player is never stuck.
-    BuildAttempt(outFloor, floorSeed, GEN_MAX_ATTEMPTS, true, &m);
+    BuildAttempt(outFloor, floorSeed, GEN_MAX_ATTEMPTS, true, teams, &m);
     outFloor->attempts = GEN_MAX_ATTEMPTS;
     outFloor->usedFallback = true;
     outFloor->genMicros = FgClockMicros() - started;
@@ -728,4 +934,11 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
 void GenerateFloorMap(FloorMap *outFloor, int floorNum, uint32_t baseSeed)
 {
     GenerateFloorMapSized(outFloor, floorNum, baseSeed, MAP_WIDTH, MAP_HEIGHT);
+}
+
+// The same floor of w by h tiles for one team (floor 1 has one start room).
+void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, int w, int h)
+{
+    const GenParams p = { w, h, 1 };
+    GenerateFloorMapEx(outFloor, floorNum, baseSeed, &p);
 }

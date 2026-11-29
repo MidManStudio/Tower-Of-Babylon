@@ -717,7 +717,7 @@ int main(void)
         box.x += 0.3f; box.y = 0.0f;
         GoTo(box);
         TallyClear();
-        for (int i = 0; i < 600; ++i) { God(); Stp(None()); }
+        for (int i = 0; i < 600; ++i) { God(); GoTo(box); Stp(None()); }      // kept on the box: a monster that reaches it must not push the player off
         int fulls = 0;
         for (const char *s = T.all; (s = strstr(s, " FULL")) != NULL; ++s) ++fulls;
         Check(fulls >= 8 && fulls <= 11, "with the stack full the message comes about once every two seconds, not at every step (10 in 20 seconds)");

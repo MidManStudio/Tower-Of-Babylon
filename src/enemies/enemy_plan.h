@@ -59,6 +59,7 @@ static inline bool EnemyPlan_Candidate(const FloorMap *map, int x, int z)
     const FloorShell sh = Floor_Shell(map);                                   // the arrival points of a floor of this size
     if (hypotf((float)(x - sh.arriveBelowX), (float)(z - sh.arriveBelowZ)) < ENEMY_SAFE_TILES) return false;
     if (hypotf((float)(x - sh.arriveAboveX), (float)(z - sh.arriveAboveZ)) < ENEMY_SAFE_TILES) return false;
+    if (Floor_NearStart(map, x, z, (int)ENEMY_SAFE_TILES)) return false;     // nor near a start room (floor 1)
     return true;
 }
 

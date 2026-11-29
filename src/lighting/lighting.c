@@ -157,7 +157,9 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
             const int d1 = abs(tx - sh.upApproachX) + abs(tz - sh.upApproachZ);
             const int d2 = abs(tx - sh.downApproachX) + abs(tz - sh.downApproachZ);
             if (d1 <= 8 || d2 <= 8) m = LIGHT_ON;
-            if (g_panelAt[tz][tx] >= 0) continue;   // two lattice points shifted onto the same tile: one panel per tile
+            // Two lattice points shifted onto the same or neighbouring tiles (beside a wall, as the zone borders are): one panel there.
+            if (g_panelAt[tz][tx] >= 0 || (tx > 0 && g_panelAt[tz][tx - 1] >= 0) || (tx + 1 < g_w && g_panelAt[tz][tx + 1] >= 0) ||
+                (tz > 0 && g_panelAt[tz - 1][tx] >= 0) || (tz + 1 < g_h && g_panelAt[tz + 1][tx] >= 0)) continue;
             AddFixture(tx, tz, true, LIGHT_REACH_TILES, m, id);
         }
     }

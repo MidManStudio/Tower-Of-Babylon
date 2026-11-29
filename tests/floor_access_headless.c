@@ -136,7 +136,10 @@ int main(void)
             for (int z = s.upDoorZ0; z <= s.upDoorZ1; ++z) if (f->grid[z][s.wallX].type == TILE_WALL) ++badPads;
             for (int z = s.downDoorZ0; z <= s.downDoorZ1; ++z) if (f->grid[z][s.wallX].type == TILE_WALL) ++badPads;
             if (f->grid[s.upAlcoveZ1][s.wallX + 1].type != TILE_WALL || f->grid[s.downAlcoveZ0][s.wallX + 1].type != TILE_WALL) ++badPads;
-            if (fabsf(f->startX - Tile_ToWorld(s.arriveBelowX)) > 0.001f || fabsf(f->startZ - Tile_ToWorld(s.arriveBelowZ)) > 0.001f) ++badPads;
+            // The arrival point: in front of the down door, except on floor 1, which starts in its first start room.
+            float sx = Tile_ToWorld(s.arriveBelowX), sz = Tile_ToWorld(s.arriveBelowZ), roomYaw;
+            if (f->floorNumber == 1 && f->startCount > 0 && !Floor_StartPoint(f, 0, &sx, &sz, &roomYaw)) ++badPads;
+            if (fabsf(f->startX - sx) > 0.001f || fabsf(f->startZ - sz) > 0.001f) ++badPads;
 
             for (int z = -3; z < h + 3; ++z)
                 for (int x = -3; x < w + 3; ++x) {

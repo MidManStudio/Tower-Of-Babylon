@@ -1,0 +1,128 @@
+{
+  "handover_for": "Next chat on Tower-Of-Babylon floor generation. Round R1 is built but needs its closing checks (below) and your phone test; then R2 (cover). Multiplayer/net is another chat: src/net must not be edited here unless asked.",
+  "written": "2026-11-25 (Africa/Lagos)",
+  "how_to_use": "Paste or attach at the start of the new chat. It is a summary written by the previous chat: verify anything that matters against the repo, docs/floorgen.md and docs/design/08 before building on it. The previous chat's sandbox is gone: the only copy of the work is the tarball r1_skeleton_start_rooms.tar.gz (apply it, commit, then pull).",
+  "user": {
+    "name": "Mid (GitHub Mid-D-Man)",
+    "role": "Founder of MidManStudio, software engineer (Rust, C#, JavaScript, TypeScript; Blazor, Svelte, Leptos), writes the C game in Termux",
+    "devices": "Mobile first on a Samsung Galaxy A13 (Android) via GitHub; MacBook Pro mid-2010 (patched macOS Catalina) as the laptop",
+    "github": [
+      "https://github.com/Mid-D-Man",
+      "https://github.com/MidManStudio"
+    ],
+    "how_the_user_ships": "Receives ONE tarball, drops it into .mdix/replacements/ next to replacements.mdix (nested paths need no manifest change), commits to main, builds and tests on the phone, reports in plain words, then says 'pull in latest changes' before the next step.",
+    "how_the_user_wants_the_chat_to_work": "Wants results, not narration, and speed ('hurry up'). Gets angry when work is split into sub-rounds or when the chat starts the next round before the current one is complete: deliver a whole round as one delivery and do not invent R1a/R1b/R2a. Does NOT want a handover JSON offered or written unless explicitly asked (this one was asked for). Plain language; no cursing back."
+  },
+  "project": {
+    "name": "Tower-Of-Babylon",
+    "repo": "https://github.com/MidManStudio/Tower-Of-Babylon",
+    "what": "C99 + raylib first-person dungeon game for WASM and Android, 800x450 logical screen. Fixed 30 Hz sim. Floors are built from a 32-bit seed on the server and every client.",
+    "this_chat_covers": "The tower itself, procedural floor generation (plan: docs/design/08, research: 09, module docs: docs/floorgen.md and docs/dungeon.md) and small gameplay mechanics. Multiplayer is another chat.",
+    "other_chats_edit_the_same_files": "enemy_plan.h (monster placement, shared with the server's gvex world), net/, lobby, hud, docs/testing.md and others change upstream between your turns: always git fetch, merge (stash, reset --hard origin/main, stash pop) and rebuild overwritten files from latest origin/main right before packaging."
+  },
+  "standing_rules_from_the_user": [
+    "Never assume Claude Code CLI is used; treat skill files as prompt instructions.",
+    "Start of a chat: clone/inspect https://github.com/Mid-D-Man/mdix-scaffold and https://github.com/Mid-D-Man/everything-claude-code.git and read relevant skills (nothing in them was specific to this C work).",
+    "Deliver ONE nested tarball (paths relative to the project root, no top folder) for the replacements workflow; never also present the files individually; never bundle .github/workflows files (give those directly). ALWAYS call present_files on the tarball: in R1a the file was written but not attached and the user had to ask 'where is the tarball'.",
+    "Docs are updated with every change; every source file has a NOTICE header pointing to a docs section (docs/floorgen.md for src/floorgen, tools/bench_floorgen.c and the floorgen tests; docs/dungeon.md for the dungeon files).",
+    "Each headless test is one file inside a -D guard with its build line as the first '//   cc ' line of the header; tools/run_tests.sh picks up tests/*_headless.c by glob. mray's web build compiles EVERY .c file, so any .c with a main() must be inside a guard.",
+    "New rules are tested AND broken on purpose in copies to prove the test would notice (the user's style); report which were not.",
+    "Rust in the AI environment cannot exceed ~1.75; do not run DixScript-Rust. Static analysis for reviews; running the repo's own tests and throwaway benchmarks is fine.",
+    "Zero assumptions: check APIs and structure first, research when needed, ask when context is missing. Measure before optimising.",
+    "Skip the 'Anti-Villain King' lore rules: they belong to another project.",
+    "The generator (src/dungeon/dungeon_generator.c and src/floorgen/*.h) is integer only: no float literal, no libm, and its test rejects even the WORD 'floor' inside a string or identifier in the generator file (use 'map' or 'ground').",
+    "Do not split a round into sub-rounds in what you tell the user."
+  ],
+  "decisions_from_the_user": {
+    "sizes": "solo 45 tiles per side, two teams 64, absolute maximum 128; three or four teams not confirmed (the plan proposed 81).",
+    "accepted_defaults": "6 m per level; cover walls 0.45 m and 0.85 m; safe zone = a zone with two sentinel gates on random floors; team start rooms on floor 1 and boss arenas; integer-only generator (every old seed gives a different floor); build rounds R0 to R5.",
+    "tested_by_the_user": "R0 and R1a (floors of 45 to 128, stair frame, lighting window, heap, incremental probes) were tested on the user's device and work.",
+    "other": "keep the current colours; themes floral, fungal, mechanical on top of the corporate office; missions and special rooms still to be brainstormed; free low-poly assets (CC0 first, licence ledger)."
+  },
+  "repo_state": {
+    "base_commit": "origin/main 1ff231b (includes R0, R0 finish and R1a, which the user applied and tested)",
+    "delivered": "r1_skeleton_start_rooms.tar.gz: the rest of round R1 (20 code and doc files plus this handover). Not pushed by the previous chat; the user applies it.",
+    "main_c_touched": false,
+    "files_new": [
+      "src/floorgen/fg_skeleton.h",
+      "tests/floorgen_skeleton_headless.c",
+      "docs/handover/floorgen-r1-handover.json"
+    ],
+    "files_changed": [
+      "src/dungeon/dungeon_types.h (Zone, Portal, Socket, CELL_PORTAL/CELL_SOCKET, FloorMap zones/portals/sockets/startCount/consoleX/Z/consoleSet, GEN_STAGE_SKELETON)",
+      "src/dungeon/dungeon_generator.c and .h (BuildSkeleton, StampZones, StampSockets, protect-mask additions, SkeletonError, GenParams, GenerateFloorMapEx)",
+      "src/dungeon/floor_access.h (Floor_StartCount, Floor_StartPoint, Floor_ConsolePoint, Floor_NearStart)",
+      "src/floorgen/fg_rng.h (FG_GEN_VERSION 2)",
+      "src/floorgen/fg_hash.h (hashes zones, portals, sockets)",
+      "src/floor/floor_game.c (console from the socket)",
+      "src/sim/game_sim.c (floor-1 spawn and respawn in the first start room: SpawnPoint)",
+      "src/enemies/enemy_plan.h and spider_ai.c (keep monsters away from start rooms)",
+      "src/lighting/lighting.c (no two panels on the same OR neighbouring tiles)",
+      "tests/floor_access_headless.c, floorgen_hash_headless.c (56 goldens re-pinned, statistics checks re-based), floorgen_rng_headless.c (vectors re-pinned), game_sim_headless.c (box test keeps the player on the box), net_headless.c (floor 2 for the server and dive scenarios)",
+      "docs/floorgen.md, docs/testing.md"
+    ]
+  },
+  "r1_done": [
+    "R1a (already on main): MAP_MAX 128, FloorMap w/h, GenerateFloorMapSized, FloorShell, stair frame (Staircase_SetFrame), lighting window, pocket heap, incremental probes, TOWER_FLOOR_TILES (dungeon_types.h, default 45), GameSim_InitSized, bench size= option.",
+    "Zone skeleton: round((w-10)/16) by round((h-2)/16) cells west of the east strip, boundaries moved up to 3 tiles, merges (1 in 6, at most 1 per 5 cells), the east strip middle as a zone of its own; zones are inclusive interior rectangles, border walls one tile (variant WALL_PARTITION, reserved).",
+    "Zone graph: candidate edges where borders are 3+ long, Kruskal by stream weights, loops = (zones+2)/3 between zones far apart in the tree, bridges removed, portals 3-5 wide (two on a border of 14+, 2 tiles from the ends where it is 7+ long), Floyd-Warshall distances between zone centres.",
+    "Sockets: start rooms on floor 1 (9x9, 7x7 inside, 3-tile door, edge zones away from the east column, one per team 1-4 as many as fit), console (zone with 3+ portals, not stairs/start, farthest from the starts, fair to all), elevator (strip zone middle, FloorMap.elevatorX/Z, unused by anything yet). Fairness is CHOSEN (each new start within 125% of the earlier ones' stairs distance; console within 125% for all starts) and the attempt is rejected when impossible; the fallback attempt accepts anything.",
+    "Floor_StartPoint(f, slot, &x, &z, &yaw); startX/startZ = slot 0 on floor 1, so the net server spawns there; GameSim spawns/respawns there on floor 1.",
+    "GenerateFloorMapEx(out, floor, seed, &GenParams{w,h,teams}); GenerateFloorMap and GenerateFloorMapSized are one team.",
+    "New test floorgen_skeleton_headless.c (4,400 floors incl. 1,000 seeds at each of 45/64/81/128, then 1,800 floors of 2-4 teams, fairness recomputed independently); 56 goldens re-pinned; RNG vectors re-pinned with a Python implementation validated against the version 1 values."
+  ],
+  "r1_left": [
+    "Break the new rules on purpose in copies (not done): e.g. skip a portal, 8-tile portal, 8x8 start room, fairPercent huge in FgSockets_Assign (fairness check must fail), console inside an alcove, door width 2, border wall variant not reserved, bridge removal disabled (zones with one door), SetWall into a portal margin; confirm floorgen_skeleton_headless.c fails each.",
+    "Update docs/dungeon.md (dungeon_types.h, generator, floor_access.h sections, floor_access_headless note) and docs/design/08 (status line, R1 row) and docs/design/README if it lists build state; floorgen.md already has a 'Round R1, the rest' section.",
+    "Phone checks by the user: floor 1 now starts in a closed 9x9 room (does the start yaw face the door? does it feel right?), console placement, monster spawns away from the room, route lengths, frame time at 64.",
+    "Decide FG_FAIR_PERCENT (125) and the sizes for 3-4 teams from play (measured: 81 is enough for 3 teams, 4 teams want 100).",
+    "Cosmetic: zone borders use WALL_PARTITION; a distinct wall variant would let the renderer tell borders from partitions."
+  ],
+  "verification": {
+    "full_suite_on_clean_clone": "45 PASS, 0 FAIL, 4 SKIP (tests/server_smoke.sh; tests/net_session_check.sh; tests/server_smoke_quic.sh; tests/net_driver_check.sh)",
+    "context": "The clean clone was origin/main 1ff231b with the tarball applied. The SKIPs are tests the net chat made depend on cargo, which the sandbox lacks (server_smoke.sh, net_session_check.sh, net_driver_check.sh) plus the QUIC one; they could not be run.",
+    "also_checked": "floorgen_skeleton_headless.c all passing (1 fallback in 4,400 floors, 0 in 1,800 multi-team floors); standalone skeleton driver on 1,000 seeds at 7 sizes (zones disjoint, graph connected, portals valid).",
+    "not_verified": "the phone, the browser/Emscripten build, ARM; no rule was broken on purpose yet; fairness at 45 by 45 with more than one team is not promised (only three west zones can hold a room)."
+  },
+  "findings": [
+    "Fairness by reroll was hopeless (2-4 teams almost always outside 125%); choosing starts and console with the ratio in mind fixed it: 0 fallbacks over 1,800 floors for 2 teams at 64/81, 3 at 81/100, 4 at 100/128. Before: 4 teams on 81 failed 77% of tries, 3 on 81 24%.",
+    "Statistics changed with zones: mean route 59.5 -> 65.0, partitions 31.3 -> 23.4, pillars 29.2 -> 17.2, open 0.838 -> 0.846; fallback 1 in 500 (was ~1 in 10,000). The hash test's statistics checks were re-based on these.",
+    "Speeds (x86 -O2, 200 floors): 128x128 whole floor 6.4 ms, skeleton stage 423 us; 45x45 about 0.3 ms.",
+    "Upstream moved enemy placement into src/enemies/enemy_plan.h (shared with the server's creature world); the near-start rule lives there.",
+    "Lighting's fixture lattice lines coincide with zone borders, so lattice points shift onto neighbouring tiles beside walls; the rule is now no panel on the same or a neighbouring tile.",
+    "net_headless: floor 1 now spawns in a closed room, so scenarios that sprint/dive use floor 2. If the net chat wants floor 1 there it must teleport the player out of the room.",
+    "game_sim_headless 'stack full' test: a monster can reach the ammo box and push the player off on some layouts; the test now keeps the player on the box.",
+    "Python port of SplitMix64/PCG32 stream derivation reproduces the version 1 vectors exactly; it was used to compute the version 2 vectors."
+  ],
+  "sandbox_notes": [
+    "pip install ziglang wasmtime --break-system-packages works; tests/floorgen_wasm_check.sh uses it (56 goldens, native vs wasm32-wasi under a 64 KB stack).",
+    "No clang, no emcc, no cargo in the sandbox; gcc 13.3 only. /bin/sh lacks the 'time' keyword, process substitution and brace expansion: use bash -c. Start the 3-minute suite detached: (setsid nohup bash tools/run_tests.sh > log 2>&1 < /dev/null &) in a COPY of the tree and poll; it uses fixed /tmp paths so never run two at once.",
+    "A pgrep -f for run_tests.sh matches its own command line: check with ps -eo args | grep '^bash tools/run_tests.sh'."
+  ],
+  "next_steps": [
+    "Apply r1_skeleton_start_rooms.tar.gz (or have the user commit it), git fetch, then finish the 'r1_left' list: the break-on-purpose checks, docs/dungeon.md and design/08 updates, a clean full-suite run. Do not announce a sub-round.",
+    "When the user confirms the phone feel of the start rooms and floors, round R2 (cover) per docs/design/08 section 15: wall classes end to end (collision, shots, sight, light, drawing), the cluster library and the cubicle-farm and lounge zone types (zones now exist). Notes from the analysis already done are in 'r2_design_notes'."
+  ],
+  "r2_design_notes": [
+    "Standing eye height 0.63 m, lying 0.40 m (player_controller.h): low cover 0.45 hides a lying player and a standing one shoots over it; mid 0.85 hides a standing player.",
+    "Storage idea: a 'cover' byte in MapCell's padding (0 = full wall, 1 low, 2 mid) keeps hand-built test fixtures full by default; Floor_WallClass maps type+cover to WALL_CLASS_* and Floor_WallTopY to 0.45/0.85/WALL_HEIGHT. The R0 accessors already carry level and class arguments.",
+    "Dungeon_Raycast and PushOut read box tops through Floor_WallTopY already (a ray or sphere above a low top passes); monster sight (Probe_CastRay in dungeon_probes.c) is 2D and needs heights; Clanckers scan through walls so cover does not hide from them; swarm and spider nav keep cover as solid.",
+    "Lighting: g_open must become 'light-open' (cover does not stop light, its top is lit); renderer: DrawWallFaces needs a bottom y (the neighbour's top) so a full wall above a cover tile still shows its face, a top face for cover, and ceiling quads over cover tiles (today only open tiles get ceilings).",
+    "Player stays 2D-blocked by cover; vaulting is a later mechanic. Cluster placement runs after the layout on open spans away from reserved tiles with 3-tile lanes; the cubicle farm and lounge zones use the zone skeleton."
+  ],
+  "open_items": [
+    "Size for three or four teams (81 proposed; data says 4 teams want 100, cap 128).",
+    "Hole edges and 6 m drops, elevator behaviour, safe floor vs safe zone, collapse on stacked floors (docs/design/08 section 17).",
+    "Online play still builds 45x45 floors with 1 team (src/net uses GenerateFloorMap); the size and team count must travel in the join message (net chat).",
+    "docs/design/README.md 'Where the game is today' is stale; left alone.",
+    "Babylon-01 doc (design/11) adds tower bands (mechanical, containment/observation with viewports, deep-space vaults) and hazards: belongs to the themes round, not R1/R2."
+  ],
+  "where_to_read_more": {
+    "plan": "docs/design/08-floor-generation.md",
+    "research_and_measurements": "docs/design/09-floor-generation-research.md",
+    "module_doc_and_round_status": "docs/floorgen.md",
+    "generator_description": "docs/dungeon.md",
+    "tests": "docs/testing.md",
+    "skeleton_module": "src/floorgen/fg_skeleton.h"
+  }
+}

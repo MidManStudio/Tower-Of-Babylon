@@ -72,7 +72,7 @@ static NetCmd OneShot(void *user, uint32_t t)      // walk to the right; at one 
 static void World(int n, NetLinkCfg cfg, uint32_t seed)
 {
     g_nClients = n; g_now = 1000.0;
-    NetServer_Init(&g_srv, 12345u, 1);
+    NetServer_Init(&g_srv, 12345u, 2);   // floor 2: floor 1 starts in a closed start room, and the dive scenarios need open ground to sprint on
     memset(g_srvHist, 0, sizeof g_srvHist);
     g_nextSrvTick = g_now + TICK_MS;
     g_airTicks = g_sprintTicks = g_slideTicks = g_diveTicks = 0; g_topSpeed = g_topHeight = 0.0f;
@@ -321,7 +321,7 @@ int main(void)
 
         // A client of another version.
         static NetLoopback L; NetLoopback_Init(&L, 2u); NetLoopback_SetBoth(&L, Link(5.0f, 0.0f, 0.0f, 0.0f));
-        NetServer_Init(&g_srv, 12345u, 1);
+        NetServer_Init(&g_srv, 12345u, 2);   // floor 2: floor 1 starts in a closed start room, and the dive scenarios need open ground to sprint on
         const int slot = NetServer_AddClient(&g_srv, NetLoopback_End(&L, 1), 0.0);
         NetTransport cli = NetLoopback_End(&L, 0);
         NetMsg h; memset(&h, 0, sizeof h); h.kind = NET_MSG_HELLO; h.u.hello.version = 99;
@@ -353,7 +353,7 @@ int main(void)
     printf("\nthe dive in the movement state\n");
     {
         static FloorMap fm;
-        GenerateFloorMap(&fm, 1, 4242u);
+        GenerateFloorMap(&fm, 2, 4242u);          // floor 2: floor 1 starts in a closed start room, and the dive needs open ground to sprint on
         PlayerController a; NetSim_Spawn(&a, fm.startX, fm.startZ);
         NetCmd go = NetCmd_Make(1.0f, 0.0f, 0.0f, 0.0f, NET_BTN_SPRINT), dive = NetCmd_Make(1.0f, 0.0f, 0.0f, 0.0f, NET_BTN_SPRINT | NET_BTN_DIVE);
         for (int i = 0; i < 40; ++i) NetSim_Step(&a, &go, &fm);
@@ -568,7 +568,7 @@ int main(void)
     printf("\nwhat the server does with commands it should not trust\n");
     {
         static NetLoopback L; NetLoopback_Init(&L, 31u); NetLoopback_SetBoth(&L, Link(5.0f, 0.0f, 0.0f, 0.0f));
-        NetServer_Init(&g_srv, 12345u, 1);
+        NetServer_Init(&g_srv, 12345u, 2);   // floor 2: floor 1 starts in a closed start room, and the dive scenarios need open ground to sprint on
         const int slot = NetServer_AddClient(&g_srv, NetLoopback_End(&L, 1), 0.0);
         NetTransport cli = NetLoopback_End(&L, 0);
         NetServerClient *sc = &g_srv.c[slot];

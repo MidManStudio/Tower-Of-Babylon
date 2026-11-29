@@ -160,6 +160,7 @@ void Spiders_SpawnForFloor(const FloorMap *f, int tier)
             if (Floor_Reserved(f, x, z) || Floor_Solid(f, 0, x, z)) continue;
             if (hypotf((float)(x - sh.arriveBelowX), (float)(z - sh.arriveBelowZ)) < SPIDER_SAFE_TILES) continue;
             if (hypotf((float)(x - sh.arriveAboveX), (float)(z - sh.arriveAboveZ)) < SPIDER_SAFE_TILES) continue;
+            if (Floor_NearStart(f, x, z, (int)SPIDER_SAFE_TILES)) continue;                  // nor near a start room (floor 1)
             cand[n++] = z * W + x;
         }
 
