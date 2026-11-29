@@ -252,6 +252,31 @@ int main(void)
         Check(FloorGame_Phase() == 1, "the clock waits for the console");
     }
 
+    printf("\n-- the start room\n");
+    {   // 24 towers of 64 by 64 floors (a 45 by 45 floor only has rooms on its west edge, so every door faces east): the player starts inside
+        // the first start room, looking at its door. The direction is read off the camera the player
+        // really has, not worked out again from a formula, so a sign wrong in Floor_StartPoint shows here (the north and south rooms once were).
+        int inside = 0, faces = 0, seen[4] = { 0, 0, 0, 0 };
+        for (unsigned seed = 1; seed <= 24; ++seed) {
+            BootSized(seed, 64);
+            const FloorMap *fm = sim.map;
+            for (int i = 0; i < fm->socketCount; ++i) {
+                const Socket *k = &fm->sockets[i];
+                if (k->kind != SOCKET_START || k->slot != 0) continue;
+                const int tx = Floor_TileOfWorld(sim.player.position.x), tz = Floor_TileOfWorld(sim.player.position.z);
+                if (tx > k->x0 && tx < k->x1 && tz > k->z0 && tz < k->z1) ++inside;
+                const float dx = k->dir == DIR_EAST ? 1.0f : (k->dir == DIR_WEST ? -1.0f : 0.0f), dz = k->dir == DIR_SOUTH ? 1.0f : (k->dir == DIR_NORTH ? -1.0f : 0.0f);
+                const float lx = sim.player.camera.target.x - sim.player.camera.position.x, lz = sim.player.camera.target.z - sim.player.camera.position.z;
+                const float len = sqrtf(lx * lx + lz * lz);
+                if (len > 0.0f && (lx * dx + lz * dz) / len > 0.99f) ++faces;
+                ++seen[k->dir & 3];
+            }
+        }
+        Check(inside == 24, "on 24 towers of 64 by 64 floors the player starts inside the first start room");
+        Check(faces == 24, "and looks straight at its door");
+        Check(seen[DIR_EAST] > 0 && seen[DIR_NORTH] > 0 && seen[DIR_SOUTH] > 0, "(and those 24 rooms have doors facing east, north and south, so every yaw a room can need is tried; none faces west, the east column has no room)");
+    }
+
     printf("\n-- the flashlight, which says on and off\n");
     {
         Boot(1);

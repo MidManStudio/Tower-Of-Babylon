@@ -125,7 +125,7 @@ static inline bool Floor_StartPoint(const FloorMap *f, int slot, float *x, float
         *x = ((float)s->x0 + (float)s->x1) * 0.5f * TILE_SIZE;
         *z = ((float)s->z0 + (float)s->z1) * 0.5f * TILE_SIZE;
         const float pi2 = 1.5707963f;
-        *yaw = s->dir == DIR_EAST ? pi2 : (s->dir == DIR_WEST ? -pi2 : (s->dir == DIR_SOUTH ? 2.0f * pi2 : 0.0f));
+        *yaw = s->dir == DIR_EAST ? pi2 : (s->dir == DIR_WEST ? -pi2 : (s->dir == DIR_SOUTH ? 0.0f : 2.0f * pi2));   // the player looks along (sin yaw, cos yaw): +z is south
         return true;
     }
     return false;

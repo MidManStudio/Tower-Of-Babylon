@@ -36,6 +36,9 @@ static void Check(int ok, const char *what)
 
 static FloorMap g_f, g_g;
 
+// A wall the layout passes built (partition or pillar): the skeleton's own walls are all reserved.
+static int Built(const FloorMap *f, int x, int z) { return x >= 0 && z >= 0 && x < f->w && z < f->h && f->grid[z][x].type == TILE_WALL && !(f->grid[z][x].flags & CELL_RESERVED); }
+
 static int Solid(const FloorMap *f, int x, int z) { return x < 0 || z < 0 || x >= f->w || z >= f->h || f->grid[z][x].type == TILE_WALL; }
 
 // ---- oracles -----------------------------------------------------------------------------------------------------------------
@@ -100,7 +103,7 @@ int main(void)
     static const int SIZES[4] = { 45, 64, 81, 128 };
     printf("The skeleton on 1,000 seeds at each of four sizes (floor 1, one team)\n");
     long floors = 0, fallbacks = 0;
-    long badValid = 0, badZones = 0, badStray = 0, badBorder = 0, badGraph = 0, badReach = 0, badPortal = 0, badRoom = 0, badFacing = 0, badSock = 0, badNoStart = 0, badPoint = 0, badDet = 0;
+    long badValid = 0, badZones = 0, badStray = 0, badBorder = 0, badGraph = 0, badReach = 0, badPortal = 0, badRoom = 0, badFacing = 0, badSock = 0, badNoStart = 0, badPoint = 0, badDet = 0, badBridge = 0, badBorderRes = 0, badMargin = 0, badLane = 0, badConsoleZone = 0;
     for (int si = 0; si < 4; ++si) {
         const int n = SIZES[si];
         for (int k = 0; k < 1000; ++k) {
@@ -119,6 +122,7 @@ int main(void)
                     const Zone *A = &f->zones[a];
                     if (A->x0 < 1 || A->z0 < 1 || A->x1 > f->w - 2 || A->z1 > f->h - 2) ++badZones;
                     if (A->kind == ZONE_STRIP) ++strips;
+                    else if (A->x1 - A->x0 + 1 < 8 || A->z1 - A->z0 + 1 < 8) ++badZones;     // no zone is narrower or lower than 8 inside
                     for (int b = a + 1; b < f->zoneCount; ++b) { const Zone *B = &f->zones[b]; if (!(A->x1 < B->x0 || B->x1 < A->x0 || A->z1 < B->z0 || B->z1 < A->z0)) ++badZones; }
                 }
                 if (strips != 1 || f->zoneCount < 2) ++badZones;
@@ -132,12 +136,16 @@ int main(void)
                         const Zone *A = &f->zones[a], *B = &f->zones[b];
                         if (A->x1 + 2 == B->x0 || B->x1 + 2 == A->x0) {
                             const int x = A->x1 + 2 == B->x0 ? A->x1 + 1 : B->x1 + 1;
-                            for (int z = FgIMax(A->z0, B->z0); z <= FgIMin(A->z1, B->z1); ++z)
+                            for (int z = FgIMax(A->z0, B->z0); z <= FgIMin(A->z1, B->z1); ++z) {
                                 if (!Solid(f, x, z) && !(f->grid[z][x].flags & CELL_PORTAL)) ++badBorder;
+                                else if (Solid(f, x, z) && !(f->grid[z][x].flags & CELL_RESERVED)) ++badBorderRes;
+                            }
                         } else if (A->z1 + 2 == B->z0 || B->z1 + 2 == A->z0) {
                             const int z = A->z1 + 2 == B->z0 ? A->z1 + 1 : B->z1 + 1;
-                            for (int x = FgIMax(A->x0, B->x0); x <= FgIMin(A->x1, B->x1); ++x)
+                            for (int x = FgIMax(A->x0, B->x0); x <= FgIMin(A->x1, B->x1); ++x) {
                                 if (!Solid(f, x, z) && !(f->grid[z][x].flags & CELL_PORTAL)) ++badBorder;
+                                else if (Solid(f, x, z) && !(f->grid[z][x].flags & CELL_RESERVED)) ++badBorderRes;
+                            }
                         }
                     }
 
@@ -145,6 +153,19 @@ int main(void)
                 for (int i = 0; i < f->zoneCount; ++i) g_uf[i] = i;
                 for (int p = 0; p < f->portalCount; ++p) g_uf[Find(f->portals[p].a)] = Find(f->portals[p].b);
                 for (int i = 1; i < f->zoneCount; ++i) if (Find(i) != Find(0)) { ++badGraph; break; }
+
+                // no portal is a bridge: with any one of them closed (when no other portal joins the same two zones) every zone is still reached
+                for (int p = 0; p < f->portalCount; ++p) {
+                    int same = 0;
+                    for (int q = 0; q < f->portalCount; ++q)
+                        if ((f->portals[q].a == f->portals[p].a && f->portals[q].b == f->portals[p].b) || (f->portals[q].a == f->portals[p].b && f->portals[q].b == f->portals[p].a)) ++same;
+                    if (same > 1) continue;
+                    for (int i = 0; i < f->zoneCount; ++i) g_uf[i] = i;
+                    for (int q = 0; q < f->portalCount; ++q) if (q != p) g_uf[Find(f->portals[q].a)] = Find(f->portals[q].b);
+                    int cut = 0;
+                    for (int i = 1; i < f->zoneCount; ++i) if (Find(i) != Find(0)) { cut = 1; break; }
+                    if (cut) { ++badBridge; break; }
+                }
 
                 // nothing is cut off
                 int open = 0;
@@ -156,11 +177,17 @@ int main(void)
                     const Portal *q = &f->portals[p];
                     const int len = q->vertical ? q->z1 - q->z0 + 1 : q->x1 - q->x0 + 1;
                     if (len < 3 || len > 5) ++badPortal;
+                    for (int zz = q->z0; zz <= q->z1; ++zz) for (int xx = q->x0; xx <= q->x1; ++xx) if (Solid(f, xx, zz) || !(f->grid[zz][xx].flags & CELL_PORTAL)) ++badPortal;   // every tile of it is open and marked
                     const Zone *A = &f->zones[q->a], *B = &f->zones[q->b];
                     const int lo = q->vertical ? FgIMax(A->z0, B->z0) : FgIMax(A->x0, B->x0), hi = q->vertical ? FgIMin(A->z1, B->z1) : FgIMin(A->x1, B->x1);
                     const int p0 = q->vertical ? q->z0 : q->x0, p1 = q->vertical ? q->z1 : q->x1;
                     if (p0 < lo || p1 > hi) ++badPortal;
                     if (hi - lo + 1 >= 7 && (p0 < lo + 2 || p1 > hi - 2)) ++badPortal;
+                    // nothing the layout builds (a wall that is not reserved) in the portal or the two tiles in front of it on either side. The
+                    // corners of the margin are left out on purpose: the pocket fill may wall a cut-off leftover there (2 floors in 4,000).
+                    for (int zz = q->z0 - (q->vertical ? 0 : 2); zz <= q->z1 + (q->vertical ? 0 : 2); ++zz)
+                        for (int xx = q->x0 - (q->vertical ? 2 : 0); xx <= q->x1 + (q->vertical ? 2 : 0); ++xx)
+                            if (Built(f, xx, zz)) ++badMargin;
                 }
 
                 // sockets
@@ -183,19 +210,39 @@ int main(void)
                         float px, pz, yaw;
                         if (!Floor_StartPoint(f, s->slot, &px, &pz, &yaw)) { ++badPoint; continue; }
                         // facing: four tiles ahead of the middle is the door
-                        const int dx = (int)lroundf(sinf(yaw)), dz = (int)lroundf(-cosf(yaw));
+                        const int dx = (int)lroundf(sinf(yaw)), dz = (int)lroundf(cosf(yaw));      // the player's forward is (sin yaw, cos yaw), as player_controller.c's look direction
                         const int mx = (s->x0 + s->x1) / 2, mz = (s->z0 + s->z1) / 2;
                         if (fabsf(px - (float)mx * TILE_SIZE) > 0.01f || fabsf(pz - (float)mz * TILE_SIZE) > 0.01f) ++badPoint;
                         if (Solid(f, mx + 4 * dx, mz + 4 * dz) || (dx == 0 && dz == 0)) ++badFacing;
+                        // the lane in front of the door, 5 wide and 3 deep, has nothing built in it
+                        for (int a = 2; a <= 6; ++a)
+                            for (int d = 1; d <= 3; ++d) {
+                                int lx = 0, lz = 0;
+                                switch (s->dir) {
+                                    case DIR_EAST:  lx = s->x1 + d; lz = s->z0 + a; break;
+                                    case DIR_WEST:  lx = s->x0 - d; lz = s->z0 + a; break;
+                                    case DIR_SOUTH: lx = s->x0 + a; lz = s->z1 + d; break;
+                                    default:        lx = s->x0 + a; lz = s->z0 - d; break;
+                                }
+                                if (Built(f, lx, lz)) ++badLane;
+                            }
                     } else if (s->kind == SOCKET_CONSOLE) {
                         ++consoles;
                         for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) if (Solid(f, xx, zz) || InShell(f, xx, zz)) ++badSock;
+                        for (int zz = s->z0 - 1; zz <= s->z1 + 1; ++zz) for (int xx = s->x0 - 1; xx <= s->x1 + 1; ++xx) if (Built(f, xx, zz)) ++badLane;
+                        {
+                            const FloorShell sh = FloorShell_Make(f->w, f->h);
+                            const int zUp = InZone(f, sh.upApproachX, sh.upApproachZ), zDown = InZone(f, sh.downApproachX, sh.downApproachZ);
+                            if (s->zone == zUp || s->zone == zDown) ++badConsoleZone;                // not in the zone of either stairs
+                            for (int j = 0; j < f->socketCount; ++j) if (f->sockets[j].kind == SOCKET_START && f->sockets[j].zone == s->zone) ++badConsoleZone;   // nor in a start room's zone
+                        }
                         float cx, cz;
                         if (!Floor_ConsolePoint(f, &cx, &cz) || fabsf(cx - (float)((s->x0 + s->x1) / 2) * TILE_SIZE) > 0.01f) ++badSock;
                     } else if (s->kind == SOCKET_ELEVATOR) {
                         ++elevators;
                         for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) if (Solid(f, xx, zz)) ++badSock;
                         if (f->zones[s->zone].kind != ZONE_STRIP) ++badSock;
+                        for (int zz = s->z0 - 1; zz <= s->z1 + 1; ++zz) for (int xx = s->x0 - 1; xx <= s->x1 + 1; ++xx) if (Built(f, xx, zz)) ++badLane;
                     }
                 }
                 if (consoles != 1 || elevators != 1) ++badSock;
@@ -218,10 +265,15 @@ int main(void)
     Check(badBorder == 0, "a border between two zones is wall everywhere except where a portal is cut");
     Check(badGraph == 0, "the zone graph is connected through the portals");
     Check(badReach == 0, "every open tile can be reached on foot from the arrival: nothing is cut off");
-    Check(badPortal == 0, "portals are 3 to 5 tiles wide, inside the border they cut, two tiles from its ends where it is long enough");
+    Check(badPortal == 0, "portals are 3 to 5 tiles wide, open, inside the border they cut, two tiles from its ends where it is long enough");
     Check(badRoom == 0 && badPoint == 0, "a start room is 9 by 9 with 7 by 7 inside and a door of three tiles, in an edge zone, and Floor_StartPoint is its middle");
     Check(badFacing == 0, "and the player starts facing its door");
     Check(badNoStart == 0, "floor 1 has its start room and no other floor has one");
+    Check(badBorderRes == 0, "every wall of a border between two zones is reserved, so the layout passes leave it alone");
+    Check(badBridge == 0, "no portal is a bridge: close any one and every zone is still reached (no room with one door)");
+    Check(badMargin == 0, "nothing is built in a portal or the two tiles in front of it on either side");
+    Check(badLane == 0, "nothing is built in front of a start room's door (5 by 3) or within a tile of the console or the elevator");
+    Check(badConsoleZone == 0, "the console is in neither stairs' zone and not in a start room's zone");
     Check(badSock == 0, "every floor has one console and one elevator socket, on open ground, the console outside the alcoves");
     Check(badDet == 0, "the same seed and size give the same floor, skeleton included (the first 100 seeds)");
     printf("      (%ld of %ld floors fell back to the plain layout)\n", fallbacks, floors);
