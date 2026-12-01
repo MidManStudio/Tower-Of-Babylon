@@ -12,6 +12,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "dungeon/dungeon_generator.h"
 #include "enemies/enemy_manager.h"
@@ -124,6 +125,47 @@ int main(void)
     Check(closer * 2 >= tried, "most enemies with line of sight close the distance");
     Check(stuckInWall == 0, "no enemy ends up inside a wall");
 
+    // Sight over cover (round R2): the player, standing or lying, right behind a wall, 8 m from an enemy. A standing player (eye 0.63 m)
+    // is seen over a low wall (0.45 m) and not past a mid one (0.85 m); a lying one (0.40 m) is hidden by both; a full wall hides anyone.
+    {
+        static FloorMap hand;
+        struct { int cover; int wall; float eye; int notices; const char *what; } cases[] = {
+            { COVER_LOW, 1, 0.63f, 1, "a standing player is seen over a low wall: the enemy sets off" },
+            { COVER_LOW, 1, 0.40f, 0, "a lying player is not: the enemy stays where it is" },
+            { COVER_MID, 1, 0.63f, 0, "a standing player behind a mid wall is not seen" },
+            { COVER_MID, 1, 0.40f, 0, "nor a lying one" },
+            { 0,         1, 0.63f, 0, "nor one behind a full wall" },
+            { 0,         0, 0.40f, 1, "and with no wall at all even a lying player is seen" },
+        };
+        int movedOk = 1;
+        for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            memset(&hand, 0, sizeof hand);
+            hand.w = hand.h = 45; hand.floorNumber = 1;
+            for (int z = 0; z < 45; ++z)
+                for (int x = 0; x < 45; ++x) hand.grid[z][x].type = (x == 0 || z == 0 || x == 44 || z == 44) ? TILE_WALL : TILE_FLOOR;
+            if (cases[i].wall)
+                for (int z = 2; z < 43; ++z) {
+                    hand.grid[z][22].type = TILE_WALL;
+                    hand.grid[z][22].variant = cases[i].cover ? WALL_COVER : WALL_PARTITION;
+                    hand.grid[z][22].cover = (uint8_t)cases[i].cover;
+                }
+            InitEnemiesSystem();
+            Enemies_SetPlayerNoise(0.0f);
+            Enemies_SetPlayerEye(cases[i].eye);
+            const Vector3 start = { 2.0f * 19.0f, 0.0f, 2.0f * 22.0f }, player = { 2.0f * 23.0f, 0.0f, 2.0f * 22.0f };       // 8 m apart, the player right behind the wall tile (a lying eye is only hidden close behind a low wall: further back the line from a standing eye is over it)
+            const int slot = Enemies_SpawnAt(start, 1, false);
+            const int placed = slot >= 0;
+            for (int f = 0; f < 120; ++f) UpdateEnemiesSystem(1.0f / 60.0f, player, &hand);
+            const Enemy *e = placed ? Enemies_At(slot) : NULL;
+            const float moved = e ? hypotf(e->position.x - start.x, e->position.z - start.z) : 0.0f;
+            const bool noticed = moved > 0.5f;
+            Check(placed && noticed == (cases[i].notices != 0), cases[i].what);
+            if (!(placed && noticed == (cases[i].notices != 0))) movedOk = 0;
+        }
+        (void)movedOk;
+        Enemies_SetPlayerEye(0.63f);
+    }
+
     // Hearing: a loud player is noticed through a wall, a quiet one is not.
     {
         int tested = 0, movedLoud = 0, movedQuiet = 0;
@@ -142,7 +184,7 @@ int main(void)
                 if (Tile_IsSolid(&g_floor, (int)floorf(q.x / TILE_SIZE + 0.5f), (int)floorf(q.z / TILE_SIZE + 0.5f))) continue;
                 int wall = 0;
                 for (float s = 0.5f; s < d; s += 0.5f)
-                    if (Tile_IsSolid(&g_floor, (int)floorf((spawn[e].x + (q.x - spawn[e].x) * s / d) / TILE_SIZE + 0.5f), (int)floorf((spawn[e].z + (q.z - spawn[e].z) * s / d) / TILE_SIZE + 0.5f))) wall = 1;
+                    if (Floor_WallClass(&g_floor, 0, (int)floorf((spawn[e].x + (q.x - spawn[e].x) * s / d) / TILE_SIZE + 0.5f), (int)floorf((spawn[e].z + (q.z - spawn[e].z) * s / d) / TILE_SIZE + 0.5f)) == WALL_CLASS_FULL) wall = 1;   // a cover wall does not hide anyone from this view: only a full wall does
                 ok = wall;
             }
             if (!ok) continue;
@@ -189,13 +231,16 @@ int main(void)
         const Vector3 foe = epos[0];
         const Vector3 near = { foe.x + 1.2f, 0.0f, foe.z };            // inside attackRange 1.8
         const float dt = 1.0f / 60.0f;
-        float dmg = 0.0f; Vector3 from = { 0 };
+        float dmg = 0.0f; Vector3 from = { 0 }, firstFrom = { 0 };
         int blows = 0; float firstAt = -1.0f, secondAt = -1.0f;
         // Player on the far side of a wall from the enemy would not be in sight, so the enemy
         // stays idle; place the player where the enemy can see and reach them by checking the state through damage.
         for (int i = 0; i < 400; ++i) {
             UpdateEnemiesSystem(dt, near, &g_floor);
             if (EnemiesAttackPlayer(dt, near, 1.8f, &dmg, &from)) {
+                // Other enemies walk up and strike too (cover lets more of them see the player): only the blows of the first one are judged.
+                if (blows == 0) firstFrom = from;
+                else if (hypotf(from.x - firstFrom.x, from.z - firstFrom.z) > 0.6f) continue;
                 ++blows;
                 if (blows == 1) firstAt = (float)i * dt;
                 if (blows == 2) secondAt = (float)i * dt;
@@ -207,7 +252,7 @@ int main(void)
             Check(firstAt >= ENEMY_WINDUP_SECS - 0.05f, "the first blow waits out the wind-up");
             Check(blows >= 2 && secondAt - firstAt >= ENEMY_COOLDOWN_SECS - 0.05f, "blows after that are a cooldown apart");
             Check(dmg == CYLINDER_DAMAGE, "a cylinder hits for its damage");
-            Check(hypotf(from.x - foe.x, from.z - foe.z) < 0.5f, "and reports where it stands, for knockback");
+            Check(hypotf(firstFrom.x - foe.x, firstFrom.z - foe.z) < 0.5f, "and reports where it stands, for knockback");
         }
         // Out of reach, or on a different level, nothing lands.
         const Vector3 far = { foe.x + 12.0f, 0.0f, foe.z };

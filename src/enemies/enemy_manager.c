@@ -113,6 +113,9 @@ void Enemies_SetRenderAlpha(float alpha)
 const Enemy *Enemies_At(int slot) { return (slot >= 0 && slot < MAX_FLOOR_ENEMIES) ? &g_enemies[slot] : NULL; }
 
 static float g_playerNoise = 0.0f;
+static float g_playerEye = ENEMY_EYE_STAND;      // metres above the player's feet that the player is seen at: standing about 0.63, lying about 0.40
+void Enemies_SetPlayerEye(float metres) { g_playerEye = metres < 0.2f ? 0.2f : (metres > 1.2f ? 1.2f : metres); }
+float Enemies_PlayerEye(void) { return g_playerEye; }
 void Enemies_SetPlayerNoise(float metres) { g_playerNoise = metres < 0.0f ? 0.0f : metres; }
 float Enemies_PlayerNoise(void) { return g_playerNoise; }
 
@@ -136,7 +139,7 @@ void UpdateEnemiesSystem(float dt, Vector3 playerPos, const FloorMap *floorMap)
         const float dz = playerPos.z - e->position.z;
         const float dist = sqrtf(dx * dx + dz * dz);
 
-        const bool sees = dist <= e->aggroRange && floorMap && EnemyWalk_LineOfSight(floorMap, e->position, playerPos);
+        const bool sees = dist <= e->aggroRange && floorMap && EnemyWalk_LineOfSightEyes(floorMap, (Vector3){ e->position.x, e->position.y + ENEMY_EYE_STAND, e->position.z }, (Vector3){ playerPos.x, playerPos.y + g_playerEye, playerPos.z });
         const bool hears = dist <= g_playerNoise;          // noise carries through walls
         if (sees || hears) e->alertTimer = ENEMY_ALERT_SECS;
         else if (e->alertTimer > 0.0f) e->alertTimer -= dt;

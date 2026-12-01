@@ -41,14 +41,46 @@ static inline bool EnemyWalk_Blocked(const FloorMap *map, float x, float z, floa
            Floor_Solid(map, 0, EnemyTileOf(x - r), EnemyTileOf(z + r)) || Floor_Solid(map, 0, EnemyTileOf(x + r), EnemyTileOf(z + r));
 }
 
-// One ray along the line between the two points, cast with the same DDA the dungeon generator uses. Ray space is tile units with tile centres at +0.5.
-static inline bool EnemyWalk_LineOfSight(const FloorMap *map, Vector3 from, Vector3 to)
+// The height of an eye above the feet: a standing player's (player_controller.h: 0.63 m; lying it is 0.40) and, the same, a creature's. One
+// number for both so that what sees over a wall is seen over it too.
+#define ENEMY_EYE_STAND 0.63f
+
+// Can an eye at `from` see an eye at `to`? Both are points in the world (y is the height of the eye). The line is walked tile by tile in
+// the plan view; a tile that is a wall stops it unless the line is higher than the wall's top (Floor_WallTopY) all the way across the tile,
+// so a full wall always stops it and a cover wall only when the line is below the top of it: a standing eye (0.63) sees over a low wall
+// (0.45) and not over a mid one (0.85), a lying eye (0.40) is hidden by both. Ray space is tile units with tile centres at +0.5.
+static inline bool EnemyWalk_LineOfSightEyes(const FloorMap *map, Vector3 from, Vector3 to)
 {
     const float ox = from.x / TILE_SIZE + 0.5f, oz = from.z / TILE_SIZE + 0.5f;
     const float dx = (to.x - from.x) / TILE_SIZE, dz = (to.z - from.z) / TILE_SIZE;
     const float len = sqrtf(dx * dx + dz * dz);
-    if (len < 1e-4f) return true;
-    return Probe_CastRay(map, ox, oz, dx / len, dz / len, len) >= len;
+    int cx = (int)floorf(ox), cz = (int)floorf(oz);
+    if (len < 1e-4f) return !Floor_Solid(map, 0, cx, cz) || from.y >= Floor_WallTopY(map, 0, cx, cz);
+    const float ux = dx / len, uz = dz / len;
+    const float rise = (to.y - from.y) / len;                                     // metres of height per tile of the plan
+    const int stepX = ux > 0.0f ? 1 : -1, stepZ = uz > 0.0f ? 1 : -1;
+    const float tDeltaX = ux != 0.0f ? fabsf(1.0f / ux) : 1e30f, tDeltaZ = uz != 0.0f ? fabsf(1.0f / uz) : 1e30f;
+    float tMaxX = ux > 0.0f ? ((float)(cx + 1) - ox) * tDeltaX : (ux < 0.0f ? (ox - (float)cx) * tDeltaX : 1e30f);
+    float tMaxZ = uz > 0.0f ? ((float)(cz + 1) - oz) * tDeltaZ : (uz < 0.0f ? (oz - (float)cz) * tDeltaZ : 1e30f);
+    float tIn = 0.0f;
+    for (;;) {
+        const float tOut = fminf(fminf(tMaxX, tMaxZ), len);
+        if (Floor_Solid(map, 0, cx, cz)) {
+            const float lower = from.y + rise * tIn < from.y + rise * tOut ? from.y + rise * tIn : from.y + rise * tOut;   // the lowest the line is in this tile
+            if (lower < Floor_WallTopY(map, 0, cx, cz)) return false;
+        }
+        if (tOut >= len) return true;
+        if (tMaxX < tMaxZ) { cx += stepX; tMaxX += tDeltaX; } else { cz += stepZ; tMaxZ += tDeltaZ; }
+        tIn = tOut;
+    }
+}
+
+// The same between two creatures standing at `from` and `to` (feet; y is the ground): both look from ENEMY_EYE_STAND above it.
+static inline bool EnemyWalk_LineOfSight(const FloorMap *map, Vector3 from, Vector3 to)
+{
+    from.y += ENEMY_EYE_STAND;
+    to.y += ENEMY_EYE_STAND;
+    return EnemyWalk_LineOfSightEyes(map, from, to);
 }
 
 static inline bool EnemyPlan_Candidate(const FloorMap *map, int x, int z)

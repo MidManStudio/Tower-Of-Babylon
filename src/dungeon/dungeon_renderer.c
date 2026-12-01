@@ -30,6 +30,7 @@
 static const Color COL_WALL_SHELL     = { 176, 160, 112, 255 };
 static const Color COL_WALL_PARTITION = { 170, 150, 108, 255 };
 static const Color COL_WALL_PILLAR    = { 188, 168, 122, 255 };
+static const Color COL_WALL_COVER     = { 150, 143, 124, 255 };   // a cubicle panel or a lounge wall: a little greyer than the partitions
 static const Color FLOOR_CARPET   = { 122, 104, 66, 255 };
 static const Color FLOOR_UP_ALCOVE   = { 96, 128, 98, 255 };
 static const Color FLOOR_DOWN_ALCOVE = { 96, 104, 140, 255 };
@@ -81,15 +82,19 @@ static void EmitQuad(const Vector3 p[4], const Color c[4], Vector3 outward)
     rlEnd();
 }
 
+// Is a face of tile (x, z) to be seen: is any of its four neighbours lower than it (open ground, or a cover wall beside a taller one)?
 static bool Exposed(const FloorMap *f, int x, int z)
 {
-    return !Floor_Solid(f, 0, x + 1, z) || !Floor_Solid(f, 0, x - 1, z) || !Floor_Solid(f, 0, x, z + 1) || !Floor_Solid(f, 0, x, z - 1);
+    const float top = Floor_WallTopY(f, 0, x, z);
+    return Floor_WallTopY(f, 0, x + 1, z) < top || Floor_WallTopY(f, 0, x - 1, z) < top || Floor_WallTopY(f, 0, x, z + 1) < top || Floor_WallTopY(f, 0, x, z - 1) < top;
 }
 
-// Number of wall tiles among the four tiles that meet at corner (ci, cj).
+// Number of full wall tiles among the four tiles that meet at corner (ci, cj). A cover wall is not counted: it is far below the ceiling and
+// does not close a corner in.
+static bool FullWall(const FloorMap *f, int x, int z) { return Floor_WallClass(f, 0, x, z) == WALL_CLASS_FULL; }
 static int SolidAround(const FloorMap *f, int ci, int cj)
 {
-    return (int)Floor_Solid(f, 0, ci - 1, cj - 1) + (int)Floor_Solid(f, 0, ci, cj - 1) + (int)Floor_Solid(f, 0, ci - 1, cj) + (int)Floor_Solid(f, 0, ci, cj);
+    return (int)FullWall(f, ci - 1, cj - 1) + (int)FullWall(f, ci, cj - 1) + (int)FullWall(f, ci - 1, cj) + (int)FullWall(f, ci, cj);
 }
 
 static float CornerX(int ci) { return ((float)ci - 0.5f) * TILE_SIZE; }
@@ -292,14 +297,20 @@ static void DrawWallFace(const FloorMap *f, int i0, int j0, int i1, int j1, floa
     EmitQuad(p, c, outward);
 }
 
-// Draws the faces of wall tile (x, z) that touch open space. Each face is drawn once and is its own
-// quad, so there are no hidden faces and no two surfaces share a plane.
+// Draws the faces of wall tile (x, z) that look at something lower: open ground (the face runs from the ground up), or a lower cover wall
+// (it runs from that wall's top up). Each face is drawn once and is its own quad, so there are no hidden faces and no two surfaces share a
+// plane. y0 is the ground the tile stands on and y1 the top of its wall.
 static void DrawWallFaces(const FloorMap *f, int x, int z, float y0, float y1, Color base)
 {
-    if (!Floor_Solid(f, 0, x + 1, z)) DrawWallFace(f, x + 1, z, x + 1, z + 1, y0, y1, (Vector3){ 1, 0, 0 }, base, SHADE_PLUS_X);
-    if (!Floor_Solid(f, 0, x - 1, z)) DrawWallFace(f, x, z, x, z + 1, y0, y1, (Vector3){ -1, 0, 0 }, base, SHADE_MINUS_X);
-    if (!Floor_Solid(f, 0, x, z + 1)) DrawWallFace(f, x, z + 1, x + 1, z + 1, y0, y1, (Vector3){ 0, 0, 1 }, base, SHADE_PLUS_Z);
-    if (!Floor_Solid(f, 0, x, z - 1)) DrawWallFace(f, x, z, x + 1, z, y0, y1, (Vector3){ 0, 0, -1 }, base, SHADE_MINUS_Z);
+    const float top = y1 - y0;
+    float nb = Floor_WallTopY(f, 0, x + 1, z);
+    if (nb < top) DrawWallFace(f, x + 1, z, x + 1, z + 1, y0 + nb, y1, (Vector3){ 1, 0, 0 }, base, SHADE_PLUS_X);
+    nb = Floor_WallTopY(f, 0, x - 1, z);
+    if (nb < top) DrawWallFace(f, x, z, x, z + 1, y0 + nb, y1, (Vector3){ -1, 0, 0 }, base, SHADE_MINUS_X);
+    nb = Floor_WallTopY(f, 0, x, z + 1);
+    if (nb < top) DrawWallFace(f, x, z + 1, x + 1, z + 1, y0 + nb, y1, (Vector3){ 0, 0, 1 }, base, SHADE_PLUS_Z);
+    nb = Floor_WallTopY(f, 0, x, z - 1);
+    if (nb < top) DrawWallFace(f, x, z, x + 1, z, y0 + nb, y1, (Vector3){ 0, 0, -1 }, base, SHADE_MINUS_Z);
 }
 
 static Color FloorColour(int x, int z)
@@ -328,7 +339,8 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
             const float d = sqrtf(dx * dx + dz * dz);
             if (d > maxDist) continue;
 
-            if (Floor_Solid(floor, 0, x, z)) {
+            const int cls = Floor_WallClass(floor, 0, x, z);
+            if (cls == WALL_CLASS_FULL) {
                 if (!Exposed(floor, x, z)) continue;
                 if (!InView(tx, midY, tz, 3.4f)) continue;      // a wall tile reaches 3 m up and down from its middle
                 Color base = COL_WALL_SHELL;
@@ -337,11 +349,19 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
                 else if (variant == WALL_PILLAR) base = COL_WALL_PILLAR;
                 DrawWallFaces(floor, x, z, yOffset, yOffset + Floor_WallTopY(floor, 0, x, z), base);
             } else {
-                // Open ground: a floor tile, and a ceiling tile above it wherever there is a ceiling.
-                // Beyond the fade distance both are black, so they are not drawn at all.
+                // Open ground or a cover wall: a floor tile or the cover's faces and top, and a ceiling tile above it wherever there is a ceiling.
+                // Beyond the fade distance everything is black, so it is not drawn at all.
                 if (d - 1.5f > g_fadeEnd) continue;
-                const bool fallen = g_collapseR >= 0.0f && hypotf(tx - g_collapseX, tz - g_collapseZ) > g_collapseR;
-                if (!fallen && InView(tx, yOffset, tz, 1.5f)) DrawSurfaceTile(floor, x, z, yOffset, FloorColour(x, z), SHADE_FLOOR, true);
+                if (cls == WALL_CLASS_OPEN) {
+                    const bool fallen = g_collapseR >= 0.0f && hypotf(tx - g_collapseX, tz - g_collapseZ) > g_collapseR;
+                    if (!fallen && InView(tx, yOffset, tz, 1.5f)) DrawSurfaceTile(floor, x, z, yOffset, FloorColour(x, z), SHADE_FLOOR, true);
+                } else {
+                    const float top = Floor_WallTopY(floor, 0, x, z);
+                    if (InView(tx, yOffset + top * 0.5f, tz, 1.6f)) {
+                        DrawWallFaces(floor, x, z, yOffset, yOffset + top, COL_WALL_COVER);
+                        DrawSurfaceTile(floor, x, z, yOffset + top, COL_WALL_COVER, SHADE_FLOOR, true);
+                    }
+                }
                 if (Floor_HasCeiling(floor, x, z) && InView(tx, ceilY, tz, 1.5f)) {
                     const Fixture *panel = Lighting_PanelOnTile(x, z);
                     if (panel) DrawCeilingWithPanel(floor, x, z, ceilY, panel);

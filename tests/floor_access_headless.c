@@ -113,7 +113,7 @@ int main(void)
     printf("Floors of five sizes, three tiles beyond every side\n");
     static const int SIZES[5][3] = { { 45, 45, 16 }, { 64, 64, 8 }, { 100, 70, 6 }, { 128, 128, 6 }, { 45, 128, 4 } };   // w, h, how many floors
     long floors = 0, tiles = 0, walls = 0;
-    long badSize = 0, badValid = 0, badBounds = 0, bad = 0, badOld = 0, badClass = 0, badTop = 0, badType = 0, badVariant = 0, badFlags = 0, badReserved = 0;
+    long badSize = 0, badValid = 0, badBounds = 0, bad = 0, badOld = 0, badClass = 0, badTop = 0, badType = 0, badVariant = 0, badFlags = 0, badReserved = 0, lowWalls = 0, midWalls = 0;
     long badCeil = 0, badCeilY = 0, badLevel = 0, badShell = 0, badPads = 0;
     for (int sz = 0; sz < 5; ++sz)
         for (int k = 0; k < SIZES[sz][2]; ++k) {
@@ -148,8 +148,14 @@ int main(void)
                     walls += solid;
                     if ((int)Floor_Solid(f, 0, x, z) != solid) ++bad;
                     if ((int)Tile_IsSolid(f, x, z) != solid) ++badOld;
-                    if (Floor_WallClass(f, 0, x, z) != (solid ? WALL_CLASS_FULL : WALL_CLASS_OPEN)) ++badClass;
-                    if (Floor_WallTopY(f, 0, x, z) != (solid ? WALL_HEIGHT : 0.0f)) ++badTop;
+                    // Round R2: a wall tile whose cover byte says low or mid is a cover wall, and the class and the top follow it.
+                    const int cov = solid && x >= 0 && x < w && z >= 0 && z < h ? f->grid[z][x].cover : 0;
+                    const int wantClass = !solid ? WALL_CLASS_OPEN : (cov == COVER_LOW ? WALL_CLASS_LOW : (cov == COVER_MID ? WALL_CLASS_MID : WALL_CLASS_FULL));
+                    const float wantTop = !solid ? 0.0f : (cov == COVER_LOW ? WALL_LOW_HEIGHT : (cov == COVER_MID ? WALL_MID_HEIGHT : WALL_HEIGHT));
+                    if (Floor_WallClass(f, 0, x, z) != wantClass) ++badClass;
+                    if (Floor_WallTopY(f, 0, x, z) != wantTop) ++badTop;
+                    if (Floor_LightOpen(f, 0, x, z) != (!solid || cov != 0)) ++badClass;
+                    if (cov == COVER_LOW) ++lowWalls; else if (cov == COVER_MID) ++midWalls;
                     const int in = x >= 0 && x < w && z >= 0 && z < h;
                     if (Floor_Type(f, 0, x, z) != (in ? f->grid[z][x].type : TILE_WALL)) ++badType;
                     if (Floor_Variant(f, 0, x, z) != (in ? f->grid[z][x].variant : (uint8_t)WALL_SHELL)) ++badVariant;
@@ -176,8 +182,9 @@ int main(void)
     Check(badPads == 0, "and the generator built it: pads, doors, the alcove wall, the arrival point");
     Check(bad == 0, "Floor_Solid is the old answer on every tile, and a tile outside the floor is solid");
     Check(badOld == 0, "and Tile_IsSolid (kept for the generator and the tests) agrees with it");
-    Check(badClass == 0, "the wall class is open or full, and full outside the floor");
-    Check(badTop == 0, "the top of a wall is WALL_HEIGHT, and 0 where there is no wall");
+    Check(badClass == 0, "the wall class is open, low, mid or full as the cover byte says, full outside the floor, and light passes everything but a full wall");
+    Check(badTop == 0, "the top of a wall is 0.45, 0.85 or WALL_HEIGHT as its class says, and 0 where there is no wall");
+    Check(lowWalls > 20 && midWalls > 20, "the sweep includes low and mid cover walls, so the two checks above looked at them");
     Check(badType == 0, "Floor_Type is the tile's type (a wall outside the floor)");
     Check(badVariant == 0, "Floor_Variant is the wall style (the shell outside the floor)");
     Check(badFlags == 0 && badReserved == 0, "Floor_Flags and Floor_Reserved are the cell flags (none outside the floor)");

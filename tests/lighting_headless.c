@@ -60,7 +60,7 @@ int main(void)
         const Fixture *f = Lighting_Fixture(i);
         if (!f->hasPanel) { ++lamps; continue; }
         ++panels;
-        if (Tile_IsSolid(&g_floor, f->tx, f->tz)) onOpen = 0;
+        if (!Floor_LightOpen(&g_floor, 0, f->tx, f->tz)) onOpen = 0;
         if (!Floor_HasCeiling(&g_floor, f->tx, f->tz)) hasCeiling = 0;
         for (int j = 0; j < i; ++j) {
             const Fixture *g = Lighting_Fixture(j);
@@ -68,7 +68,7 @@ int main(void)
             if (abs(g->tx - f->tx) + abs(g->tz - f->tz) < 2) spacingOk = 0;
         }
     }
-    Check(onOpen, "every panel hangs over an open tile");
+    Check(onOpen, "every panel hangs over an open tile or a cover wall (light passes over it; a full wall has no ceiling to hang from)");
     Check(hasCeiling, "and a tile that has a ceiling (none over the stair alcoves)");
     Check(spacingOk, "and no two panels sit on top of each other");
     Check(lamps == 2, "the two stair alcoves have one steady lamp each, with no panel");
@@ -117,7 +117,7 @@ int main(void)
         for (int x = 0; x < MAP_WIDTH; ++x) {
             const float l = Lighting_Tile(x, z);
             if (l < 0.0f || l > 1.0f || !isfinite(l)) inRange = 0;
-            if (Tile_IsSolid(&g_floor, x, z)) { if (l != 0.0f) wallsDark = 0; continue; }
+            if (Tile_IsSolid(&g_floor, x, z)) { if (!Floor_LightOpen(&g_floor, 0, x, z) && l != 0.0f) wallsDark = 0; continue; }     // a cover wall may be lit
             ++open;
             if (l > maxL) maxL = l;
             if (l < minL) minL = l;
@@ -125,7 +125,7 @@ int main(void)
             if (l > 0.5f) ++lit;
         }
     Check(inRange, "light is between 0 and 1 everywhere");
-    Check(wallsDark, "a wall tile holds no light of its own");
+    Check(wallsDark, "a full wall tile holds no light of its own");
     Check(maxL > 0.8f, "under a working light the floor is nearly fully lit");
     Check((float)dark / (float)open > 0.10f, "at least a tenth of the open floor is in the dark");
     Check((float)lit / (float)open > 0.15f, "and at least a seventh is properly lit");
@@ -263,6 +263,7 @@ int main(void)
             }
         }
         Check(capOk, "a 64, 100 or 128 floor stays inside the fixture cap and the influence pool (95 percent of it at most)");
+        Check(LIGHT_POOL_ENTRIES >= (LIGHT_MAX_FIXTURES - 2) * 45 + 2 * 109, "and the pool holds every fixture lighting every tile it can reach (45 for a lattice fixture, 109 for a stair lamp), so it cannot run out");
         Check(changedSomething, "the windowed update does change the light (the comparison below is not of two stale floors)");
         Check(windowSame, "inside the window the windowed update gives exactly the whole-floor update's tile and corner light, for five viewer places on 12 floors (a corner on the window's edge reads the tile outside it, so that one is fresh too)");
         Check(outsideKept, "and far outside it nothing is touched");

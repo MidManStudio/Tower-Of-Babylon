@@ -22,6 +22,7 @@
 #include "config/game_config.h"
 #include "flashlight/flashlight.h"
 #include "lighting/lighting.h"
+#include <string.h>
 
 #define MAX_REC 400000
 typedef struct { Vector3 p[4]; Color col[4]; } Quad;
@@ -80,36 +81,41 @@ int main(void)
     printf("Counts\n");
     DrawFloorMapKeepDark(true);          // count every surface, including the black ones
     Draw(viewer, 0.0f, 0.0f);
-    int wallQuads = 0, floorQuads = 0, ceilQuads = 0, otherQuads = 0;
+    int wallQuads = 0, floorQuads = 0, ceilQuads = 0, otherQuads = 0, lowTops = 0, midTops = 0;
     double ceilArea = 0.0;
     for (int i = 0; i < g_nQuads; ++i) {
         const Quad *q = &g_quads[i];
         if (!Horizontal(q)) { ++wallQuads; continue; }
         const float y = q->p[0].y;
         if (fabsf(y) < 1e-6f) ++floorQuads;
+        else if (fabsf(y - WALL_LOW_HEIGHT) < 1e-6f) ++lowTops;
+        else if (fabsf(y - WALL_MID_HEIGHT) < 1e-6f) ++midTops;
         else if (fabsf(y - WALL_HEIGHT) < 1e-6f) {
             ++ceilQuads;
             ceilArea += (double)fabsf((q->p[1].x - q->p[0].x) * (q->p[2].z - q->p[1].z));
         } else ++otherQuads;
     }
-    int expWalls = 0, expFloor = 0, expCeil = 0, ceilTiles = 0, panelTiles = 0;
+    int expWalls = 0, expFloor = 0, expCeil = 0, ceilTiles = 0, panelTiles = 0, expLow = 0, expMid = 0;
     for (int z = 0; z < MAP_HEIGHT; ++z)
         for (int x = 0; x < MAP_WIDTH; ++x) {
             const float dx = (float)x * TILE_SIZE - viewer.x, dz = (float)z * TILE_SIZE - viewer.z;
             if (sqrtf(dx * dx + dz * dz) > maxDist) continue;
-            if (g_floor.grid[z][x].type == TILE_WALL) {
-                expWalls += !Tile_IsSolid(&g_floor, x + 1, z) + !Tile_IsSolid(&g_floor, x - 1, z) + !Tile_IsSolid(&g_floor, x, z + 1) + !Tile_IsSolid(&g_floor, x, z - 1);
-            } else {
-                ++expFloor;
-                if (Floor_HasCeiling(&g_floor, x, z)) {
-                    ++ceilTiles;
-                    if (Lighting_PanelOnTile(x, z)) { expCeil += 9; ++panelTiles; } else ++expCeil;
-                }
+            const int cls = Floor_WallClass(&g_floor, 0, x, z);
+            if (cls != WALL_CLASS_OPEN) {
+                // a face for every neighbour that is lower than this wall (open ground, or a lower cover wall)
+                const float top = Floor_WallTopY(&g_floor, 0, x, z);
+                expWalls += (Floor_WallTopY(&g_floor, 0, x + 1, z) < top) + (Floor_WallTopY(&g_floor, 0, x - 1, z) < top) + (Floor_WallTopY(&g_floor, 0, x, z + 1) < top) + (Floor_WallTopY(&g_floor, 0, x, z - 1) < top);
+                if (cls == WALL_CLASS_LOW) ++expLow; else if (cls == WALL_CLASS_MID) ++expMid;
+            } else ++expFloor;
+            if (cls != WALL_CLASS_FULL && Floor_HasCeiling(&g_floor, x, z)) {      // over open ground and over cover
+                ++ceilTiles;
+                if (Lighting_PanelOnTile(x, z)) { expCeil += 9; ++panelTiles; } else ++expCeil;
             }
         }
-    Check(wallQuads == expWalls, "every wall face that touches open space is drawn once, as one quad");
+    Check(wallQuads == expWalls, "every wall face that looks at something lower (open ground, or a lower cover wall) is drawn once, as one quad");
     Check(floorQuads == expFloor, "every open tile in range has a floor quad");
-    Check(ceilQuads == expCeil, "and a ceiling quad wherever there is a ceiling (not over the stair alcoves), nine where a light hangs");
+    Check(lowTops == expLow && midTops == expMid && expLow + expMid > 5, "every cover wall in range has a top quad, at 0.45 m or 0.85 m, and there are cover walls in view");
+    Check(ceilQuads == expCeil, "and a ceiling quad wherever there is a ceiling over open ground or cover (not over the stair alcoves), nine where a light hangs");
     Check(panelTiles > 5, "there are lights in view");
     Check(otherQuads == 0, "nothing else is drawn: no surface is laid over another");
     Check(fabs(ceilArea - 4.0 * (double)ceilTiles) < 0.05, "the ceiling pieces add up to exactly the ceiling: no overlap and no gap, lights included");
@@ -148,17 +154,21 @@ int main(void)
         if (Horizontal(q)) {
             const float y = q->p[0].y;
             if (fabsf(y) < 1e-6f && n.y <= 0.0f) upOk = 0;
+            if ((fabsf(y - WALL_LOW_HEIGHT) < 1e-6f || fabsf(y - WALL_MID_HEIGHT) < 1e-6f) && n.y <= 0.0f) upOk = 0;       // a cover wall's top faces up
             if (fabsf(y - WALL_HEIGHT) < 1e-6f && n.y >= 0.0f) downOk = 0;
         } else {
             // A wall face must face the open tile next to it: step half a tile out along the normal.
             const float l = sqrtf(n.x * n.x + n.z * n.z);
             if (l < 1e-6f) { wallOk = 0; continue; }
             const float px = c.x + n.x / l * 1.0f, pz = c.z + n.z / l * 1.0f;
-            if (Tile_IsSolid(&g_floor, TileAt(px), TileAt(pz))) wallOk = 0;
+            // (the tile in front of a face is no higher than the bottom of the face: open ground, or a cover wall below it)
+            float bottom = c.y;
+            for (int k = 0; k < 4; ++k) if (q->p[k].y < bottom) bottom = q->p[k].y;
+            if (Floor_WallTopY(&g_floor, 0, TileAt(px), TileAt(pz)) > bottom + 1e-4f) wallOk = 0;
             if (fabsf(n.y) > 1e-4f * l) wallCoplanar = 0;
         }
     }
-    Check(upOk, "floor quads face up");
+    Check(upOk, "floor quads and the tops of cover walls face up");
     Check(downOk, "ceiling quads, frames and panels face down");
     Check(wallOk, "every wall face is wound so its front is toward the open tile it borders");
     Check(wallCoplanar, "wall faces are vertical");
@@ -289,9 +299,80 @@ int main(void)
             char what[160];
             snprintf(what, sizeof what, "looking %s: nothing that is on screen is dropped", names[k]);
             Check(missing == 0, what);
-            snprintf(what, sizeof what, "looking %s: well under 75%% of everything is drawn", names[k]);
-            Check(nCulled < nAll * 3 / 4, what);
+            snprintf(what, sizeof what, "looking %s: well under 80%% of everything is drawn (75%% before cover walls: they are low, and in view from the corner)", names[k]);
+            Check(nCulled < nAll * 4 / 5, what);
         }
+    }
+
+    printf("Cover walls on a floor built by hand\n");
+    {
+        static FloorMap hand;
+        memset(&hand, 0, sizeof hand);
+        hand.w = hand.h = 45;
+        hand.floorNumber = 1;
+        for (int z = 0; z < 45; ++z)
+            for (int x = 0; x < 45; ++x) hand.grid[z][x].type = (x == 0 || z == 0 || x == 44 || z == 44) ? TILE_WALL : TILE_FLOOR;
+        // a lone low wall; a low wall beside a mid one; a full wall beside a mid one
+        struct { int x, z; uint8_t cover; } put[] = { { 20, 20, COVER_LOW }, { 24, 20, COVER_LOW }, { 25, 20, COVER_MID }, { 30, 20, 0 }, { 31, 20, COVER_MID } };
+        for (unsigned i = 0; i < sizeof put / sizeof put[0]; ++i) {
+            hand.grid[put[i].z][put[i].x].type = TILE_WALL;
+            hand.grid[put[i].z][put[i].x].variant = put[i].cover ? WALL_COVER : WALL_PARTITION;
+            hand.grid[put[i].z][put[i].x].cover = put[i].cover;
+        }
+        Lighting_BuildForFloor(&hand, 1);
+        Lighting_Update(10.0f);
+        DrawFloorMapKeepDark(true);
+        g_nQuads = 0;
+        DrawFloorMapFacing(&hand, (Vector3){ 44.0f, 1.8f, 44.0f }, 0.0f, 0.0f, 0.0f);
+
+        // Each face belongs to the wall tile it stands on: its centre is a metre out from that tile's centre along its normal.
+        int faces[45][45] = { { 0 } };
+        float lo[45][45], hi[45][45];
+        int tops[45][45] = { { 0 } }, ceils[45][45] = { { 0 } }, floors[45][45] = { { 0 } }, orphan = 0;
+        for (int z = 0; z < 45; ++z) for (int x = 0; x < 45; ++x) { lo[z][x] = 1e9f; hi[z][x] = -1e9f; }
+        for (int i = 0; i < g_nQuads; ++i) {
+            const Quad *q = &g_quads[i];
+            const Vector3 n = Normal(q), c = Centre(q);
+            if (Horizontal(q)) {
+                const int tx = TileAt(c.x), tz = TileAt(c.z);
+                if (tx < 0 || tz < 0 || tx > 44 || tz > 44) continue;
+                if (fabsf(q->p[0].y) < 1e-6f) ++floors[tz][tx];
+                else if (fabsf(q->p[0].y - WALL_HEIGHT) < 1e-6f) ++ceils[tz][tx];
+                else ++tops[tz][tx];
+                continue;
+            }
+            const float l = sqrtf(n.x * n.x + n.z * n.z);
+            if (l < 1e-6f) { ++orphan; continue; }
+            const int ox = TileAt(c.x - n.x / l * 1.0f), oz = TileAt(c.z - n.z / l * 1.0f);
+            if (ox < 0 || oz < 0 || ox > 44 || oz > 44) { ++orphan; continue; }
+            ++faces[oz][ox];
+            for (int k = 0; k < 4; ++k) { if (q->p[k].y < lo[oz][ox]) lo[oz][ox] = q->p[k].y; if (q->p[k].y > hi[oz][ox]) hi[oz][ox] = q->p[k].y; }
+        }
+        // does some face of this tile run from y0 to y1? (a face is a quad; its lowest and highest corner)
+        Check(orphan == 0, "every face stands on a wall tile");
+        Check(faces[20][20] == 4 && fabsf(lo[20][20]) < 1e-5f && fabsf(hi[20][20] - 0.45f) < 1e-5f, "a lone low wall has four faces, from the ground to 0.45 m");
+        Check(tops[20][20] == 1 && floors[20][20] == 0 && ceils[20][20] >= 1, "one top quad, no floor under it, and a ceiling over it");
+        Check(faces[20][24] == 3 && fabsf(hi[20][24] - 0.45f) < 1e-5f, "a low wall beside a mid one has three faces: none on the side of the taller wall");
+        Check(faces[20][25] == 4 && fabsf(lo[20][25]) < 1e-5f && fabsf(hi[20][25] - 0.85f) < 1e-5f, "the mid wall has four: three from the ground to 0.85 m and one above the low wall");
+        // the fourth face of the mid wall, the one above the low wall, starts at 0.45 m
+        int aboveLow = 0, aboveMid = 0, belowLow = 0;
+        for (int i = 0; i < g_nQuads; ++i) {
+            const Quad *q = &g_quads[i];
+            if (Horizontal(q)) continue;
+            Vector3 n = Normal(q);
+            const Vector3 c = Centre(q);
+            { const float nl = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z); if (nl > 1e-6f) { n.x /= nl; n.y /= nl; n.z /= nl; } }       // Normal is not of unit length: a tall face is a big vector
+            float y0 = 1e9f, y1 = -1e9f;
+            for (int k = 0; k < 4; ++k) { if (q->p[k].y < y0) y0 = q->p[k].y; if (q->p[k].y > y1) y1 = q->p[k].y; }
+            const int ox = TileAt(c.x - n.x * 1.0f), oz = TileAt(c.z - n.z * 1.0f);
+            if (ox == 25 && oz == 20 && n.x < -0.5f) { if (fabsf(y0 - WALL_LOW_HEIGHT) < 1e-5f && fabsf(y1 - WALL_MID_HEIGHT) < 1e-5f) ++aboveLow; else belowLow = 1; }
+            if (ox == 30 && oz == 20 && n.x > 0.5f && fabsf(y0 - WALL_MID_HEIGHT) < 1e-5f && fabsf(y1 - WALL_HEIGHT) < 1e-5f) ++aboveMid;
+        }
+        Check(aboveLow == 1 && !belowLow, "that face runs from 0.45 m to 0.85 m: it is drawn above the low wall, not down to the ground behind it");
+        Check(faces[20][30] == 4 && fabsf(hi[20][30] - WALL_HEIGHT) < 1e-5f, "a full wall beside a mid one has four faces");
+        Check(aboveMid == 1, "and the one toward the mid wall runs from 0.85 m to the top: a full wall is not left with a hole above the cover");
+        Check(faces[20][31] == 3 && fabsf(hi[20][31] - 0.85f) < 1e-5f, "the mid wall beside the full one has three, none toward the full wall");
+        DrawFloorMapKeepDark(false);
     }
 
     DrawFloorMapKeepDark(false);

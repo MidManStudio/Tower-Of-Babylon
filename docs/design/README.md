@@ -23,4 +23,4 @@ Built and tested: a procedural tower of floors with stairs and doors, ceiling li
 
 Not built: floors with missions, the stairwell unlock, the countdown and the collapse; points and the shop; the safe floors; teams and multiplayer; characters and their abilities; bosses; most monsters; sight and smell; crouch, wall peeking, dive; the inventory rework; sound; an announcer.
 
-Floor generation v2 (`08` and `09`) is half built: rounds R0 (the integer-only generator, golden floors, the accessor layer) and R1 (floors of 45 to 128 tiles, zones with portals, a start room per team, the console and elevator sockets) are in; cover, levels, themes and dressing (R2 to R5) are not.
+Floor generation v2 (`08` and `09`) is half built: rounds R0 (the integer-only generator, golden floors, the accessor layer) and R1 (floors of 45 to 128 tiles, zones with portals, a start room per team, the console and elevator sockets) are in, and so is R2: cover walls (low and mid) end to end and the cubicle-farm and lounge zone types; the template and safe-zone work, levels, themes and dressing (R3 to R5) are not.

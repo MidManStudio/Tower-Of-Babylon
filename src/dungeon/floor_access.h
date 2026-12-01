@@ -17,11 +17,11 @@
 //
 // Until those rounds every answer is the one the old direct reads gave (a floor's size is its own since R1):
 //  - there is one level, so `level` is accepted and not read (callers pass 0);
-//  - a wall is a full wall, so the wall class is open (0) or full (3);
+//  - a wall is a full wall unless its MapCell.cover says it is a cover wall (round R2), so the wall class is open, low, mid or full;
 //  - there is one ceiling height, so the `y` of Floor_CeilY is accepted and not read;
 //  - every tile outside the floor is a full wall.
 
-// Wall classes (design/08 section 6.1). Only OPEN and FULL exist until round R2.
+// Wall classes (design/08 section 6.1): what a wall tile is for the things that move, shoot, see and light through it.
 #define WALL_CLASS_OPEN 0
 #define WALL_CLASS_LOW  1
 #define WALL_CLASS_MID  2
@@ -53,16 +53,38 @@ static inline bool Floor_Solid(const FloorMap *f, int level, int x, int z)
     return !Floor_InBounds(f, x, z) || f->grid[z][x].type == TILE_WALL;
 }
 
-// WALL_CLASS_OPEN to WALL_CLASS_FULL.
+// The raw MapCell.cover byte of a wall tile (COVER_LOW, COVER_MID, or 0 for a full wall); 0 for anything that is not a wall.
+static inline uint8_t Floor_Cover(const FloorMap *f, int level, int x, int z)
+{
+    (void)level;
+    return Floor_InBounds(f, x, z) && f->grid[z][x].type == TILE_WALL ? f->grid[z][x].cover : (uint8_t)0;
+}
+
+// WALL_CLASS_OPEN to WALL_CLASS_FULL. A cover wall is solid like any other (nothing walks through it), but it is low: see
+// Floor_WallTopY, Floor_LightOpen and EnemyWalk_LineOfSight for what it lets through.
 static inline int Floor_WallClass(const FloorMap *f, int level, int x, int z)
 {
-    return Floor_Solid(f, level, x, z) ? WALL_CLASS_FULL : WALL_CLASS_OPEN;
+    if (!Floor_Solid(f, level, x, z)) return WALL_CLASS_OPEN;
+    const uint8_t c = Floor_Cover(f, level, x, z);
+    return c == COVER_LOW ? WALL_CLASS_LOW : (c == COVER_MID ? WALL_CLASS_MID : WALL_CLASS_FULL);
 }
 
 // World height of the top of the wall on this tile, measured from the surface of the level; 0 where there is no wall.
 static inline float Floor_WallTopY(const FloorMap *f, int level, int x, int z)
 {
-    return Floor_Solid(f, level, x, z) ? WALL_HEIGHT : 0.0f;
+    switch (Floor_WallClass(f, level, x, z)) {
+        case WALL_CLASS_LOW:  return WALL_LOW_HEIGHT;
+        case WALL_CLASS_MID:  return WALL_MID_HEIGHT;
+        case WALL_CLASS_FULL: return WALL_HEIGHT;
+        default:              return 0.0f;
+    }
+}
+
+// Whether light passes through the tile: open ground, and a cover wall (its top is far below the lights). Outside the floor, and a
+// full wall, stop it.
+static inline bool Floor_LightOpen(const FloorMap *f, int level, int x, int z)
+{
+    return Floor_Solid(f, level, x, z) ? Floor_WallClass(f, level, x, z) != WALL_CLASS_FULL : true;
 }
 
 // ---- what a tile is ---------------------------------------------------------------------------------------------------------

@@ -34,7 +34,8 @@ typedef struct {
 
 #define LIGHT_LATTICE_TILES 3     // one fixture every 3 tiles, 6 m
 #define LIGHT_MAX_FIXTURES  2000  // 224 were enough for 45 by 45; a 128 by 128 floor has about 1,750 lattice points
-#define LIGHT_POOL_ENTRIES  60000 // tiles the fixtures light, all together: about 5,000 on 45 by 45, 48,000 on 128 by 128
+#define LIGHT_POOL_ENTRIES  100000 // tiles the fixtures light, all together: about 5,000 on 45 by 45, 60,000 on 128 by 128 (light passes over cover, so cover is lit). A lattice fixture
+                                  // lights at most 45 tiles and a stair lamp 109, so LIGHT_MAX_FIXTURES of them fit in 90,200: the pool cannot run out
 #define LIGHT_HEIGHT        5.0f  // how far above the floor the light is taken to be, for the falloff
 #define LIGHT_REACH_TILES   4
 #define LIGHT_ZONE_TILES    12    // moods come in patches about this big

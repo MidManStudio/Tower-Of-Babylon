@@ -88,7 +88,7 @@ static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk)
             Zone z;
             z.x0 = (uint8_t)(sk->bx[c] + 1); z.x1 = (uint8_t)(sk->bx[c + 1] - 1);
             z.z0 = (uint8_t)(sk->bz[r] + 1); z.z1 = (uint8_t)(sk->bz[r + 1] - 1);
-            z.kind = ZONE_NORMAL; z.pad = 0;
+            z.kind = ZONE_NORMAL; z.fill = ZONE_FILL_HALL;
             covered[r][c] = 1;
             if (mergeKind[r][c] == 1) {
                 z.x1 = (uint8_t)(sk->bx[c + 2] - 1);
@@ -108,7 +108,7 @@ static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk)
     // The middle of the east strip, between the two alcoves.
     Zone strip;
     strip.x0 = (uint8_t)(w - 8); strip.x1 = (uint8_t)(w - 2); strip.z0 = 9; strip.z1 = (uint8_t)(h - 10);
-    strip.kind = ZONE_STRIP; strip.pad = 0;
+    strip.kind = ZONE_STRIP; strip.fill = ZONE_FILL_HALL;
     f->zones[count++] = strip;
     f->zoneCount = count;
 }

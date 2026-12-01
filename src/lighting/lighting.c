@@ -12,7 +12,7 @@
 
 
 #define TONE_GAIN      2.0f
-#define INFLUENCE_POOL LIGHT_POOL_ENTRIES     // 40000 were enough for 45 by 45; a 128 by 128 floor uses about 48,000 (6 bytes each)
+#define INFLUENCE_POOL LIGHT_POOL_ENTRIES     // a 128 by 128 floor with cover uses about 60,000 (6 bytes each); the cap is every fixture lighting every tile it can reach
 
 static Fixture  g_fix[LIGHT_MAX_FIXTURES];
 static int      g_nFix = 0;
@@ -132,7 +132,7 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
     for (int z = 0; z < g_h; ++z) for (int x = 0; x < g_w; ++x) g_panelAt[z][x] = -1;
     g_seed = (f->seed ^ ((uint32_t)floorNumber * 2654435761u)) | 1u;
     for (int z = 0; z < g_h; ++z)
-        for (int x = 0; x < g_w; ++x) g_open[z][x] = !Floor_Solid(f, 0, x, z);
+        for (int x = 0; x < g_w; ++x) g_open[z][x] = Floor_LightOpen(f, 0, x, z);        // light passes over a cover wall
 
     // Panels hang over open tiles that have a ceiling, one lattice cell each. A lattice point that falls
     // in a wall moves to a neighbouring open tile, or is left out.

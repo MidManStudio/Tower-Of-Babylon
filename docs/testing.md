@@ -13,15 +13,15 @@ Each file holds its own `main()` inside a macro (`-DNAME_HEADLESS_TEST`) so mray
 | `platform_check.sh` (not a C test) | main.c and every source compiled as web, Android and desktop, and `platform.h` checked against the table in `platforms.md` | `platforms.md` |
 | `input_headless.c` | the touch controls (the quick floating stick, sprint at the rim in any direction, the fixed fire pad as a drag (the default) and as a joystick, roles, buttons including RELOAD and DIVE, locked and walk-only) and the HUD layout (nothing overlaps, targets are thumb-sized) | `input.md` |
 | `audio_headless.c` | synthesiser numbers, limiter, voices, pan and distance, footsteps, every shipped sound recipe, the bank and the config registry | `audio.md` |
-| `dungeon_headless.c` | generator, floor window, probes | `dungeon.md` |
+| `dungeon_headless.c` | generator, floor window, probes (at least 50 percent of floors on the first attempt: 58 with cover, 65 before it) | `dungeon.md` |
 | `floor_access_headless.c` | the accessor layer (`floor_access.h`) against an oracle on 40 floors and tiles outside them, each rule broken on purpose; and the guard that keeps the moved source files off `grid[]`, `TILE_WALL`, `Tile_IsSolid` and `WALL_HEIGHT` (reads files; run from the project root) Since R1a it covers floors of five sizes (45 to 128) and the shell of each, and its guard also forbids the 45 by 45 constants | `dungeon.md` |
 | `stairs_headless.c` | staircase geometry and collision; the stair frame: shifted queries equal the 45 by 45 answers on five sizes and the doors stand on the generated shell | `dungeon.md` |
-| `renderer_headless.c` | per-tile quads, culling, dark quads, the flashlight's reach | `dungeon.md`, `flashlight.md` |
+| `renderer_headless.c` | per-tile quads, culling, dark quads, the flashlight's reach; cover walls (faces from the lower wall's top, a top quad, a ceiling over them), on generated floors and on a floor built by hand | `dungeon.md`, `flashlight.md` |
 | `lighting_headless.c` | ceiling lights, light map, line of sight; floors of 64, 100 and 128 (capacity, the windowed update equals the whole-floor update inside its window, bit for bit) | `lighting.md` |
 | `highp_headless.c` | the shaders' text and the beam calls | `lighting.md`, `flashlight.md` |
 | `health_headless.c` | health and damage | `player.md` |
-| `movement_headless.c` | velocity, omni sprint, forward-only slide, stamina, noise, aiming down sights, automatic corner leaning, sprinting beside a wall (the lean stays), the strafe amount, dive, roll and lying (stays down until the stick is moved; the camera never below the floor), the stim shot | `player.md` |
-| `enemies_headless.c`, `spider_headless.c` | enemy AI and spiders | `enemies.md` |
+| `movement_headless.c` | velocity, omni sprint, forward-only slide, stamina, noise, aiming down sights, automatic corner leaning, sprinting beside a wall (the lean stays), the strafe amount, dive, roll and lying (stays down until the stick is moved; the camera never below the floor), the stim shot, a low or mid cover wall stops a runner and a jumper | `player.md` |
+| `enemies_headless.c`, `spider_headless.c` | enemy AI and spiders; sight over cover (a standing player seen over a low wall, a lying one and anyone behind a mid or full wall not); a hunting spider reaches the player in 24 of 24 runs | `enemies.md` |
 | `weapons_headless.c` | arsenal, fire modes, magazines and reloading, melee durability, aiming-down-sights numbers and pose (and the gun's strafe tilt, and shots from a seed), pickups, models, shots at real enemies | `weapons.md` |
 | `projectiles_headless.c` | patterns, falloff, swept hits, piercing, tracers, `Gunfire_Shoot` | `projectiles.md` |
 | `inventory_headless.c` | items (the stim shot included), stacks, the inventory and its touch screen | `inventory.md` |
@@ -51,6 +51,7 @@ Each file holds its own `main()` inside a macro (`-DNAME_HEADLESS_TEST`) so mray
 | `floorgen_plain_headless.c` | the same golden floors with the generator built with plain scans (the oracle for the bit scans) | `floorgen.md` |
 | `floorgen_integer_headless.c` | the layout source files contain no float, double, libm or float literal (reads files; run from the project root) | `floorgen.md` |
 | `floorgen_skeleton_headless.c` | the zone skeleton, zone graph, portals, sockets and start rooms on 4,400 floors of four sizes against oracles in the test, and 1,800 floors of 2 to 4 teams with the fairness ratio recomputed (build line in the file header; about 25 seconds) | `floorgen.md` |
+| `floorgen_cover_headless.c` | cover (round R2): the cluster library and the cubicle plan, then 4,000 floors (every cover wall a whole shape or a farm, 3 tiles from every other wall, clear of portals, sockets and stair doors, zones still connected, none in the fallback), shots, sight, light and a sphere against low, mid and full walls built by hand (about 15 seconds) | `floorgen.md` |
 | `floorgen_wasm_check.sh` (not a C test) | the 56 golden floors built natively and as WebAssembly (Emscripten with node, or Zig with wasmtime, the Zig build with the web build's 64 KB stack) and compared byte for byte; SKIP (exit 77) with no wasm toolchain | `floorgen.md` |
 | `config_headless.c` | the config layer, the baked tables, bad documents | `config.md` |
 | `flashlight_headless.c` | charge, batteries, flicker, the beam's shape | `flashlight.md` |

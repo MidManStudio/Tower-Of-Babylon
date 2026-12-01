@@ -237,18 +237,18 @@ int main(void)
     printf("\nStreams\n");
     {
         const uint64_t seed = FgFloorSeed64(0x12345678u);
-        Check(seed == 0x117dca372cf84325ull, "the 64 bit seed of floor seed 0x12345678 (the generator version is in it)");
+        Check(seed == 0xe42fcad95d5e8349ull, "the 64 bit seed of floor seed 0x12345678 (the generator version is in it)");
         Check(FgFloorSeed64(0x12345678u) != FgSplitMix64(0x12345678u), "the generator version changes the seed: it is not SplitMix64 of the bare number");
         FgPcg32 r;
         FgStream(&r, seed, FG_STREAM_ZONE, 1, 3);
         const uint32_t a0 = FgPcg32_Next(&r), a1 = FgPcg32_Next(&r), a2 = FgPcg32_Next(&r);
-        Check(a0 == 0xd0f8e2beu && a1 == 0xec910236u && a2 == 0x5070bd57u, "stream (zone, index 1, attempt 3) starts with its vectors");
+        Check(a0 == 0x368d0a19u && a1 == 0x079ae3e0u && a2 == 0x8fbbf1a8u, "stream (zone, index 1, attempt 3) starts with its vectors");
         FgStream(&r, seed, FG_STREAM_ZONE, 0, 0);
         const uint32_t b0 = FgPcg32_Next(&r), b1 = FgPcg32_Next(&r), b2 = FgPcg32_Next(&r);
-        Check(b0 == 0x5baed6e1u && b1 == 0x38744714u && b2 == 0x5d017f03u, "stream (zone, index 0, attempt 0) starts with its vectors");
+        Check(b0 == 0x81118f70u && b1 == 0x6a5c52bfu && b2 == 0x4e444cf4u, "stream (zone, index 0, attempt 0) starts with its vectors");
         FgStream(&r, seed, FG_STREAM_LEVELS, 5, 255);
         const uint32_t c0 = FgPcg32_Next(&r), c1 = FgPcg32_Next(&r), c2 = FgPcg32_Next(&r);
-        Check(c0 == 0x64682952u && c1 == 0xdef393b5u && c2 == 0xbd3ccfeau, "stream (levels, index 5, attempt 255) starts with its vectors");
+        Check(c0 == 0x4ff490f8u && c1 == 0x02a21b31u && c2 == 0x6b14f04du, "stream (levels, index 5, attempt 255) starts with its vectors");
         FgPcg32 x, y;
         FgStream(&x, seed, FG_STREAM_ZONE, 2, 1);
         FgStream(&y, seed, FG_STREAM_ZONE, 2, 1);

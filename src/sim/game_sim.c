@@ -502,6 +502,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
         const float steps = s->player.health.isAlive ? PlayerNoise(&s->player) : 0.0f;
         Enemies_SetPlayerNoise(s->gunNoiseT > 0.0f ? (steps > s->gunNoiseM ? steps : s->gunNoiseM) : steps);
     }
+    Enemies_SetPlayerEye(s->player.camera.position.y - s->player.position.y);     // lying or diving, the player is lower and a low wall hides it
     UpdateEnemiesSystem(dt, s->player.position, s->map);
     const SwarmTarget swarmTarget = { s->player.position, s->player.radius, s->player.height, s->player.health.isAlive };
     Swarm_Step(&s->swarm, dt, s->map, &swarmTarget);            // the swarm crawls on, wakes, and is pushed out of walls and the player

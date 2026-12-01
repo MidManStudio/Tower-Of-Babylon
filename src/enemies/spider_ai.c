@@ -86,14 +86,15 @@ static bool NextWaypoint(const FloorMap *f, int sx, int sz, Vector3 player, Vect
     return true;
 }
 
-// Horizontal direction toward the closest solid tile within six tiles.
+// Horizontal direction toward the closest full wall within six tiles: the ceiling spider goes there to come down, and only a full wall reaches
+// the ceiling (a cover wall is 0.45 or 0.85 m high, and a spider sent to one would stay up there).
 static bool NearestWallDir(const FloorMap *f, Vector3 p, Vector3 *dir)
 {
     const int cx = TileOf(p.x), cz = TileOf(p.z);
     float best = 1e30f;
     for (int z = cz - 6; z <= cz + 6; ++z)
         for (int x = cx - 6; x <= cx + 6; ++x) {
-            if (!Floor_InBounds(f, x, z) || !Floor_Solid(f, 0, x, z)) continue;
+            if (!Floor_InBounds(f, x, z) || Floor_WallClass(f, 0, x, z) != WALL_CLASS_FULL) continue;
             const float dx = (float)x * TILE_SIZE - p.x, dz = (float)z * TILE_SIZE - p.z;
             const float d = dx * dx + dz * dz;
             if (d < best) { best = d; *dir = V3NormOr(V3(dx, 0.0f, dz), V3(1.0f, 0.0f, 0.0f)); }

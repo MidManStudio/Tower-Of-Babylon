@@ -41,6 +41,7 @@ static void OpenFloor(int wallColumn)
             g_floor.grid[z][x].type = (x == 0 || z == 0 || x == MAP_WIDTH - 1 || z == MAP_HEIGHT - 1 || x == wallColumn) ? TILE_WALL : TILE_FLOOR;
             g_floor.grid[z][x].variant = 0;
             g_floor.grid[z][x].flags = 0;
+            g_floor.grid[z][x].cover = 0;
         }
 }
 
@@ -308,6 +309,20 @@ int main(void)
         Run(&p, FWD, true, 3.0f);
         Check(p.position.x < 23.0f - 0.40f && p.position.x > 23.0f - 0.60f, "running into a wall stops the player at the wall clearance");
         Check(fabsf(p.moveVel.x) < 1e-4f, "with no speed left into it");
+        // Round R2: a cover wall stops the player as a full one does. Walking into a low or a mid wall, and jumping at it, do not get over it
+        // (vaulting is a later mechanic), and the player ends up at the same clearance.
+        for (int cls = COVER_LOW; cls <= COVER_MID; ++cls) {
+            OpenFloor(12);
+            for (int z = 1; z < MAP_HEIGHT - 1; ++z) { g_floor.grid[z][12].variant = WALL_COVER; g_floor.grid[z][12].cover = (uint8_t)cls; }
+            PlayerController c = Place(14.0f, 40.0f, 1.5707963f);
+            Run(&c, FWD, true, 1.0f);
+            PlayerTryJump(&c);
+            Run(&c, FWD, true, 2.5f);
+            char what[160];
+            snprintf(what, sizeof what, "running and jumping at a %s wall does not get the player over it: stopped at the wall clearance", cls == COVER_LOW ? "low" : "mid");
+            Check(c.position.x < 23.0f - 0.40f && c.position.x > 23.0f - 0.60f, what);
+        }
+        OpenFloor(12);
         // Slide: push into the wall and along it.
         PlayerController s = Place(20.0f, 40.0f, 1.5707963f);
         Run(&s, FWD, false, 2.0f);                     // up against the wall

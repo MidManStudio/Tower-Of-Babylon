@@ -11,7 +11,7 @@
 #include "fg_rng.h"
 
 // A 32 bit FNV-1a over what makes a floor what it is: the generator version, the size, the floor number and seed, every tile's
-// type, variant and flags (not the discovered bit), and the counts of the generation report that are results (not the timings,
+// type, variant, flags and cover class (not the discovered bit), and the counts of the generation report that are results (not the timings,
 // not the float). Two builds that make the same floor give the same hash, on any platform; the tests keep golden values.
 static inline uint32_t FgHashByte(uint32_t h, uint32_t b) { return (h ^ (b & 0xFFu)) * 16777619u; }
 static inline uint32_t FgHashU32(uint32_t h, uint32_t v)
@@ -38,6 +38,7 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
             h = FgHashByte(h, (uint32_t)c->type);
             h = FgHashByte(h, c->variant);
             h = FgHashByte(h, c->flags);
+            h = FgHashByte(h, c->cover);
         }
     h = FgHashU32(h, (uint32_t)f->partitions);
     h = FgHashU32(h, (uint32_t)f->pillars);
@@ -52,7 +53,7 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
     h = FgHashByte(h, f->consoleSet ? 1u : 0u);
     for (int i = 0; i < f->zoneCount; ++i) {
         const Zone *q = &f->zones[i];
-        h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0); h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->kind);
+        h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0); h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->kind); h = FgHashByte(h, q->fill);
     }
     for (int i = 0; i < f->portalCount; ++i) {
         const Portal *q = &f->portals[i];

@@ -11,6 +11,7 @@
 
 #include "../floorgen/fg_bitrow.h"
 #include "../floorgen/fg_clock.h"
+#include "../floorgen/fg_cover.h"
 #include "../floorgen/fg_fixed.h"
 #include "../floorgen/fg_probe.h"
 #include "../floorgen/fg_skeleton.h"
@@ -77,7 +78,7 @@ uint32_t DungeonFloorSeed(uint32_t towerSeed, int floorNum)
 
 const char *GenStageName(int stage)
 {
-    static const char *const names[GEN_STAGE_COUNT] = { "shell", "skeleton", "protect", "halls", "partitions", "pillars", "pockets", "measure" };
+    static const char *const names[GEN_STAGE_COUNT] = { "shell", "skeleton", "protect", "fill", "halls", "partitions", "pillars", "pockets", "measure" };
     return stage >= 0 && stage < GEN_STAGE_COUNT ? names[stage] : "?";
 }
 
@@ -110,6 +111,7 @@ static void StampWall(FloorMap *f, int x, int z, uint8_t variant)
 {
     f->grid[z][x].type    = TILE_WALL;
     f->grid[z][x].variant = variant;
+    f->grid[z][x].cover   = 0;          // a full wall unless SetCover says otherwise
 }
 
 // The two ways a tile changes during generation. Both keep the bit grid in step with the floor.
@@ -124,6 +126,7 @@ static void SetOpen(Ctx *c, int x, int z)
 {
     c->f->grid[z][x].type    = TILE_FLOOR;
     c->f->grid[z][x].variant = 0;
+    c->f->grid[z][x].cover   = 0;
     FgBitGrid_Set(&c->solid, x, z, false);
 }
 
@@ -147,6 +150,7 @@ static void StampShell(FloorMap *f)
             c->discovered = false;
             c->variant = WALL_SHELL;
             c->flags = 0;
+            c->cover = 0;
         }
 
     for (int z = sh.hallZ0; z <= sh.hallZ1; ++z)
@@ -325,6 +329,161 @@ static void BuildProtectMask(Ctx *c)
             default:        MarkProt(c, s->x0 + 2, s->z0 - 3, s->x0 + 6, s->z0 - 1); break;
         }
     }
+}
+
+// ---- zone types and cover (round R2) ----------------------------------------------------------------------------------------------
+// A zone is filled with the old partitions and pillars (ZONE_FILL_HALL) or with cover: a cubicle farm (rows of cubicles across 3-tile
+// aisles) or a lounge (a few clusters of low and mid walls). Cover tiles are walls like any other (the player is stopped by them), but low:
+// shots, sight and light go over them (docs/design/08, section 8). Every cover tile keeps FG_LANE_TILES open tiles from every other wall,
+// stays out of the protect mask, and a zone is accepted only when its portals and sockets are still connected inside it.
+#define LOUNGE_MIN_INTERIOR 9            // a lounge fits a 3 by 3 cluster and the lanes round it
+#define FILL_CUBICLE_PCT    25
+#define FILL_LOUNGE_PCT     30           // on top of the cubicle share
+#define FILL_RETRIES        3
+#define COVER_PLACED_MAX    4096
+
+static int g_coverPlaced[COVER_PLACED_MAX];     // the tiles of the zone being filled (z * MAP_MAX + x), to take back when the zone is refused
+static int g_coverPlacedN;
+
+static void SetCover(Ctx *c, int x, int z, uint8_t cls)
+{
+    StampWall(c->f, x, z, WALL_COVER);
+    c->f->grid[z][x].cover = cls;
+    FgBitGrid_Set(&c->solid, x, z, true);
+    if (g_coverPlacedN < COVER_PLACED_MAX) g_coverPlaced[g_coverPlacedN++] = z * MAP_MAX + x;
+}
+
+static void TakeCoverBack(Ctx *c)
+{
+    for (int i = 0; i < g_coverPlacedN; ++i) SetOpen(c, g_coverPlaced[i] % MAP_MAX, g_coverPlaced[i] / MAP_MAX);
+    g_coverPlacedN = 0;
+}
+
+// Can a cover wall stand on (x, z)? Open ground, outside the protect mask, and no wall of any kind (the border, a start room, another
+// cover wall) within FG_LANE_TILES of it. The tiles of the cluster being placed are not on the map yet, so they do not count.
+static bool CoverTileOk(const Ctx *c, int x, int z)
+{
+    if (!InB(c, x, z) || c->prot[z][x] || c->f->grid[z][x].type != TILE_FLOOR) return false;
+    for (int dz = -FG_LANE_TILES; dz <= FG_LANE_TILES; ++dz)
+        for (int dx = -FG_LANE_TILES; dx <= FG_LANE_TILES; ++dx)
+            if (!InB(c, x + dx, z + dz) || FgBitGrid_Test(&c->solid, x + dx, z + dz)) return false;
+    return true;
+}
+
+static int FillLounge(Ctx *c, const Zone *q, FgPcg32 *rng)
+{
+    const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
+    int want = 1 + w * h / 60, placed = 0;
+    if (want > 8) want = 8;
+    for (int tries = 0; tries < 60 + 20 * want && placed < want; ++tries) {
+        FgCluster cl;
+        FgCluster_Roll(rng, &cl);
+        if (cl.w > w || cl.h > h) continue;
+        const int px = q->x0 + FgRng_Int(rng, 0, w - cl.w), pz = q->z0 + FgRng_Int(rng, 0, h - cl.h);
+        bool ok = true;
+        for (int i = 0; i < cl.n && ok; ++i) ok = CoverTileOk(c, px + cl.cell[i].dx, pz + cl.cell[i].dz);
+        if (!ok) continue;
+        for (int i = 0; i < cl.n; ++i) SetCover(c, px + cl.cell[i].dx, pz + cl.cell[i].dz, cl.cls);
+        ++placed;
+    }
+    return placed;
+}
+
+static int FillCubicles(Ctx *c, const Zone *q, FgPcg32 *rng)
+{
+    FgCubicle p;
+    if (!FgCubicle_Plan(q->x0, q->z0, q->x1 - q->x0 + 1, q->z1 - q->z0 + 1, &p)) return 0;
+    uint8_t dividers[FG_CUBICLE_BLOCKS_MAX];
+    for (int b = 0; b < p.blocks; ++b) dividers[b] = FgRng_Chance(rng, 300) ? COVER_MID : COVER_LOW;
+    // Every tile of the farm first, so that one that does not fit refuses the whole farm; the farm's own tiles are not on the map yet.
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgCubicle_At(&p, x, z, dividers) && !CoverTileOk(c, x, z)) return 0;
+    int placed = 0;
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x) {
+            const int cls = FgCubicle_At(&p, x, z, dividers);
+            if (cls) { SetCover(c, x, z, (uint8_t)cls); ++placed; }
+        }
+    return placed;
+}
+
+// Does every portal and every socket of zone `zi` still reach the others over open ground inside the zone? (The border ring is
+// included, since a portal is a gap in it.) A zone with fewer than two of them is trivially fine.
+static bool ZoneStillConnected(const Ctx *c, int zi)
+{
+    static int queue[TILES_MAX];
+    static unsigned char seen[MAP_MAX][MAP_MAX];
+    const FloorMap *f = c->f;
+    const Zone *q = &f->zones[zi];
+    const int x0 = q->x0 - 1, z0 = q->z0 - 1, x1 = q->x1 + 1, z1 = q->z1 + 1;
+    int sx = -1, sz = -1, want[PORTALS_MAX + SOCKETS_MAX][2], wantN = 0;
+    for (int i = 0; i < f->portalCount; ++i) {
+        const Portal *p = &f->portals[i];
+        if (p->a != zi && p->b != zi) continue;
+        const int px = (p->x0 + p->x1) / 2, pz = (p->z0 + p->z1) / 2;
+        want[wantN][0] = px; want[wantN][1] = pz; ++wantN;
+    }
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *k = &f->sockets[i];
+        if (k->zone != zi) continue;
+        want[wantN][0] = (k->x0 + k->x1) / 2; want[wantN][1] = (k->z0 + k->z1) / 2; ++wantN;
+    }
+    if (wantN < 2) return true;
+    sx = want[0][0]; sz = want[0][1];
+    for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) seen[z][x] = 0;
+    int head = 0, tail = 0;
+    queue[tail++] = sz * MAP_MAX + sx;
+    seen[sz][sx] = 1;
+    static const int ox[4] = { 1, -1, 0, 0 }, oz[4] = { 0, 0, 1, -1 };
+    while (head < tail) {
+        const int cur = queue[head++], cx = cur % MAP_MAX, cz = cur / MAP_MAX;
+        for (int k = 0; k < 4; ++k) {
+            const int nx = cx + ox[k], nz = cz + oz[k];
+            if (nx < x0 || nx > x1 || nz < z0 || nz > z1 || seen[nz][nx] || FgBitGrid_Test(&c->solid, nx, nz)) continue;
+            seen[nz][nx] = 1;
+            queue[tail++] = nz * MAP_MAX + nx;
+        }
+    }
+    for (int i = 0; i < wantN; ++i) if (!seen[want[i][1]][want[i][0]]) return false;
+    return true;
+}
+
+// Stage "fill": rolls a type for every normal zone from its own stream, fills it, and keeps the type only when the zone is still
+// connected (up to FILL_RETRIES fills from other sub-streams; then it stays a hall, which cannot fail). A typed zone is then closed to
+// the halls, partitions and pillars of the later passes. The fallback attempt has no cover.
+static void FillZones(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
+{
+    FloorMap *f = c->f;
+    f->coverTiles = 0; f->cubicleZones = 0; f->loungeZones = 0;
+    for (int i = 0; i < f->zoneCount; ++i) {
+        Zone *q = &f->zones[i];
+        q->fill = ZONE_FILL_HALL;
+        if (fallback || q->kind != ZONE_NORMAL) continue;
+        FgPcg32 rng;
+        FgStream(&rng, seed64, FG_STREAM_COVER, (uint32_t)i << 4, attempt);
+        const int roll = FgRng_Int(&rng, 0, 99);
+        const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
+        int want = roll < FILL_CUBICLE_PCT ? ZONE_FILL_CUBICLES : (roll < FILL_CUBICLE_PCT + FILL_LOUNGE_PCT ? ZONE_FILL_LOUNGE : ZONE_FILL_HALL);
+        FgCubicle plan;
+        if (want == ZONE_FILL_CUBICLES && !FgCubicle_Plan(q->x0, q->z0, w, h, &plan)) want = ZONE_FILL_LOUNGE;   // too small for a farm
+        if (want == ZONE_FILL_LOUNGE && (w < LOUNGE_MIN_INTERIOR || h < LOUNGE_MIN_INTERIOR)) want = ZONE_FILL_HALL;
+        if (want == ZONE_FILL_HALL) continue;
+        for (int retry = 0; retry < FILL_RETRIES; ++retry) {
+            FgStream(&rng, seed64, FG_STREAM_COVER, ((uint32_t)i << 4) | (uint32_t)(1 + retry), attempt);
+            g_coverPlacedN = 0;
+            const int placed = want == ZONE_FILL_CUBICLES ? FillCubicles(c, q, &rng) : FillLounge(c, q, &rng);
+            if (placed > 0 && ZoneStillConnected(c, i)) {
+                q->fill = (uint8_t)want;
+                f->coverTiles += g_coverPlacedN;
+                if (want == ZONE_FILL_CUBICLES) ++f->cubicleZones; else ++f->loungeZones;
+                MarkProt(c, q->x0, q->z0, q->x1, q->z1);          // the later passes leave a typed zone alone
+                break;
+            }
+            TakeCoverBack(c);
+        }
+    }
+    g_coverPlacedN = 0;
 }
 
 // Squared distance from a tile to the nearer of the two approach points.
@@ -816,12 +975,32 @@ static const char *SkeletonError(const FloorMap *f)
     return NULL;
 }
 
+// Cover (round R2): the cover byte means what it says, a cover wall is a WALL_COVER wall, none stands on a tile the layout reserved, and only a
+// normal zone has a fill. NULL when it is sound or the floor has no cover (one built by hand).
+static const char *CoverError(const FloorMap *f)
+{
+    for (int z = 0; z < f->h; ++z)
+        for (int x = 0; x < f->w; ++x) {
+            const MapCell *c = &f->grid[z][x];
+            if (c->type != TILE_WALL) { if (c->cover) return "a cover byte on a tile that is not a wall"; continue; }
+            if (c->cover > COVER_MID) return "a cover byte out of range";
+            if ((c->cover != 0) != (c->variant == WALL_COVER)) return "a cover wall without its variant, or the variant without cover";
+            if (c->cover && (c->flags & (CELL_RESERVED | CELL_PORTAL | CELL_SOCKET))) return "a cover wall on a reserved, portal or socket tile";
+        }
+    for (int i = 0; i < f->zoneCount; ++i) {
+        if (f->zones[i].fill > ZONE_FILL_LOUNGE) return "a zone with an unknown fill";
+        if (f->zones[i].fill != ZONE_FILL_HALL && f->zones[i].kind != ZONE_NORMAL) return "a fill on a zone that is not a normal one";
+    }
+    return NULL;
+}
+
 bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
 {
     Metrics m;
     Measure(f, &m);
     const char *err = MetricsError(&m);
     if (!err) err = SkeletonError(f);
+    if (!err) err = CoverError(f);
     if (err && why && whySize) snprintf(why, whySize, "%s", err);
     return err == NULL;
 }
@@ -873,6 +1052,10 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     SyncBits(&c);
     BuildProtectMask(&c);
     StageEnd(f, GEN_STAGE_PROTECT, t);
+
+    t = FgClockMicros();
+    FillZones(&c, seed64, attempt, fallback);
+    StageEnd(f, GEN_STAGE_FILL, t);
 
     t = FgClockMicros();
     FgStream(&c.rng, seed64, FG_STREAM_ZONE, FG_ZONE_HALLS, attempt);

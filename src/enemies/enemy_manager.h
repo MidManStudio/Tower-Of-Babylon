@@ -47,6 +47,11 @@ void UpdateEnemiesSystem(float dt, Vector3 playerPos, const FloorMap *floorMap);
 // within that distance notices the player even through a wall, and a spider hunts from farther away. Without a call it
 // is 0 and enemies rely on sight alone, as before.
 void Enemies_SetPlayerNoise(float metres);
+// How high above the player's feet the player's eye is right now, metres (0.63 standing, 0.40 lying), set once a frame by the caller. A creature sees the
+// player at that height: a low wall (0.45) hides a lying player and not a standing one, a mid wall (0.85) hides both. Without a call it is the
+// standing eye.
+void Enemies_SetPlayerEye(float metres);
+float Enemies_PlayerEye(void);
 float Enemies_PlayerNoise(void);
 // Draws the enemies within 40 m of viewer, with their attack and hit animations.
 void DrawEnemiesSystem(Vector3 viewer);

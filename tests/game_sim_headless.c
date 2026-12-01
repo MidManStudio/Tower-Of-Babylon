@@ -514,6 +514,9 @@ int main(void)
             Check(sim.player.diving && !sim.player.isGrounded && !GameSim_DiveButtonShown(&sim) && Near(sdb - sim.player.stamina, STAMINA_DIVE_COST, 1.0f), "a tap on it dives straight from the ground, off the floor, and costs the stamina");
             for (int i = 0; i < 4; ++i) { God(); Stp(gd); }
             Check(sim.player.moveVel.x < -4.0f && fabsf(sim.player.moveVel.z) < 0.5f, "to the side the stick was pushed (right is -x here)");
+            // The enemies see the player at the height of the player's own eye: the sim hands it over every step (round R2, cover).
+            printf("    dive: eye %.3f m above the feet, the enemies see %.3f\n", sim.player.camera.position.y - sim.player.position.y, Enemies_PlayerEye());
+            Check(fabsf(Enemies_PlayerEye() - (sim.player.camera.position.y - sim.player.position.y)) < 0.02f, "the enemies are told the player's eye height each step");
             GoTo(start);
             for (int i = 0; i < 20; ++i) { God(); Stp(back); }
             Check(sim.player.isGrounded && GameSim_DiveButtonShown(&sim) && !GameSim_SlideButtonShown(&sim), "running backwards: the same, the DIVE button and no SLIDE");

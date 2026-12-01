@@ -29,6 +29,10 @@
 #define TILE_SIZE    2.0f
 #define WALL_HEIGHT  6.0f
 #define FLOOR_HEIGHT 8.0f   // vertical distance between two floors
+// The two cover classes (round R2): a low wall hides a player who is lying (eye 0.40 m) and is shot over by a standing one (eye 0.63 m);
+// a mid wall hides a standing player. A full wall is WALL_HEIGHT. Metres above the floor.
+#define WALL_LOW_HEIGHT 0.45f
+#define WALL_MID_HEIGHT 0.85f
 
 // Narrowest corridor the generator may create, in tiles.
 #define MIN_CORRIDOR_TILES 3
@@ -118,6 +122,11 @@ typedef enum {
 #define WALL_SHELL     0
 #define WALL_PARTITION 1
 #define WALL_PILLAR    2
+#define WALL_COVER     3     // a cover wall (MapCell.cover says how high)
+
+// MapCell.cover (round R2). 0 is a full wall, so a floor built by hand, or by the old generator, has none.
+#define COVER_LOW 1
+#define COVER_MID 2
 
 // MapCell.flags
 #define CELL_RESERVED 0x01   // the shell, zone borders and start rooms: the layout passes leave them alone
@@ -134,10 +143,11 @@ typedef enum {
 #define START_ROOM_TILES 9     // a start room is 9 by 9 tiles with 7 by 7 inside and a door 3 tiles wide
 
 enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
+enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2 };   // what a zone is filled with (round R2): the hall is the old partitions and pillars
 enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3 };
 enum { DIR_EAST = 0, DIR_WEST = 1, DIR_SOUTH = 2, DIR_NORTH = 3 };   // the way a start room's door faces
 
-typedef struct { uint8_t x0, z0, x1, z1, kind, pad; } Zone;
+typedef struct { uint8_t x0, z0, x1, z1, kind, fill; } Zone;     // fill: ZONE_FILL_*
 typedef struct { uint8_t a, b, x0, z0, x1, z1, vertical, pad; } Portal;   // a, b: the zones; vertical 1 = in a wall that runs along z
 typedef struct { uint8_t kind, zone, x0, z0, x1, z1, slot, dir; } Socket;  // the footprint; slot: team slot of a start room
 
@@ -146,6 +156,7 @@ typedef enum {
     GEN_STAGE_SHELL = 0,    // the fixed shell
     GEN_STAGE_SKELETON,     // the zones, the zone graph, the sockets, and stamping them
     GEN_STAGE_PROTECT,      // the protect mask
+    GEN_STAGE_FILL,         // the zone types and the cubicle farms and lounges (cover)
     GEN_STAGE_HALLS,        // choosing the pillar halls
     GEN_STAGE_PARTITIONS,   // the probe-driven partition pass
     GEN_STAGE_PILLARS,      // the pillar pass
@@ -159,6 +170,7 @@ typedef struct {
     bool     discovered;
     uint8_t  variant;
     uint8_t  flags;
+    uint8_t  cover;      // for a TILE_WALL: 0 a full wall, COVER_LOW or COVER_MID a cover wall (variant WALL_COVER); 0 on every other tile
 } MapCell;
 
 typedef struct {
@@ -187,6 +199,8 @@ typedef struct {
     bool  usedFallback;
     int   partitions;
     int   pillars;
+    int   coverTiles;                   // cover walls on the floor, and how many zones are cubicle farms and lounges (round R2)
+    int   cubicleZones, loungeZones;
     int   pathLength;                   // steps from arrival-below to the up pad
     int   openTiles;                    // tiles that are not walls, on the whole grid. The layout targets compare this
     float walkableFraction;             // openTiles over the hall area, for display. The layout never reads it
