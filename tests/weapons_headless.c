@@ -6,7 +6,7 @@
 // are stubbed. Inside a macro so mray's build, which compiles every .c file, does not pick up a
 // second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/gunfire.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
+//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
 // Run:
 //   ./weapons_headless                      checks only
 //   VM_DUMP=/tmp/vm ./weapons_headless      also writes /tmp/vm_<pose>.txt, the view model triangles of several poses
@@ -1089,6 +1089,53 @@ int main(void)
         Check(Near(Viewmodel_StrafeSwayStep(0.0f, 5.0f, 10.0f), 1.0f, 1e-4f) && Viewmodel_StrafeSwayStep(0.0f, 5.0f, 0.05f) <= 1.0f, "a target past 1 is held at 1");
         const float a1 = Viewmodel_StrafeSwayStep(Viewmodel_StrafeSwayStep(0.0f, 1.0f, 0.05f), 1.0f, 0.05f), a2 = Viewmodel_StrafeSwayStep(0.0f, 1.0f, 0.10f);
         Check(Near(a1, a2, 1e-5f), "two half steps are one whole one (it does not depend on the frame rate)");
+    }
+
+    printf("\nA pool of pickups of one's own (a session's server has one)\n");
+    {
+        static PickupPool A, B;
+        GenerateFloorMap(&g_floor, 2, 4242u);
+        Pickups_Clear();
+        PickupPool_Clear(&A); PickupPool_Clear(&B);
+        A.flashlightSecs = (int)Flashlight_Config()->startSecs;        // what single play sets before it spawns (a flashlight on the floor holds that much charge)
+        PickupPool_SpawnForFloor(&A, &g_floor, 2, 0u, false);
+        Check(PickupPool_Count(&A) > 4 && PickupPool_Count(&B) == 0 && Pickups_Count() == 0, "spawning into one pool leaves another pool, and the single-player game's, empty");
+        Pickups_SpawnForFloor(&g_floor, 2, 0u);
+        int same = PickupPool_Count(&A) == Pickups_Count();
+        for (int i = 0; i < MAX_PICKUPS && same; ++i) {
+            const Pickup *a = PickupPool_Get(&A, i), *g = Pickups_Get(i);
+            if (a->active != g->active || (a->active && (a->kind != g->kind || a->pos.x != g->pos.x || a->pos.z != g->pos.z || a->count != g->count))) same = 0;
+        }
+        Check(same, "a pool spawned as single play spawns (weaponsOnly off) is the same floor of pickups, to the position, as the global one");
+        PickupPool_SpawnForFloor(&B, &g_floor, 2, 0u, true);
+        int onlyWeapons = PickupPool_Count(&B) > 0, kinds = 0;
+        for (int i = 0; i < MAX_PICKUPS; ++i) {
+            const Pickup *k = PickupPool_Get(&B, i);
+            if (!k->active) continue;
+            if (!(k->kind == PICKUP_PIPE || k->kind == PICKUP_PISTOL || k->kind == PICKUP_SHOTGUN || k->kind == PICKUP_RIFLE)) onlyWeapons = 0;
+            ++kinds;
+        }
+        Check(onlyWeapons && kinds == PickupPool_Count(&B), "weaponsOnly: nothing on the floor but weapons");
+        Check(PickupPool_Count(&B) < PickupPool_Count(&A) && Pickups_Count() == PickupPool_Count(&A), "(and fewer of them than the whole floor holds)");
+        {
+            static PickupPool F; int have[4];
+            for (int floor = 1; floor <= 4; ++floor) {
+                PickupPool_Clear(&F); PickupPool_SpawnForFloor(&F, &g_floor, floor, 0xFFFFu, true);
+                memset(have, 0, sizeof have);
+                for (int i = 0; i < MAX_PICKUPS; ++i) if (F.p[i].active) { if (F.p[i].kind == PICKUP_PIPE) ++have[0]; if (F.p[i].kind == PICKUP_PISTOL) ++have[1]; if (F.p[i].kind == PICKUP_SHOTGUN) ++have[2]; if (F.p[i].kind == PICKUP_RIFLE) ++have[3]; }
+                Check(have[0] == 1 && have[1] == 1 && have[2] == (floor >= 2) && have[3] == (floor >= 3) && PickupPool_Count(&F) == 2 + (floor >= 2) + (floor >= 3), floor == 1 ? "a session's floor 1: a pipe and a pistol" : (floor == 2 ? "floor 2: and a shotgun" : (floor == 3 ? "floor 3: and a rifle" : "floor 4: the same four (and what was owned makes no difference)")));
+            }
+        }
+        int first = -1;
+        for (int i = 0; i < MAX_PICKUPS && first < 0; ++i) if (PickupPool_Get(&B, i)->active) first = i;
+        const Vector3 at = PickupPool_Get(&B, first)->pos;
+        const Pickup before = *PickupPool_Get(&B, first);
+        Check(PickupPool_NearestWeapon(&B, (Vector3){ at.x + 0.5f, 0.0f, at.z }, PICKUP_REACH) == first && PickupPool_NearestWeapon(&B, (Vector3){ at.x + 5.0f, 0.0f, at.z }, PICKUP_REACH) != first, "the nearest weapon within reach is found, and not from 5 m");
+        PickupKind took = PICKUP_STIM;
+        Check(PickupPool_Take(&B, first, &took) && took == before.kind && !PickupPool_Get(&B, first)->active && !PickupPool_Take(&B, first, &took), "taking one removes it, says what it was, and cannot be done twice");
+        Check(Pickups_Count() == PickupPool_Count(&A) && !PickupPool_Get(&B, first)->active, "and the other pools are unchanged");
+        Check(PickupPool_Drop(&B, &g_floor, (Vector3){ at.x, 0.0f, at.z }, 1.0f, 0.0f, PICKUP_PISTOL, 1) && PickupPool_Get(&B, first)->active && PickupPool_Get(&B, first)->kind == PICKUP_PISTOL, "a dropped weapon takes the first free slot of that pool");
+        PickupPool_Clear(&A); PickupPool_Clear(&B); Pickups_Clear();
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

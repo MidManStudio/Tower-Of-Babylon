@@ -75,6 +75,8 @@ void HudDebug_Draw(const HudView *v);
 void HudStamina_Draw(float stamina01, bool exhausted, float exhaustRecover01);
 // The extra health (docs/vitals.md): a bar above the stamina bar, 0 to 1, drawn ONLY while there is some (nothing at 0). The player's regular health is never on the HUD.
 void HudExtra_Draw(float extra01);
+// The weapon readout (a gun's magazine and reserve, a melee weapon's condition) at the bottom right: from the weapon fields of a HudView (the solo HUD draws it too).
+void HudWeapon_Draw(const HudView *v);
 bool HudDebug_HandleTap(Vector2 where);
 
 #endif

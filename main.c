@@ -325,11 +325,17 @@ static void NetWalkFrame(void)
     ictx.aimMode = TC_DEFAULT_AIM_MODE;
     ictx.slideAvailable = NetPlay_SlideShown(me);
     ictx.diveAvailable = NetPlay_DiveShown(me);
+    {   // USE exists when there is something to use it on: a weapon within reach on the floor, or a downed teammate within reach to heal (hold it)
+        uint8_t downedId;
+        ictx.useAvailable = NetClient_ItemInReach(&g_session.client, PICKUP_REACH, NULL) || NetClient_NearestDowned(&g_session.client, GetTime() * 1000.0, VitalsConfig_Get()->reviveRange, &downedId);
+        ictx.swapAvailable = Arsenal_OwnedCount(&g_hands.arsenal) > 1;                                  // more than one weapon held: SWAP exists
+    }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
     const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
+    PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond);   // what the server says is held
     if (PlayHands_Update(&g_hands, dt, in.fire, standing)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
     {
         static bool prevFire = false;                                                          // the audience: a tap of fire watches the next player

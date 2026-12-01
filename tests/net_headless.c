@@ -3,7 +3,7 @@
 // a server and up to four clients moving players with the game's own movement, client prediction, reconciliation against the server,
 // the clock lead, interpolation of other players, and what the server does with commands that are late, early, doubled, forged or
 // flooding. No window, no raylib calls, no real network. Run from the project root:
-//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
+//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
 #ifdef NET_HEADLESS_TEST
 
 #include <math.h>
@@ -171,6 +171,9 @@ int main(void)
         msgs[4].kind = NET_MSG_SNAPSHOT; msgs[4].u.snap.serverTick = 555; msgs[4].u.snap.started = 1; msgs[4].u.snap.margin = -3;
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
+        msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200;
+        msgs[4].u.snap.nItem = 2;
+        msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
         for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
@@ -187,6 +190,8 @@ int main(void)
         {
             NetMsg back;
             const size_t n4 = NetProto_Encode(&msgs[4], buf, sizeof buf);
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.w0 == 1 && back.u.snap.owner.w1 == NET_GEAR_MAX_ID && back.u.snap.owner.cur == NET_GEAR_MAX_ID && back.u.snap.owner.mag == 7 && back.u.snap.owner.cond == 200, "the weapons held, the one in hand, its magazine and its condition come back as they went");
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.nItem == 2 && back.u.snap.item[0].id == 3 && back.u.snap.item[0].kind == 1 && back.u.snap.item[0].px == 12000 && back.u.snap.item[0].pz == -5000 && back.u.snap.item[1].id == 9 && back.u.snap.item[1].kind == NET_ITEM_KIND_MAX && back.u.snap.item[1].count == 40, "and so do the items on the floor");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
         }
         printf("    (sizes: Hello %zu, Welcome %zu, Disconnect %zu, Input %zu, Snapshot with 3 others %zu, with none %zu bytes)\n", lens[0], lens[1], lens[2], lens[3], lens[4], lens[5]);
@@ -212,7 +217,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 5, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags and its five bytes of health), and the first one's flags byte
+        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 10, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health and its five of weapons), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte (the owner's eight flag bits all mean something now)
@@ -227,6 +232,20 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[4], &o), "a status that is none of the three is refused"); memcpy(buf, save, lens[4]);
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
+        {
+            const int OWN_W0 = NREM_AT - 5, OWN_CUR = NREM_AT - 3, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
+            Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
+            buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
+            Check(!NetProto_Decode(buf, lens[4], &o), "and in hand"); memcpy(buf, save, lens[4]);
+            buf[N_ITEM] = NET_ITEMS_SENT + 1;
+            Check(!NetProto_Decode(buf, lens[4], &o), "more items than a snapshot lists is refused"); memcpy(buf, save, lens[4]);
+            buf[ITEM0_KIND] = NET_ITEM_KIND_MAX + 1;
+            Check(!NetProto_Decode(buf, lens[4], &o), "an item of a kind that does not exist is refused"); memcpy(buf, save, lens[4]);
+            NetMsg many = msgs[4]; many.u.snap.nItem = NET_ITEMS_SENT + 1;
+            Check(NetProto_Encode(&many, buf, sizeof buf) == 0, "and one is never written with too many");
+            memcpy(buf, save, lens[4]);
+        }
         NetMsg bad = msgs[0]; strcpy(bad.u.hello.character, "Steve!");
         Check(NetProto_Encode(&bad, buf, sizeof buf) == 0, "a character id with capitals or marks is not even sent");
         NetProto_Encode(&msgs[0], buf, sizeof buf); buf[5] = 'Q';
@@ -349,7 +368,7 @@ int main(void)
 
         // A server of another version.
         NetClient_Init(&g_cl[0], NetLoopback_End(&L, 0), "steve", 30.0);
-        NetMsg w; memset(&w, 0, sizeof w); w.kind = NET_MSG_WELCOME; w.u.welcome = (NetWelcome){ 7, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f };
+        NetMsg w; memset(&w, 0, sizeof w); w.kind = NET_MSG_WELCOME; w.u.welcome = (NetWelcome){ NET_PROTOCOL_VERSION + 1, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f };      // a version that is not this one
         n = NetProto_Encode(&w, buf, sizeof buf);
         NetTransport srv = NetLoopback_End(&L, 1);
         srv.sendReliable(srv.self, buf, n);

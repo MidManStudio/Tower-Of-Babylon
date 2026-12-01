@@ -6,6 +6,7 @@
 #define PICKUPS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "raylib.h"
 #include "../dungeon/dungeon_types.h"
@@ -39,8 +40,26 @@ typedef struct {
 } Pickup;
 
 #define MAX_PICKUPS 24
+
+// A pool of pickups that belongs to whoever holds it. The single-player game has the one behind the Pickups_* names below; a session's server has its own
+// (docs/gvex_session.md, S3b), so two never share anything. The same functions, with the pool first.
+typedef struct { Pickup p[MAX_PICKUPS]; uint32_t rng; int flashlightSecs; } PickupPool;      // flashlightSecs: the charge a flashlight on the floor holds (0 in a pool that has none)
 #define PICKUP_REACH       1.8f   // how close the player must be to pick one up
 #define AMMO_AUTO_REACH    1.1f   // ammo boxes are picked up by walking over them
+
+void PickupPool_Clear(PickupPool *pool);
+// Scatters a floor's pickups as Pickups_SpawnForFloor does (the same placement rules, the same way every time for the same floor). weaponsOnly keeps only the
+// pipe, pistol, shotgun and rifle, one of each that single play would have handed out by that floor (the pipe and pistol, the shotgun from floor 2, the rifle from 3); owned is ignored. A session's floor holds those until the inventory comes (the rest are ammo, medkits, stims, flashlight and batteries).
+void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumber, unsigned owned, bool weaponsOnly);
+int  PickupPool_Count(const PickupPool *pool);
+const Pickup *PickupPool_Get(const PickupPool *pool, int i);
+void PickupPool_Update(PickupPool *pool, float dt);
+bool PickupPool_Drop(PickupPool *pool, const FloorMap *f, Vector3 from, float fx, float fz, PickupKind kind, int count);
+int  PickupPool_NearestAmmo(const PickupPool *pool, Vector3 p, float reach);
+int  PickupPool_Nearest(const PickupPool *pool, Vector3 p, float reach);
+int  PickupPool_NearestWeapon(const PickupPool *pool, Vector3 p, float reach);
+int  PickupPool_CollectAmmoNear(PickupPool *pool, Vector3 p, float reach);
+bool PickupPool_Take(PickupPool *pool, int i, PickupKind *kind);
 
 void Pickups_Clear(void);
 

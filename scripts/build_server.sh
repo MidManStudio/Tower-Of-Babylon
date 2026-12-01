@@ -22,7 +22,7 @@ common=(src/net/net_wire.c src/net/net_proto.c src/net/net_reliable.c src/net/ne
         src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c)
 # The players' hands run on the server (weapons.c) with the weapon numbers baked into the build (game_config.c and config_baked.c; mdix_web.c is its stand-in for the
 # browser's DixScript and answers "no" outside one; the projectile and flashlight tables are installed by the same call).
-weapons=(src/weapons/weapons.c src/net/net_vitals.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c)
+weapons=(src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c)
 cc=${CC:-cc}
 # Every connection of the game goes through mid-net's driver (src/net/net_driver.c), which is Rust: cargo is always needed. Plain UDP is still what
 # carries the packets (or QUIC, with --quic), but the driver is on top of both, on the server and on the bot, so the two ends always agree.

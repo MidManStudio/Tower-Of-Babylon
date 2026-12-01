@@ -72,6 +72,45 @@ int main(void)
         PlayHands_Update(&h, -1.0f, 0, 1);
         Check(h.arsenal.cooldown == 0.0f, "a negative frame time (a clock that went back) does nothing");
     }
+    printf("\nHolding what the server says is held\n");
+    {
+        PlayHands h; PlayHands_Init(&h);
+        const int dur = Weapon_Def(WEAPON_PIPE)->durability;
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_PIPE, 0, 255);
+        Check(h.arsenal.owned[WEAPON_PIPE] && h.arsenal.current == WEAPON_PIPE && Arsenal_EquippedCount(&h.arsenal) == 1 && h.arsenal.owned[WEAPON_HANDS], "told it holds a pipe in hand, it does (and the hands are always held)");
+        Check(h.arsenal.equipT < 0.5f, "a weapon that has just changed in hand is being brought up");
+        Run(&h, 1.0f, TICK, 0, 1, NULL, NULL, 0.0f);
+        const float up = h.arsenal.equipT;
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_PIPE, 0, 255);
+        Check(up >= 0.99f && h.arsenal.equipT == up, "told the same thing again it does not bring it up again");
+        PlayHands_Sync(&h, WEAPON_PIPE, WEAPON_PISTOL, WEAPON_PISTOL, 7, 255);
+        Check(h.arsenal.owned[WEAPON_PISTOL] && h.arsenal.current == WEAPON_PISTOL && h.arsenal.mag[WEAPON_PISTOL] == 7 && Arsenal_EquippedCount(&h.arsenal) == 2, "two held, the pistol in hand with seven rounds");
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_PIPE, 0, 128);
+        Check(!h.arsenal.owned[WEAPON_PISTOL] && h.arsenal.current == WEAPON_PIPE && h.arsenal.wear[WEAPON_PIPE] >= dur / 2 - 1 && h.arsenal.wear[WEAPON_PIPE] <= dur / 2 + 1, "the pistol dropped and the pipe in hand, half worn: the wear follows the condition byte");
+        PlayHands_Sync(&h, 0, 0, 0, 0, 255);
+        Check(!h.arsenal.owned[WEAPON_PIPE] && h.arsenal.current == WEAPON_HANDS && Arsenal_EquippedCount(&h.arsenal) == 0, "told it holds nothing, it holds the hands");
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_RIFLE, 0, 255);
+        Check(h.arsenal.current == WEAPON_HANDS && !h.arsenal.owned[WEAPON_RIFLE], "in hand a weapon the server did not say is held: the hands, never a weapon it does not have");
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_PIPE, 0, 255);
+        PlayHands_Sync(&h, WEAPON_PISTOL, 0, WEAPON_RIFLE, 0, 255);
+        Check(h.arsenal.current == WEAPON_HANDS && !h.arsenal.owned[WEAPON_PIPE], "with the pipe in hand, told it holds a pistol and has the rifle in hand: the hands (the rifle is not held, and the pipe is gone)");
+        PlayHands_Sync(&h, 200, 0, 200, 0, 255);
+        Check(h.arsenal.current == WEAPON_HANDS && Arsenal_EquippedCount(&h.arsenal) == 0, "and ids that do not exist change nothing");
+        PlayHands_Sync(&h, 0, WEAPON_PISTOL, WEAPON_PISTOL, 7, 255);
+        const int mag0 = h.arsenal.mag[WEAPON_PISTOL];
+        int shots = 0;
+        for (float t = 0.0f; t < 2.0f; t += TICK) { ArsenalEvents ev; (void)ev; shots += PlayHands_Update(&h, TICK, 1, 1); }
+        Check(shots == 0 && h.arsenal.mag[WEAPON_PISTOL] == mag0, "a gun in hand with the fire button held for two seconds: no swing, no shot, no round spent (the server does not shoot yet)");
+        PlayHands_Sync(&h, WEAPON_PIPE, 0, WEAPON_PIPE, 0, 255);
+        shots = 0;
+        for (float t = 0.0f; t < 2.0f; t += TICK) shots += PlayHands_Update(&h, TICK, 1, 1);
+        {
+            const WeaponDef *pd = Weapon_Def(WEAPON_PIPE);
+            const int expect = (int)((2.0f - pd->windup) / pd->cooldown) + 1;
+            Check(shots >= 1 && shots >= expect - 1 && shots <= expect + 1, "and a pipe in hand swings at its own pace (its windup and cooldown: about as many blows in two seconds as those numbers give, to within one)");
+        }
+    }
+
     printf("\nThe bob of the walk\n");
     {
         Check(PlayHands_Walk01(0.0f, 4.5f, 1) == 0.0f && fabsf(PlayHands_Walk01(4.5f, 4.5f, 1) - 1.0f) < 1e-6f, "standing is 0, walking pace is 1");

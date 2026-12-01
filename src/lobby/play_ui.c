@@ -14,6 +14,8 @@
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_vitals.h"
+#include "../weapons/pickups.h"
+#include "../weapons/weapons.h"
 #include "../lighting/lighting.h"
 #include "../platform/platform.h"
 #include "../ui/screen_fx.h"
@@ -41,6 +43,24 @@ static Color Lit(Color c, float light)
 // One other player: a body, a head and a nose that shows which way they face; as dark as the place they stand in.
 static float g_vitFlash;                    // drawing only: the red flash after the player lost health or extra health, 1 down to 0
 static float g_vitLast = -1.0f;             // and the hp + extra the server last said, to see a loss
+
+// A weapon lying on the floor (docs/items.md): a small bar that bobs and glows a little, in the colour of what it is. Lit like everything else.
+static void DrawItem(const NetClientItem *it, double nowMs)
+{
+    Color col; Vector3 size = { 0.55f, 0.10f, 0.12f };
+    switch (it->kind) {
+        case PICKUP_PIPE:    col = (Color){ 150, 150, 165, 255 }; size = (Vector3){ 0.70f, 0.07f, 0.07f }; break;
+        case PICKUP_PISTOL:  col = (Color){ 70, 75, 95, 255 };    size = (Vector3){ 0.30f, 0.12f, 0.08f }; break;
+        case PICKUP_SHOTGUN: col = (Color){ 200, 115, 50, 255 };  size = (Vector3){ 0.75f, 0.10f, 0.10f }; break;
+        case PICKUP_RIFLE:   col = (Color){ 95, 140, 75, 255 };   size = (Vector3){ 0.80f, 0.09f, 0.09f }; break;
+        default:             col = (Color){ 200, 200, 200, 255 }; break;
+    }
+    const float t = (float)(nowMs / 1000.0), bob = 0.30f + 0.06f * sinf(t * 2.0f + (float)it->id);
+    const Vector3 at = { it->pos.x, bob, it->pos.z };
+    const Color lit = Lit(col, Lighting_AtPoint(at));
+    DrawCube(at, size.x, size.y, size.z, lit);
+    DrawCubeWires(at, size.x * 1.15f, size.y * 1.4f, size.z * 1.4f, Fade(WHITE, 0.35f + 0.2f * sinf(t * 3.0f)));
+}
 
 // Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
 static void DrawFigure(Vector3 feet, float yaw, int id, bool downed)
@@ -108,6 +128,11 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
     DrawFloorMapView(&c->map, cam->position, look, 0.0f);
     static const float closed[DOOR_COUNT] = { 0.0f, 0.0f };
     DrawStairs(&c->map, closed, c->player.position);
+    {
+        NetClientItem items[NET_ITEMS_SENT];                                                           // the weapons on the floor near the player (the server lists the nearest few)
+        const int ni = NetClient_Items(c, items, NET_ITEMS_SENT);
+        for (int i = 0; i < ni; ++i) DrawItem(&items[i], nowMs);
+    }
     for (int id = 0; id < NET_MAX_PLAYERS; ++id) {
         if (id == c->id) continue;
         Vector3 pos; float yaw;
@@ -210,6 +235,20 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         }
     }
     if (vt->status != NETV_AUDIENCE) HudExtra_Draw((float)vt->extra / 255.0f);
+    if (vt->status == NETV_ALIVE) {                                                                 // what is in hand, and what could be picked up (docs/items.md)
+        const NetClientGear *g = &c->gear;
+        const WeaponDef *d = Weapon_Def(g->cur < WEAPON_COUNT ? (WeaponId)g->cur : WEAPON_HANDS);
+        HudView wv = { 0 };
+        wv.weaponName = d->name; wv.weaponIsGun = d->kind == WEAPON_KIND_GUN; wv.weaponIsMelee = d->kind == WEAPON_KIND_MELEE;
+        wv.magSize = d->magSize; wv.mag = g->mag; wv.magEmpty = wv.weaponIsGun && g->mag == 0;
+        wv.weaponWears = d->durability > 0; wv.weaponCondition = (float)g->cond / 255.0f;
+        HudWeapon_Draw(&wv);
+        NetClientItem near;
+        if (NetClient_ItemInReach(c, PICKUP_REACH, &near)) {
+            const char *t = TextFormat("USE: PICK UP %s", Pickup_Label((PickupKind)near.kind));
+            DrawText(t, 400 - MeasureText(t, 16) / 2, 326, 16, Fade(WHITE, 0.6f + 0.3f * sinf((float)GetTime() * 5.0f)));
+        }
+    }
     HudStamina_Draw(p->stamina / PLAYER_STAMINA_MAX, p->exhausted, STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX);      // the same always-on bar the single-player HUD draws
 
 #if TOWER_INPUT_TOUCH

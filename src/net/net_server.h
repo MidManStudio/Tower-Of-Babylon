@@ -12,6 +12,7 @@
 #include "../dungeon/dungeon_types.h"
 #include "../weapons/weapons.h"
 #include "net_vitals.h"
+#include "../weapons/pickups.h"
 
 // The authoritative side: it owns the floor and every player, runs them at NET_TICK_RATE from the commands the clients send (never from
 // positions the clients claim), and tells each client the result in a snapshot every tick. The caller drives time: NetServer_Poll as
@@ -53,6 +54,7 @@ typedef struct {
     NetServerClient c[NET_MAX_PLAYERS];
     unsigned    snapshotsSent;
     NetHistory  hist;                // where everyone was at each of the last ticks (net_history.h)
+    PickupPool  items;               // the weapons lying on the floor (docs/items.md): the server's alone; each snapshot lists the nearest few to its player
     NetMonHistory mhist;             // and where each creature was, for the same reason: a punch is judged where the puncher saw the creature
     struct GvexWorld *gvex;          // the creatures of the game (src/gvex/gvex_world.h, docs/gvex_session.md): NULL in a build without TOWER_GVEX
 } NetServer;

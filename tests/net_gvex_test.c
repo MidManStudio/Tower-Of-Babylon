@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -19,6 +19,7 @@
 #include "net/net_client.h"
 #include "net/net_loopback.h"
 #include "net/net_server.h"
+#include "net/net_gear.h"
 #include "net/net_vitals.h"
 #include "net/net_wire.h"
 #include "weapons/weapons.h"
@@ -44,6 +45,7 @@ static int g_histN[4096];
 static int g_sprint[2];                                    // set by the test: the client holds forward and sprint (what the player's fingers would do)
 typedef struct { int on, pl, id, towards; float dx, dz, dist; } KeepSpec;
 static KeepSpec g_keep;                                    // see Run: the fists tests keep a player standing at a set distance from a creature
+static uint16_t g_press[2];                                // set by the test: buttons pressed once (USE, SWAP, DROP): sent in the next command and then cleared
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
@@ -51,7 +53,8 @@ static NetCmd Cmd(void *user, uint32_t tick)
 {
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
-    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], 0, (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0)));
+    const uint16_t once = g_press[k]; g_press[k] = 0;
+    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], 0, (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
 }
 
 static void World(float latency, float jitter, float loss)
@@ -61,6 +64,7 @@ static void World(float latency, float jitter, float loss)
     memset(g_sprint, 0, sizeof g_sprint);
     memset(g_fire, 0, sizeof g_fire);
     memset(g_use, 0, sizeof g_use);
+    memset(g_press, 0, sizeof g_press);
     memset(g_yaw, 0, sizeof g_yaw);
     memset(&g_keep, 0, sizeof g_keep);
     NetServer_Init(&g_srv, SEED, FLOOR);
@@ -615,6 +619,135 @@ int main(void)
         Stand(0, &c, dx, dz, 1.2f, 1);
         Run(6000.0);
         Check(g_srv.c[0].vit.status == NETV_DOWNED, "a downed player beside a ghoul, with another player standing in the game, is not finished off in six seconds");
+        Finish();
+    }
+
+    printf("weapons on the floor: seen, picked up, swapped, dropped\n");
+    {
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        int weaponsOnly = PickupPool_Count(&g_srv.items) >= 2;
+        for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && !(g_srv.items.p[i].kind == PICKUP_PIPE || g_srv.items.p[i].kind == PICKUP_PISTOL || g_srv.items.p[i].kind == PICKUP_SHOTGUN || g_srv.items.p[i].kind == PICKUP_RIFLE)) weaponsOnly = 0;
+        Check(weaponsOnly, "the server's floor has weapons on it, and nothing else (the rest come with the inventory)");
+        Check(g_cl[0].gear.cur == 0 && g_cl[0].gear.w0 == 0 && g_cl[0].gear.w1 == 0 && g_cl[1].gear.cur == 0, "and the players start holding nothing but their hands");
+
+        // a floor of three, laid out by hand around where player 0 stands; player 1 is moved away
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 base = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ base.x + 60.0f, base.y, base.z };
+        #define PUT(k, kind_, dx_, dz_) do { g_srv.items.p[k] = (Pickup){ .active = true, .kind = (kind_), .count = 1, .pos = { base.x + (dx_), 0.0f, base.z + (dz_) } }; } while (0)
+        PUT(0, PICKUP_PIPE, 0.5f, 0.0f); PUT(1, PICKUP_PISTOL, -0.5f, 0.0f); PUT(2, PICKUP_SHOTGUN, 0.0f, 0.5f); PUT(3, PICKUP_RIFLE, 30.0f, 0.0f);
+        Run(300.0);
+        NetClientItem seen[NET_ITEMS_SENT];
+        const int ns = NetClient_Items(&g_cl[0], seen, NET_ITEMS_SENT);
+        Check(ns == 4 && seen[3].kind == PICKUP_RIFLE && fabsf(seen[3].pos.x - (base.x + 30.0f)) < 0.01f, "the player's screen lists the four items, nearest first, with where they lie (the far one last)");
+        NetClientItem reach;
+        Check(NetClient_ItemInReach(&g_cl[0], PICKUP_REACH, &reach) && reach.id <= 2, "and one is in reach: the prompt to use");
+        {
+            NetClientItem other[NET_ITEMS_SENT];
+            const int n1 = NetClient_Items(&g_cl[1], other, NET_ITEMS_SENT);
+            Check(n1 == 1 && other[0].kind == PICKUP_RIFLE && !NetClient_ItemInReach(&g_cl[1], PICKUP_REACH, NULL), "the other player, 60 m away, is told of the one within 40 m of them and has nothing in reach");
+        }
+
+        // asking for what is not there
+        g_press[0] = NET_BTN_USE; g_srv.c[0].player.position = (Vector3){ base.x + 12.0f, base.y, base.z }; Run(300.0);
+        Check(g_srv.c[0].arsenal.current == WEAPON_HANDS && Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 0 && PickupPool_Count(&g_srv.items) == 4, "USE with nothing in reach picks nothing up");
+        g_srv.c[0].player.position = base; Run(200.0);
+
+        // picking up: the pipe, then the pistol
+        const int pipeSlot = NetClient_ItemInReach(&g_cl[0], PICKUP_REACH, &reach) ? reach.id : -1;
+        g_press[0] = NET_BTN_USE; Run(300.0);
+        Check(Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 1 && g_srv.c[0].arsenal.current != WEAPON_HANDS && PickupPool_Count(&g_srv.items) == 3 && !g_srv.items.p[pipeSlot].active, "USE takes the nearest weapon: it is held, in hand, and gone from the floor");
+        const WeaponId first = g_srv.c[0].arsenal.current;
+        Check(g_cl[0].gear.cur == first && g_cl[0].gear.w0 == first && g_cl[0].gear.w1 == 0, "and the player's own screen is told what they hold");
+        {
+            NetClientItem now[NET_ITEMS_SENT];
+            const int nn = NetClient_Items(&g_cl[0], now, NET_ITEMS_SENT);
+            int stillThere = 0; for (int i = 0; i < nn; ++i) if (now[i].id == pipeSlot) stillThere = 1;
+            Check(nn == 3 && !stillThere && g_cl[1].gear.cur == 0, "the item is gone from the screen too, and the other player holds nothing");
+        }
+        g_press[0] = NET_BTN_USE; Run(300.0);
+        Check(Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 2 && g_srv.c[0].arsenal.current != first && PickupPool_Count(&g_srv.items) == 2, "a second press takes the next one into the second slot, and into the hand");
+        const WeaponId second = g_srv.c[0].arsenal.current;
+
+        // both full: the third swaps in and the one in hand goes down in front
+        g_press[0] = NET_BTN_USE; Run(300.0);
+        const WeaponId third = g_srv.c[0].arsenal.current;
+        int replacedOnFloor = 0; for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && Pickup_Weapon(g_srv.items.p[i].kind) == second) ++replacedOnFloor;
+        Check(Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 2 && third != second && third != first && g_srv.c[0].arsenal.owned[first] && !g_srv.c[0].arsenal.owned[second] && replacedOnFloor == 1 && PickupPool_Count(&g_srv.items) == 2, "with both slots full the third swaps in for the one in hand, which lies on the floor: two items still there");
+        Check(g_cl[0].gear.cur == third && ((g_cl[0].gear.w0 == first && g_cl[0].gear.w1 == third) || (g_cl[0].gear.w0 == third && g_cl[0].gear.w1 == first)), "and the screen is told the new weapons");
+
+        // swap: cycles through the hands and what is held
+        const WeaponId c0 = g_srv.c[0].arsenal.current;
+        g_press[0] = NET_BTN_SWAP; Run(250.0);
+        const WeaponId c1 = g_srv.c[0].arsenal.current;
+        g_press[0] = NET_BTN_SWAP; Run(250.0);
+        const WeaponId c2 = g_srv.c[0].arsenal.current;
+        g_press[0] = NET_BTN_SWAP; Run(250.0);
+        Check(c1 != c0 && c2 != c1 && c2 != c0 && g_srv.c[0].arsenal.current == c0 && g_cl[0].gear.cur == c0, "SWAP goes round the hands and the two held weapons, and back (three presses), the screen following");
+
+        // drop: the weapon in hand goes on the floor, the hands come up
+        const int before = PickupPool_Count(&g_srv.items);
+        g_press[0] = NET_BTN_DROP; Run(300.0);
+        Check(g_srv.c[0].arsenal.current == WEAPON_HANDS && !g_srv.c[0].arsenal.owned[c0] && PickupPool_Count(&g_srv.items) == before + 1 && g_cl[0].gear.cur == 0, "DROP puts the weapon in hand on the floor and brings the hands up, on the screen too");
+        g_press[0] = NET_BTN_DROP; Run(300.0);
+        Check(PickupPool_Count(&g_srv.items) == before + 1 && g_srv.c[0].arsenal.current == WEAPON_HANDS, "DROP with the hands in hand does nothing");
+        Finish();
+
+        // two players at the same item at the same moment: one gets it
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 at = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ at.x + 0.3f, at.y, at.z };
+        g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_SHOTGUN, .count = 1, .pos = { at.x + 0.2f, 0.0f, at.z } };
+        g_press[0] = NET_BTN_USE; g_press[1] = NET_BTN_USE; Run(400.0);
+        Check(g_srv.c[0].arsenal.owned[WEAPON_SHOTGUN] + g_srv.c[1].arsenal.owned[WEAPON_SHOTGUN] == 1 && PickupPool_Count(&g_srv.items) == 0, "two players pressing USE at the same item in the same moment: exactly one has it");
+        Finish();
+
+        // a downed player cannot pick anything up
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 at2 = g_srv.c[0].player.position;
+        g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_RIFLE, .count = 1, .pos = { at2.x + 0.2f, 0.0f, at2.z } };
+        NetVitals_Damage(&g_srv.c[0].vit, VitalsConfig_Get(), 1000.0f);
+        Run(300.0);
+        g_press[0] = NET_BTN_USE; Run(400.0);
+        Check(Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 0 && g_srv.items.p[0].active, "a downed player pressing USE beside a weapon picks nothing up");
+        Finish();
+    }
+
+    printf("weapons in hand: a pipe hits harder and wears; a gun is held but does not fire yet\n");
+    {
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        int id = -1; float dx = 0.0f, dz = 0.0f;
+        Check(FindSide(&id, &dx, &dz, -1), "(set up: a creature with clear floor to one side was found)");
+        GvexRecord c; RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PIPE);                           // handed over directly: the picking up is tested above
+        const WeaponDef *pipe = Weapon_Def(WEAPON_PIPE);
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        KEEP(0, id, dx, dz, 1.2f, 1);
+        g_fire[0] = 1; Run(1500.0); g_fire[0] = 0; Run(300.0);
+        GvexRecord after;
+        const int alive = RecOf(id, &after);
+        const float lost = alive ? c.maxHealth - after.health : c.maxHealth;
+        const float blows = lost / pipe->damage;
+        Check(fabsf(blows - roundf(blows)) < 1e-3f && blows >= 2.0f && blows <= 4.0f, "a pipe in hand: the blows are the pipe's damage each (not the hands' 10), two to four in a second and a half");
+        Check(g_srv.c[0].arsenal.wear[WEAPON_PIPE] == (int)roundf(blows) && g_cl[0].gear.cond < 255 && g_cl[0].gear.cond > 200, "each blow that landed wore it, and the screen is told its condition");
+        Finish();
+
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 7);
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        KEEP(0, id, dx, dz, 1.2f, 1);
+        g_fire[0] = 1; Run(2000.0); g_fire[0] = 0; Run(200.0);
+        RecOf(id, &after);
+        Check(after.health == c.maxHealth && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 7, "a pistol in hand, the fire button held for two seconds at a creature: nothing is hurt and no round is spent (guns shoot from slice S3c)");
+        Check(g_cl[0].gear.cur == WEAPON_PISTOL && g_cl[0].gear.mag == 7, "(and the screen shows the pistol with its seven rounds)");
         Finish();
     }
 

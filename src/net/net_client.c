@@ -61,6 +61,8 @@ static void AddSnapshot(NetClient *c, const NetSnapshot *s, double nowMs)
     memcpy(e.r, s->remote, sizeof e.r);
     e.nm = s->nMonster;
     memcpy(e.m, s->monster, sizeof e.m);
+    e.ni = s->nItem;
+    memcpy(e.it, s->item, sizeof e.it);
     int at = 0;                                                         // newest first, by tick
     while (at < c->snapCount && c->snaps[at].serverTick > e.serverTick) ++at;
     if (at < c->snapCount && c->snaps[at].serverTick == e.serverTick) return;       // a doubled datagram
@@ -142,6 +144,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
         if (m.u.snap.started && m.u.snap.serverTick >= c->vitTick) {                   // the newest word on the player's own health
             c->vitTick = m.u.snap.serverTick;
             c->vit = (NetClientVitals){ m.u.snap.owner.hp, m.u.snap.owner.extra, m.u.snap.owner.status, m.u.snap.owner.bleed, m.u.snap.owner.heal };
+            c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond };
         }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);
@@ -304,6 +307,29 @@ bool NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint
         if (!NetClient_RemoteView(c, (uint8_t)j, nowMs, &pos, &yaw)) continue;
         const float dx = pos.x - me.x, dz = pos.z - me.z, d2 = dx * dx + dz * dz;
         if (d2 <= best && fabsf(pos.y - me.y) <= 1.5f) { best = d2; found = true; if (id) *id = (uint8_t)j; }
+    }
+    return found;
+}
+
+int NetClient_Items(const NetClient *c, NetClientItem *out, int max)
+{
+    if (c->snapCount < 1 || !out || max < 1) return 0;
+    const NetClientSnap *s = &c->snaps[0];                                                   // the newest says what is on the floor now
+    int n = 0;
+    for (int i = 0; i < s->ni && n < max; ++i)
+        out[n++] = (NetClientItem){ s->it[i].id, s->it[i].kind, s->it[i].count, (Vector3){ (float)s->it[i].px / 1000.0f, 0.0f, (float)s->it[i].pz / 1000.0f } };
+    return n;
+}
+
+bool NetClient_ItemInReach(const NetClient *c, float reach, NetClientItem *out)
+{
+    NetClientItem it[NET_ITEMS_SENT];
+    const int n = NetClient_Items(c, it, NET_ITEMS_SENT);
+    const Vector3 me = NetClient_ViewPos(c);
+    float best = reach * reach; bool found = false;
+    for (int i = 0; i < n; ++i) {
+        const float dx = it[i].pos.x - me.x, dz = it[i].pos.z - me.z, d2 = dx * dx + dz * dz;
+        if (d2 <= best) { best = d2; found = true; if (out) *out = it[i]; }
     }
     return found;
 }

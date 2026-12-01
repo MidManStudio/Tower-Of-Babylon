@@ -101,6 +101,8 @@ void HudStamina_Draw(float stamina01, bool exhausted, float exhaustRecover01)
     ScreenFx_DrawStaminaBar((int)b.x, (int)b.y, (int)b.w, (int)b.h, stamina01, exhausted, exhaustRecover01, (float)GetTime());
 }
 
+void HudWeapon_Draw(const HudView *v) { WeaponReadout(v); }
+
 void HudExtra_Draw(float extra01)
 {
     if (!(extra01 > 0.0f)) return;

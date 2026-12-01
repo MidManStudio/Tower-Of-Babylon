@@ -6,7 +6,7 @@
 // history and its rewind, the view lag a client puts on every command, and, end to end on a real (loopback) link, that the pose the server
 // rewinds a player to is the pose the shooter's screen showed, and that without the rewind it is not.
 // Build and run from the project root (the raylib sources are only read for their headers):
-//   cc -O2 -std=c99 -DNET_SHOT_HEADLESS_TEST -Isrc -Iraylib/src tests/net_shot_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_history.c src/net/net_client.c src/net/net_play.c src/net/net_shot.c src/input/input_latch.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_shot_headless
+//   cc -O2 -std=c99 -DNET_SHOT_HEADLESS_TEST -Isrc -Iraylib/src tests/net_shot_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/net/net_play.c src/net/net_shot.c src/input/input_latch.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_shot_headless
 #ifdef NET_SHOT_HEADLESS_TEST
 #include <math.h>
 #include <stdio.h>

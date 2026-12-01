@@ -13,7 +13,7 @@
 // replaced by the next, and the client repeats its last few commands in every Input so that a lost one is rarely missed) and a reliable,
 // ordered channel (Hello, Welcome, Disconnect). Every packet starts with 'T' 'B' and a kind byte. Decoding checks everything (lengths,
 // counts, finite numbers, known flag bits, leftover bytes) and refuses what is wrong; nothing a stranger sends can run off a buffer.
-#define NET_PROTOCOL_VERSION 6             // 6: the owner state carries the player's health, extra health, status (standing, downed, audience) and the two timers, and the remote flags say who is downed or in the audience (docs/vitals.md); 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
+#define NET_PROTOCOL_VERSION 7             // 7: the owner state says which weapons the player holds (w0, w1, cur, mag, cond), the snapshot lists the items lying on the floor near the player (NetItem), and the DROP button; 6: the owner state carries the player's health, extra health, status (standing, downed, audience) and the two timers, and the remote flags say who is downed or in the audience (docs/vitals.md); 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
 #define NET_TICK_RATE        30
 #define NET_TICK_SECS        (1.0f / 30.0f)
 #define NET_MAX_PLAYERS      4
@@ -24,7 +24,7 @@
 enum {                                     // what the player's hands are doing at a tick (16 bits on the wire: the first eight were full)
     NET_BTN_SPRINT = 1, NET_BTN_USEHELD = 2, NET_BTN_JUMP = 4, NET_BTN_FIRE = 8,
     NET_BTN_USE = 16, NET_BTN_SWAP = 32, NET_BTN_LIGHT = 64, NET_BTN_SLIDE = 128,
-    NET_BTN_DIVE = 256, NET_BTN_RELOAD = 512
+    NET_BTN_DIVE = 256, NET_BTN_RELOAD = 512, NET_BTN_DROP = 1024
 };
 
 // One tick of the player's wishes, already rounded to what the wire carries: both ends run the game from this rounded command, so
@@ -50,7 +50,10 @@ typedef struct {
     uint8_t hp, extra;                       // 0 to 255 for 0 to the maximum (vitals.mdix): the health that regenerates, the extra health that does not
     uint8_t status;                          // 0 standing, 1 downed, 2 audience (NetVitalStatus, net_vitals.h)
     uint8_t bleed, heal;                     // downed: the bleed-out time left, and the healing a teammate has done, each 0 to 255 for 0 to its full time
+    uint8_t w0, w1, cur;                     // the weapons held (WeaponId, 0 for none: the hands are always held) and the one in hand (0: the hands)
+    uint8_t mag, cond;                       // the rounds in the magazine of the gun in hand; the condition of the melee weapon in hand, 255 for new (docs/gvex_session.md, S3b)
 } NetOwnerState;
+#define NET_GEAR_MAX_ID 4                    // a weapon id above this is refused (WEAPON_RIFLE; net_server.c checks it against weapons.h)
 #define NET_STATUS_MAX 2                     // a status byte above this is refused
 
 // What others are told about a player: rounded (millimetres, a 65536th of a turn), enough to draw them.
@@ -58,6 +61,11 @@ enum { NET_REM_SPRINTING = 1, NET_REM_SLIDING = 2, NET_REM_GROUNDED = 4, NET_REM
 typedef struct { uint8_t id; int32_t px, py, pz; uint16_t yaw; int16_t pitch; uint8_t flags; } NetRemote;
 
 // A creature of the server's world (src/gvex/gvex_world.h, G.V.E.X.): what a client needs to draw it. 19 bytes on the wire.
+// An item on the floor (a PickupKind, pickups.h): its slot in the server's pool (what a pick-up is asked for by and told about), what it is, how many it holds
+// and where it lies (millimetres; items lie on the ground floor, so there is no height).
+typedef struct { uint8_t id, kind, count; int32_t px, pz; } NetItem;
+#define NET_ITEMS_SENT     8                // one snapshot lists the nearest this many to the player
+#define NET_ITEM_KIND_MAX  10               // a kind above this is refused (PICKUP_STIM; net_server.c checks it against pickups.h)
 #define NET_MAX_MONSTERS 32                 // one snapshot carries at most this many (GVEX_MAX_CREATURES)
 #define NET_MON_KINDS    16                 // a kind byte at or above this is refused: the registry of docs/design/10-gvex-dossier.md has room for 16 to start with
 // flags: bits 0-1 the state (0 idle, 1 chase, 2 attack), bits 2-3 the variant (a Ghoul's mobility grade, 0 to 2). Nothing else is set.
@@ -95,6 +103,8 @@ typedef struct {
     NetRemote remote[NET_MAX_PLAYERS - 1];
     uint8_t  nMonster;                      // the creatures of the server's world (0 in a build without TOWER_GVEX)
     NetMonster monster[NET_MAX_MONSTERS];
+    uint8_t  nItem;                         // the items lying on the floor nearest this player (at most NET_ITEMS_SENT): what they could walk to and pick up
+    NetItem  item[NET_ITEMS_SENT];
 } NetSnapshot;
 typedef struct { uint8_t reason; } NetDisconnect;
 

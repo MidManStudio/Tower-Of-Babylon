@@ -46,7 +46,7 @@ static int OracleCeiling(const FloorMap *f, int x, int z)
 // may read these again.
 static const char *const MOVED[] = {
     "src/dungeon/dungeon_renderer.c", "src/dungeon/dungeon_raycast.c", "src/dungeon/dungeon_probes.c",
-    "src/enemies/spider_ai.c", "src/enemies/enemy_manager.c", "src/swarm/swarm.c", "src/weapons/pickups.c",
+    "src/enemies/spider_ai.c", "src/enemies/enemy_manager.c", "src/swarm/swarm.c", "src/weapons/pickups.c", "src/weapons/pickups_solo.c",
     "src/floor/floor_game.c", "src/player/player_controller.c", "src/lighting/lighting.c"
 };
 static const char *const FORBIDDEN[] = {

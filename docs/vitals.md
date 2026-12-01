@@ -55,5 +55,6 @@ A creature in its attack winds up for `GVEX_ATTACK_WINDUP` (0.45 s) and, if its 
 - **The health row of the single-player stats popup** is unchanged (a debug popup).
 
 ## Fixes and Problems
+- The touch USE button did not exist in a session, so the heal could only be done from a keyboard (E). From round 12 it exists while a downed teammate is within reach (and while a weapon is: `docs/items.md`).
 - The first ghoul attack test asserted that a player who steps back to 2.7 m is never hit; the creature simply follows and hits later. The test now says what is true: the swing that was under way is off.
 - The fists tests had to keep their player in place (`Keep` in `net_gvex_test.c`): a creature that hurts shoves the player out of reach of their own punches.

@@ -6,6 +6,7 @@
 #define PLAY_HANDS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "../weapons/weapons.h"
 
@@ -21,5 +22,9 @@ void PlayHands_Init(PlayHands *h);                                           // 
 bool PlayHands_Update(PlayHands *h, float dt, bool fireHeld, bool alive);
 // How fast the hands bob with the walk: speed over the walking speed, up to 1.5 (a sprint), and 0 in the air.
 float PlayHands_Walk01(float speed, float walkSpeed, bool grounded);
+// Makes the local arsenal hold what the server says the player holds (NetOwnerState: w0, w1, cur, mag, cond): the weapons held (ids, 0 for none), the one in hand
+// (0: the hands), the rounds in a gun's magazine and the condition of a melee weapon (255 new). A weapon that changed in hand is brought up again. Once a frame,
+// before PlayHands_Update. (Guns are held and shown but do not fire: a session's server shoots from slice S3c.)
+void PlayHands_Sync(PlayHands *h, uint8_t w0, uint8_t w1, uint8_t cur, uint8_t mag, uint8_t cond);
 
 #endif

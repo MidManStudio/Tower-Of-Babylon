@@ -25,7 +25,7 @@
 typedef enum { NETC_IDLE = 0, NETC_HELLO, NETC_PLAYING, NETC_CLOSED } NetClientState;
 typedef NetCmd (*NetCmdFn)(void *user, uint32_t tick);       // the player's wishes for a tick
 
-typedef struct { uint32_t serverTick; double arrivedMs; int n; NetRemote r[NET_MAX_PLAYERS - 1]; int nm; NetMonster m[NET_MAX_MONSTERS]; } NetClientSnap;
+typedef struct { uint32_t serverTick; double arrivedMs; int n; NetRemote r[NET_MAX_PLAYERS - 1]; int nm; NetMonster m[NET_MAX_MONSTERS]; int ni; NetItem it[NET_ITEMS_SENT]; } NetClientSnap;
 
 // A creature of the server's world as the screen draws it (NetClient_MonsterViews). health is 0 to 1.
 typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float yaw; float health; } NetMonsterView;
@@ -33,6 +33,8 @@ typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float y
 // What the server last said about the player's own health (NetOwnerState; docs/vitals.md): each 0 to 255, and the status (0 standing, 1 downed, 2 audience).
 // Both the screen (the extra health bar, the downed and audience overlays) and the prediction (a downed player crawls: NetVitals_Allow) read it.
 typedef struct { uint8_t hp, extra, status, bleed, heal; } NetClientVitals;
+// And the weapons the server says the player holds (NetOwnerState: w0, w1, cur, mag, cond; docs/items.md): the viewmodel and the weapon readout show them.
+typedef struct { uint8_t w0, w1, cur, mag, cond; } NetClientGear;
 
 typedef struct {
     NetTransport    tp;
@@ -69,6 +71,7 @@ typedef struct {
     float           lastError, maxError;
 
     NetClientVitals vit;                       // the newest the server has said (hp 255, standing, until it says otherwise)
+    NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
@@ -92,6 +95,11 @@ bool    NetClient_NearestDowned(const NetClient *c, double nowMs, float range, u
 // For the audience: the next player after `afterId` (wrapping round, never this player) who can be watched: not in the audience, standing ones before downed ones.
 // -1 if there is nobody. Start with afterId = -1.
 int     NetClient_NextSpectatable(const NetClient *c, int afterId);
+// The items on the floor the newest snapshot lists, as the screen draws them (position in metres), nearest the player first. Returns how many (up to max).
+typedef struct { uint8_t id, kind, count; Vector3 pos; } NetClientItem;
+int     NetClient_Items(const NetClient *c, NetClientItem *out, int max);
+// The nearest listed item within `reach` metres of the player on the floor plane. False if there is none: the USE prompt.
+bool    NetClient_ItemInReach(const NetClient *c, float reach, NetClientItem *out);
 bool    NetClient_CanSpectate(const NetClient *c, int id);          // there, in a snapshot, and not in the audience (a downed player can be watched)                                              // where to draw the player: predicted, plus the fading jump
 // The same, between the last two ticks: alpha is 0 at the older and 1 at the newest (NetClient_Alpha is how far the next tick has got), so
 // a screen faster than the 30 ticks a second still sees smooth movement. A correction does not show as a jump here either.

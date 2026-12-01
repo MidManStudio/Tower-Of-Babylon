@@ -58,6 +58,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     for (int i = 0; i < 20; ++i) NetW_F32(w, f[i]);
     NetW_U8(w, o->flags);
     NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
+    NetW_U8(w, o->w0); NetW_U8(w, o->w1); NetW_U8(w, o->cur); NetW_U8(w, o->mag); NetW_U8(w, o->cond);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -68,7 +69,8 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->diveT = f[15]; o->diveDirX = f[16]; o->diveDirZ = f[17]; o->lieStickX = f[18]; o->lieStickY = f[19];
     o->flags = NetR_U8(r);                                                 // all eight flag bits mean something
     o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
-    return o->status <= NET_STATUS_MAX;
+    o->w0 = NetR_U8(r); o->w1 = NetR_U8(r); o->cur = NetR_U8(r); o->mag = NetR_U8(r); o->cond = NetR_U8(r);
+    return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID;
 }
 
 static bool CharacterOk(const char *s, size_t n)                          // lowercase letters, digits and _ (a roster id), at most NET_CHARACTER_LEN - 1
@@ -121,6 +123,12 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
             const NetMonster *m2 = &s->monster[i];
             NetW_U16(&w, m2->id); NetW_U8(&w, m2->kind); NetW_U8(&w, m2->flags);
             NetW_I32(&w, m2->px); NetW_I32(&w, m2->py); NetW_I32(&w, m2->pz); NetW_U16(&w, m2->yaw); NetW_U8(&w, m2->health);
+        }
+        if (s->nItem > NET_ITEMS_SENT) return 0;
+        NetW_U8(&w, s->nItem);
+        for (int i = 0; i < s->nItem; ++i) {
+            const NetItem *it = &s->item[i];
+            NetW_U8(&w, it->id); NetW_U8(&w, it->kind); NetW_U8(&w, it->count); NetW_I32(&w, it->px); NetW_I32(&w, it->pz);
         }
         break; }
     default: return 0;
@@ -184,6 +192,13 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
             m2->id = NetR_U16(&r); m2->kind = NetR_U8(&r); m2->flags = NetR_U8(&r);
             m2->px = NetR_I32(&r); m2->py = NetR_I32(&r); m2->pz = NetR_I32(&r); m2->yaw = NetR_U16(&r); m2->health = NetR_U8(&r);
             if (m2->kind >= NET_MON_KINDS || NET_MON_STATE(m2->flags) > 2 || (m2->flags & ~0x0F)) return false;
+        }
+        s->nItem = NetR_U8(&r);
+        if (s->nItem > NET_ITEMS_SENT) return false;
+        for (int i = 0; i < s->nItem; ++i) {
+            NetItem *it = &s->item[i];
+            it->id = NetR_U8(&r); it->kind = NetR_U8(&r); it->count = NetR_U8(&r); it->px = NetR_I32(&r); it->pz = NetR_I32(&r);
+            if (it->kind > NET_ITEM_KIND_MAX) return false;
         }
         break; }
     default: return false;

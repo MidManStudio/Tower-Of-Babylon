@@ -10,6 +10,11 @@
 #include "../dungeon/dungeon_generator.h"
 #include "../enemies/enemy_plan.h"
 #include "../gvex/gvex_world.h"
+#include "net_gear.h"
+
+// The wire's limits are written without the weapon and pickup headers (net_proto.h); these say they still match them.
+typedef char NetGearIdMatchesWeapons[(WEAPON_COUNT - 1 == NET_GEAR_MAX_ID) ? 1 : -1];
+typedef char NetItemKindMatchesPickups[((int)PICKUP_STIM == NET_ITEM_KIND_MAX) ? 1 : -1];
 #include "../platform/platform.h"
 #include "net_driver.h"
 
@@ -27,6 +32,8 @@ void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
     s->floorSeed = floorSeed;
     s->floorNumber = floorNumber;
     GenerateFloorMap(&s->map, floorNumber, floorSeed);
+    PickupPool_Clear(&s->items);
+    PickupPool_SpawnForFloor(&s->items, &s->map, floorNumber, 0u, true);                 // the weapons of this floor, where the single-player game would put them (a session starts with the hands only)
 #if TOWER_GVEX
     s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
 #endif
@@ -228,10 +235,20 @@ static int StepCreatures(NetServer *s, NetMonster *out)
 // The player's hands for this tick: the fire button works the arsenal (the same timing as the single-player game: a windup, then the blow connects, then a
 // cooldown), and when a blow connects it is judged against the creatures as the puncher's screen showed them and does its damage and knockback.
 // Hands only for now; a player at the eye height of a standing one (height * 0.4, as the single-player camera starts).
+// What a player asks for with a button press (docs/items.md): USE takes the nearest weapon on the floor within reach, SWAP changes the weapon in hand, DROP puts it down.
+// The server checks every one against the floor as it is; a client that asks for what is not there gets nothing.
+static void RunGear(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
+{
+    if (cmd->buttons & NET_BTN_USE)  NetGear_Pickup(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
+    if (cmd->buttons & NET_BTN_SWAP) Arsenal_Cycle(&cl->arsenal);
+    if (cmd->buttons & NET_BTN_DROP) NetGear_Drop(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
+}
+
 static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 {
     ArsenalEvents ev;
-    Arsenal_Update(&cl->arsenal, NET_TICK_SECS, (cmd->buttons & NET_BTN_FIRE) != 0, &ev);
+    const bool gun = Weapon_Def(cl->arsenal.current)->kind == WEAPON_KIND_GUN;                // a gun in hand does not shoot in a session yet (slice S3c): held, shown, not fired
+    Arsenal_Update(&cl->arsenal, NET_TICK_SECS, (cmd->buttons & NET_BTN_FIRE) != 0 && !gun, &ev);
 #if TOWER_GVEX
     if (!ev.impact || !ev.def || !s->gvex) return;
     const Vector3 eye = { cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
@@ -241,6 +258,7 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
         if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) continue;              // killed: gone
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
     }
+    if (n > 0) NetGear_Blows(&cl->arsenal, ev.def->id, 1);                             // a swing that lands wears a melee weapon, and it breaks (single play's rule)
 #else
     (void)s; (void)ev;
 #endif
@@ -290,9 +308,11 @@ void NetServer_Tick(NetServer *s, double nowMs)
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
         cl->buttons = cmd.buttons;
         NetSim_Step(&cl->player, &cmd, &s->map);
+        RunGear(s, cl, &cmd);
         RunHands(s, cl, &cmd);
     }
     TickVitals(s);
+    PickupPool_Update(&s->items, NET_TICK_SECS);
 #if TOWER_GVEX
     NetMonster mons[NET_MAX_MONSTERS];
     const int nMons = StepCreatures(s, mons);
@@ -318,6 +338,8 @@ void NetServer_Tick(NetServer *s, double nowMs)
             NetOwnerState *o = &m.u.snap.owner;
             o->hp = NetVitals_Hp255(&cl->vit, vc); o->extra = NetVitals_Extra255(&cl->vit, vc); o->status = cl->vit.status;
             o->bleed = NetVitals_Bleed255(&cl->vit, vc); o->heal = NetVitals_Heal255(&cl->vit, vc);
+            NetGear_Wire(&cl->arsenal, o);
+            m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
             if (j == i || !s->c[j].used || !s->c[j].welcomed) continue;

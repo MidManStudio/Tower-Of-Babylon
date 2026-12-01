@@ -33,6 +33,7 @@ uint16_t NetPlay_Buttons(const SimCmd *s)
     if (s->fire)    b |= NET_BTN_FIRE;
     if (s->use)     b |= NET_BTN_USE;
     if (s->swap)    b |= NET_BTN_SWAP;
+    if (s->drop)    b |= NET_BTN_DROP;
     if (s->light)   b |= NET_BTN_LIGHT;
     if (s->slide)   b |= NET_BTN_SLIDE;
     if (s->dive)    b |= NET_BTN_DIVE;
