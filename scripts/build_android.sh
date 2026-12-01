@@ -8,11 +8,11 @@
 #
 # Needs on PATH or in the environment:
 #   git, make, curl, unzip, a JDK 17 (java and keytool), node 18+ (only for the bake stage),
-#   cargo and rustc (only for the QUIC library, stage midnet)
+#   cargo and rustc (only for the QUIC library and gindema, stages midnet and gindema)
 #   ANDROID_NDK_HOME  Android NDK (r26d is what the workflow installs)
 #   ANDROID_HOME      Android SDK with platform-tools, build-tools and a platform
 #
-# Stages (all by default, or name some): raylib midnet bake compile link package
+# Stages (all by default, or name some): raylib midnet gindema bake compile link package
 #   bash scripts/build_android.sh
 #   bash scripts/build_android.sh compile link package
 #
@@ -21,10 +21,20 @@
 # mid-engine comes from MID_ENGINE, ./mid-engine, ../mid-engine or build/android/mid-engine, and is cloned from GitHub when none has it.
 # If the library cannot be built the APK is still built, without QUIC, with a loud warning (TOWER_MIDNET_REQUIRED=1 makes that an error).
 #
+# The gindema stage builds gindema-ffi (Rust, crates/gindema-ffi, from the private MidManStudio/gindema repository) for armv7 the same way,
+# but as a cdylib (libgindema.so), not a staticlib: a native program can only carry one Rust static library's worth of std/core symbols, and
+# this build already spends that slot on libmid_net_quic.a, so gindema links in dynamically instead (packaged into the APK alongside
+# libmain.so). compile and link then build with -DTOWER_GINDEMA=1 and link/package it. gindema comes from GINDEMA_REPO, ./gindema, ../gindema
+# or build/android/gindema-src, and is cloned from GitHub when none has it. If the library cannot be built or linked the APK is still built,
+# without it, with a loud warning (TOWER_GINDEMA_REQUIRED=1 makes that an error) -- src/security/tower_gindema.c is the only thing that uses
+# it so far (a startup self-test, not real anti-tamper on any game value yet; see that file).
+#
 # Settings (environment): TOWER_ANDROID_API (29), TOWER_ANDROID_TARGET_SDK (34), TOWER_ANDROID_BUILD_TOOLS (34.0.0),
 # TOWER_ANDROID_PLATFORM (34), TOWER_RAYLIB_TAG (6.0), TOWER_OPT (-O2), TOWER_VERSION_CODE (1), TOWER_VERSION_NAME (0.1.0),
 # TOWER_MIDNET (1; 0 = never build or link QUIC), TOWER_MIDNET_REQUIRED (0), TOWER_MIDNET_CRYPTO (ring, or aws-lc-rs),
-# TOWER_MIDENGINE_REF (branch or tag to clone, default: the default branch), MID_ENGINE (path to a mid-engine checkout)
+# TOWER_MIDENGINE_REF (branch or tag to clone, default: the default branch), MID_ENGINE (path to a mid-engine checkout),
+# TOWER_GINDEMA (1; 0 = never build or link gindema), TOWER_GINDEMA_REQUIRED (0),
+# TOWER_GINDEMA_REF (branch, tag or commit to clone, default: the default branch), GINDEMA_REPO (path to a gindema checkout)
 set -euo pipefail
 # If any command stops the script (set -e), say which one and where: a silent exit 1 is what cost the first CI run of the QUIC stage an hour.
 set -E
@@ -51,6 +61,12 @@ MIDENGINE_URL="${TOWER_MIDENGINE_URL:-https://github.com/Mid-D-Man/mid-engine.gi
 MIDENGINE_REF="${TOWER_MIDENGINE_REF:-}"
 MIDNET_DIR="$OUT/midnet"
 MIDNET_LIB="$MIDNET_DIR/libmid_net_quic.a"
+GINDEMA="${TOWER_GINDEMA:-1}"
+GINDEMA_REQUIRED="${TOWER_GINDEMA_REQUIRED:-0}"
+GINDEMA_URL="${TOWER_GINDEMA_URL:-https://github.com/MidManStudio/gindema.git}"
+GINDEMA_REF="${TOWER_GINDEMA_REF:-}"
+GINDEMA_DIR="$OUT/gindema"
+GINDEMA_LIB="$GINDEMA_DIR/libgindema.so"
 
 NDK="${ANDROID_NDK_HOME:-${NDK_HOME:-}}"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -246,6 +262,126 @@ stage_midnet() {
     summary "- QUIC: built (mid-engine $commit, crypto $MIDNET_CRYPTO), libmid_net_quic.a $(du -h "$MIDNET_LIB" | cut -f1) before linking"
 }
 
+# ---- gindema (anti-tamper / encrypted assets) -----------------------------------------------------------------------------------------
+# On when the stage has built libgindema.so (compile and link look for the file, same as midnet_active).
+gindema_active() { [ "$GINDEMA" != "0" ] && [ -f "$GINDEMA_LIB" ]; }
+
+# Same shape as midnet_fail, but losing gindema costs the game nothing structural (yet): nothing depends on it being present except the
+# startup self-test in src/security/tower_gindema.c, which simply doesn't run.
+gindema_fail() {
+    if [ "$GINDEMA_REQUIRED" = "1" ]; then die "gindema library: $1"; fi
+    warn "the APK is built WITHOUT gindema: $1"
+    summary "- gindema: not in this APK. $1"
+    return 0
+}
+
+# Builds gindema-ffi as a cdylib (crate-type cdylib: a .so, not a staticlib -- see this file's own header comment on why) for Android armv7.
+# Mirrors stage_midnet closely; the differences are the crate name, the crate-type, and that a cdylib needs the NDK's clang as an actual
+# LINKER (a staticlib is just an archive step, no linking involved) -- confirmed directly, not assumed: cross-compiling gindema-ffi as a
+# staticlib needs no C toolchain at all (its Cargo.toml has no C-linked dependencies left -- see gindema's own docs/gindema-container.md for
+# a real dependency trim that made this true), but the cdylib form fails outright without a real target linker.
+stage_gindema() {
+    log "gindema library for Android armv7 (API $API)"
+    rm -f "$GINDEMA_LIB"
+    mkdir -p "$GINDEMA_DIR"
+    if [ "$GINDEMA" = "0" ]; then
+        echo "TOWER_GINDEMA=0: not building the gindema library"
+        summary "- gindema: off (TOWER_GINDEMA=0)"
+        return 0
+    fi
+    require_tools
+    local tool
+    for tool in cargo rustc; do
+        if ! command -v "$tool" >/dev/null 2>&1; then gindema_fail "$tool not found (install Rust, for example with rustup)"; return 0; fi
+    done
+
+    local ge="${GINDEMA_REPO:-}" d
+    if [ -z "$ge" ]; then
+        for d in "$root/gindema" "$root/../gindema" "$OUT/gindema-src"; do
+            if [ -d "$d/crates/gindema-ffi" ]; then ge="$d"; break; fi
+        done
+    fi
+    if [ -z "$ge" ]; then
+        local ref=()
+        if [ -n "$GINDEMA_REF" ]; then ref=(--branch "$GINDEMA_REF"); fi
+        echo "gindema not found, cloning $GINDEMA_URL into $OUT/gindema-src"
+        rm -rf "$OUT/gindema-src"
+        if ! git clone --depth 1 ${ref[@]+"${ref[@]}"} "$GINDEMA_URL" "$OUT/gindema-src"; then
+            gindema_fail "could not clone $GINDEMA_URL"
+            return 0
+        fi
+        ge="$OUT/gindema-src"
+    fi
+    if [ ! -d "$ge/crates/gindema-ffi" ]; then
+        gindema_fail "$ge has no crates/gindema-ffi (an older gindema checkout?)"
+        return 0
+    fi
+    local commit
+    commit="$(git -C "$ge" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "gindema: $ge (commit $commit)"
+
+    local sysroot
+    echo "$(cd "$ge" && rustc --version 2>&1 || true), $(cd "$ge" && cargo --version 2>&1 || true)"
+    if ! sysroot="$(cd "$ge" && rustc --print sysroot 2>/dev/null)"; then
+        gindema_fail "rustc does not run inside $ge (does its rust-toolchain.toml name a toolchain that is not installed?)"
+        return 0
+    fi
+    if [ ! -d "$sysroot/lib/rustlib/$TRIPLE/lib" ]; then
+        echo "rust target $TRIPLE is not installed, adding it"
+        if ! command -v rustup >/dev/null 2>&1 || ! (cd "$ge" && rustup target add "$TRIPLE"); then
+            gindema_fail "the rust target $TRIPLE is not installed and rustup could not add it"
+            return 0
+        fi
+    fi
+
+    local tdir="${TOWER_GINDEMA_TARGET_DIR:-$GINDEMA_DIR/target}" rc=0
+    mkdir -p "$tdir"
+    echo "cargo build, release, $TRIPLE, cdylib (full log in build/android/gindema.log; the first build takes a few minutes)"
+    if ! (
+        cd "$ge"
+        export CC_armv7_linux_androideabi="$CC"
+        export AR_armv7_linux_androideabi="$TOOLCHAIN/bin/llvm-ar"
+        export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$CC"
+        export ANDROID_NDK_HOME="$NDK"
+        export CARGO_TARGET_DIR="$tdir"
+        cargo rustc -p gindema-ffi --lib --crate-type cdylib --release --target "$TRIPLE"
+    ) 2>&1 | tee "$OUT/gindema.log"; then
+        rc=1
+    fi
+    if [ "$rc" -ne 0 ]; then gindema_fail "cargo failed, the reason is in build/android/gindema.log"; return 0; fi
+
+    local built="$tdir/$TRIPLE/release/libgindema.so"
+    if [ ! -f "$built" ]; then gindema_fail "cargo finished but $built is missing"; return 0; fi
+
+    # Same reasoning as midnet's own symbol check above: every function src/security/gindema.h declares must be in the library.
+    local syms fn missing=""
+    syms="$("$NM" --defined-only "$built" 2>"$OUT/gindema-nm.log" || true)"
+    if [ -z "$syms" ]; then
+        warn "llvm-nm could not read the gindema library (build/android/gindema-nm.log): the check against src/security/gindema.h is skipped; the link still needs every function the game calls"
+    else
+        for fn in $(grep -o 'gindema_[a-z0-9_]*(' "$root/src/security/gindema.h" | tr -d '(' | sort -u); do
+            if ! grep -qw "$fn" <<<"$syms"; then missing="$missing $fn"; fi
+        done
+        if [ -n "$missing" ]; then gindema_fail "the library lacks functions that src/security/gindema.h declares:$missing"; return 0; fi
+    fi
+
+    # A library this build links straight into libmain.so's NEEDED list (see link_so) must not itself need anything the phone doesn't have --
+    # same idea as quic_so_ok, checked here on gindema's own .so right after building it rather than only after the final link.
+    local needed n bad=""
+    needed="$("$READELF" -d "$built" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')"
+    for n in $needed; do
+        case "$n" in
+            libc.so|libm.so|libdl.so|liblog.so) ;;
+            *) bad="$bad $n" ;;
+        esac
+    done
+    if [ -n "$bad" ]; then gindema_fail "libgindema.so needs libraries the phone does not have:$bad"; return 0; fi
+
+    cp "$built" "$GINDEMA_LIB"
+    ls -la "$GINDEMA_LIB"
+    summary "- gindema: built (gindema $commit), libgindema.so $(du -h "$GINDEMA_LIB" | cut -f1) before linking"
+}
+
 # The Android build has no DixScript wasm (that is a browser thing), so it runs on the baked copy of assets/config/*.mdix.
 # Baking here means the APK always carries the numbers the .mdix files say, even if someone edited them and forgot to bake.
 stage_bake() {
@@ -278,6 +414,9 @@ stage_compile() {
     # -DTOWER_GVEX: the server of a session (a phone can host) runs the creatures' world, src/gvex/gvex_world.c on Flecs (third_party/flecs, compiled below as one unit);
     # sessions need the driver, so it comes with it.
     if midnet_active; then cflags+=(-DTOWER_MIDNET=1 -DTOWER_NETDRIVER=1 -DTOWER_GVEX=1 -I"$root/third_party/flecs"); echo "TOWER_MIDNET=1 TOWER_NETDRIVER=1 TOWER_GVEX=1 (QUIC and driver library: $MIDNET_LIB)"; else cflags+=(-DTOWER_MIDNET=0 -DTOWER_NETDRIVER=0); echo "TOWER_MIDNET=0 TOWER_NETDRIVER=0 (no QUIC library: the APK has no multiplayer)"; fi
+    # -DTOWER_GINDEMA: src/security/tower_gindema.c runs its startup self-test when this is 1, and is a no-op stub when 0. Independent of
+    # TOWER_MIDNET/TOWER_NETDRIVER/TOWER_GVEX -- gindema has nothing to do with networking or sessions.
+    if gindema_active; then cflags+=(-DTOWER_GINDEMA=1); echo "TOWER_GINDEMA=1 (gindema library: $GINDEMA_LIB)"; else cflags+=(-DTOWER_GINDEMA=0); echo "TOWER_GINDEMA=0 (no gindema library)"; fi
     local sources=(main.c)
     while IFS= read -r f; do sources+=("$f"); done < <(find src -name '*.c' | sort)
     local f
@@ -303,6 +442,12 @@ link_so() {
     # before linking on the host). The game itself is built without -g, so this drops only theirs.
     local qlib=() strip=()
     if midnet_active; then qlib=("$MIDNET_LIB"); strip=("-Wl,--strip-debug"); fi
+    # gindema links dynamically (-L/-lgindema, not a path like qlib's static archive): the .so itself is copied into the APK by stage_package,
+    # not pulled into libmain.so's own bytes. -rpath-link only helps this link step find it here; it says nothing about where the phone's own
+    # dynamic linker looks at runtime (that's the APK's lib/$ABI/ directory, which is where stage_package puts every .so together).
+    local glib=()
+    # shellcheck disable=SC2054 # -Wl,-rpath-link,PATH is one argument gcc itself splits on the commas; it is not three array elements.
+    if gindema_active; then glib=(-L"$GINDEMA_DIR" -Wl,-rpath-link,"$GINDEMA_DIR" -lgindema); fi
     "$CC" -shared -o "$OUT/stage/lib/$ABI/libmain.so" \
         "$OUT"/obj/*.o \
         ${qlib[@]+"${qlib[@]}"} \
@@ -313,6 +458,7 @@ link_so() {
         -Wl,-soname,libmain.so -Wl,--exclude-libs,libatomic.a -Wl,--build-id \
         -Wl,--no-undefined -Wl,--gc-sections \
         -Wl,-z,noexecstack -Wl,-z,relro -Wl,-z,now -Wl,--warn-shared-textrel \
+        ${glib[@]+"${glib[@]}"} \
         -llog -landroid -lEGL -lGLESv2 -lOpenSLES -lm -ldl -lc || return 1
     return 0
 }
@@ -336,23 +482,60 @@ quic_so_ok() {
     return 0
 }
 
+# Same idea as quic_so_ok, for gindema: confirms libmain.so actually ended up depending on libgindema.so (not just that the link command
+# exited 0 -- a stale or mismatched .so could still link cleanly against the wrong symbol set) and that nothing extra crept in.
+gindema_so_ok() {
+    local so="$OUT/stage/lib/$ABI/libmain.so" needed n bad=""
+    needed="$("$READELF" -d "$so" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')"
+    if ! grep -qw "libgindema.so" <<<"$needed"; then echo "libmain.so does not depend on libgindema.so" >&2; return 1; fi
+    for n in $needed; do
+        case "$n" in
+            libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libEGL.so|libGLESv2.so|libOpenSLES.so|libstdc++.so|libgindema.so) ;;
+            *) bad="$bad $n" ;;
+        esac
+    done
+    if [ -n "$bad" ]; then echo "libmain.so needs libraries the phone does not have:$bad" >&2; return 1; fi
+    echo "gindema library linked in (libgindema.so), no extra libraries needed"
+    return 0
+}
+
+# One link attempt with whatever's currently active, including both symbol checks (skipped for whichever of QUIC/gindema isn't active).
+# Shared by every attempt stage_link below makes, so each one means exactly the same thing by "tried and it worked".
+try_link() {
+    link_so || return 1
+    if midnet_active && ! quic_so_ok; then return 1; fi
+    if gindema_active && ! gindema_so_ok; then return 1; fi
+    return 0
+}
+
 stage_link() {
     log "link libmain.so"
     require_tools
     mkdir -p "$OUT/stage/lib/$ABI"
-    if midnet_active; then
-        # The QUIC library is the one part of this link that has never run on the real NDK. If it does not link, or links in something wrong,
-        # the APK is still built without it (compile again with -DTOWER_MIDNET=0, link again), unless the build says QUIC is required.
-        if ! { link_so && quic_so_ok; } 2>&1 | tee "$OUT/midnet-link.log"; then
-            if [ "$MIDNET_REQUIRED" = "1" ]; then die "linking the QUIC library failed, the reason is in build/android/midnet-link.log"; fi
-            warn "the APK is built WITHOUT QUIC: the library was built but linking it into libmain.so failed (build/android/midnet-link.log)"
-            summary "- **QUIC: not in this APK.** The library was built but did not link into libmain.so (log: midnet-link.log)."
-            rm -f "$MIDNET_LIB"
+
+    # Neither the QUIC library nor gindema has run through this exact link step on a real NDK before this build existed (QUIC has shipped
+    # APKs before, through this same script, but never alongside a second library; gindema has never been through it at all -- see
+    # docs/android.md). A failure here could be either one's fault, or both, and the two problems look identical from outside (link_so just
+    # returns 1), so they are peeled off one at a time, newest and least-proven first, rather than guessing which one broke it: dropping
+    # gindema alone and retrying tells the difference without needing to parse the linker's own error text.
+    if ! try_link 2>"$OUT/link.log"; then
+        if gindema_active; then
+            if [ "$GINDEMA_REQUIRED" = "1" ]; then die "linking gindema failed, the reason is in build/android/link.log"; fi
+            warn "the APK is built WITHOUT gindema: it was built but did not link cleanly into libmain.so (build/android/link.log)"
+            summary "- **gindema: not in this APK.** It was built but did not link cleanly into libmain.so (log: link.log)."
+            rm -f "$GINDEMA_LIB"
             stage_compile
-            link_so
         fi
-    else
-        link_so
+        if ! try_link 2>"$OUT/link.log"; then
+            if midnet_active; then
+                if [ "$MIDNET_REQUIRED" = "1" ]; then die "linking the QUIC library failed, the reason is in build/android/link.log"; fi
+                warn "the APK is built WITHOUT QUIC: the library was built but did not link cleanly into libmain.so (build/android/link.log)"
+                summary "- **QUIC: not in this APK.** The library was built but did not link cleanly into libmain.so (log: link.log)."
+                rm -f "$MIDNET_LIB"
+                stage_compile
+            fi
+            try_link 2>"$OUT/link.log" || die "linking libmain.so failed even with neither QUIC nor gindema, the reason is in build/android/link.log"
+        fi
     fi
     ls -la "$OUT/stage/lib/$ABI/libmain.so"
     local exports needed
@@ -384,10 +567,18 @@ stage_package() {
     cp -r assets "$stage/assets/assets"
     rm -rf "$stage/assets/assets/mdix"
 
+    # gindema links into libmain.so dynamically (see link_so's own comment on why), so, unlike the QUIC library, its .so has to be packaged
+    # into the APK in its own right for the phone's dynamic linker to find it at install/run time. gindema_so_ok (stage_link) already
+    # confirmed libmain.so actually depends on it before this point is ever reached; if linking it failed, stage_link already removed
+    # $GINDEMA_LIB and gindema_active() here correctly says no.
+    rm -f "$stage/lib/$ABI/libgindema.so"
+    if gindema_active; then cp "$GINDEMA_LIB" "$stage/lib/$ABI/libgindema.so"; fi
+
     rm -f "$unsigned" "$aligned" "$apk"
     "$BT/aapt" package -f -M "$stage/AndroidManifest.xml" -I "$ANDROID_JAR" \
         -A "$stage/assets" -F "$unsigned"
     (cd "$stage" && "$BT/aapt" add "$unsigned" "lib/$ABI/libmain.so")
+    if [ -f "$stage/lib/$ABI/libgindema.so" ]; then (cd "$stage" && "$BT/aapt" add "$unsigned" "lib/$ABI/libgindema.so"); fi
     "$BT/zipalign" -f -p 4 "$unsigned" "$aligned"
 
     # A throwaway debug key, no secrets involved. A phone only updates an installed app in place when the new APK is
@@ -406,19 +597,21 @@ stage_package() {
     ls -la "$apk"
     "$BT/aapt" dump badging "$apk" | grep -E "^package|^sdkVersion|^targetSdkVersion|^launchable-activity|^native-code" || true
     echo "contents:"
-    unzip -l "$apk" | grep -E "AndroidManifest|libmain|assets/config|assets/shaders" || true
-    local quic="no" all
+    unzip -l "$apk" | grep -E "AndroidManifest|libmain|libgindema|assets/config|assets/shaders" || true
+    local quic="no" gindema="no" all
     all="$("$NM" --defined-only "$stage/lib/$ABI/libmain.so" 2>/dev/null || true)"
     if grep -qw mid_net_quic_connect <<<"$all"; then quic="yes"; fi
+    if [ -f "$stage/lib/$ABI/libgindema.so" ]; then gindema="yes"; fi
     echo "QUIC in this APK: $quic"
-    summary "- **APK:** $(basename "$apk"), $(du -h "$apk" | cut -f1), QUIC in it: **$quic**"
+    echo "gindema in this APK: $gindema"
+    summary "- **APK:** $(basename "$apk"), $(du -h "$apk" | cut -f1), QUIC in it: **$quic**, gindema in it: **$gindema**"
 }
 
 stages=("$@")
 if [ "${#stages[@]}" -eq 0 ]; then
-    stages=(raylib midnet bake compile link package)
+    stages=(raylib midnet gindema bake compile link package)
 fi
-if [ "${stages[0]}" != "midnet_inner" ]; then summary "### Tower of Babylon, Android armv7 build"; fi
+if [ "${stages[0]}" != "midnet_inner" ] && [ "${stages[0]}" != "gindema_inner" ]; then summary "### Tower of Babylon, Android armv7 build"; fi
 for s in "${stages[@]}"; do
     case "$s" in
         raylib|bake|compile|link|package) "stage_$s" ;;
@@ -430,8 +623,16 @@ for s in "${stages[@]}"; do
                 midnet_fail "the QUIC stage stopped unexpectedly (the failing command is named in the log above)"
             fi ;;
         midnet_inner) stage_midnet; exit 0 ;;
-        -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
-        *) die "unknown stage '$s' (raylib midnet bake compile link package)" ;;
+        gindema)
+            # Same child-process reasoning as midnet above: a surprise failure here can only cost the APK its gindema library, never the
+            # whole build.
+            if ! bash "${BASH_SOURCE[0]}" gindema_inner; then
+                rm -f "$GINDEMA_LIB" 2>/dev/null || true
+                gindema_fail "the gindema stage stopped unexpectedly (the failing command is named in the log above)"
+            fi ;;
+        gindema_inner) stage_gindema; exit 0 ;;
+        -h|--help) sed -n '2,37p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) die "unknown stage '$s' (raylib midnet gindema bake compile link package)" ;;
     esac
 done
 log "done"

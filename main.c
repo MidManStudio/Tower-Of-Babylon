@@ -53,6 +53,7 @@
 #include "lobby/session_ui.h"
 #include "lobby/play_hands.h"
 #include "lobby/play_ui.h"
+#include "security/tower_gindema.h"
 #include "net/net_session.h"
 #include "net/net_play.h"
 #include "swarm/swarm.h"
@@ -686,6 +687,7 @@ int main(void)
     // A phone's browser may ignore the request; nothing breaks if it does.
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(screenWidth, screenHeight, "Tower of Babylon - Horror Game Show");
+    TowerGindema_Init();              // build/link/runtime self-test only -- see src/security/tower_gindema.h
     Input_Init();
     Hud_Init();
     Audio_Init();                     // hands sounds.mdix to the config layer, so it must come before GameConfig_Init
@@ -731,6 +733,7 @@ int main(void)
     ScreenFx_Unload();
     UnloadProjectilesSystem();
     UnloadEnemiesSystem();
+    TowerGindema_Shutdown();
     CloseWindow();
     return 0;
 }

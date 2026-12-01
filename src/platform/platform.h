@@ -103,6 +103,17 @@
 #if TOWER_GVEX && !TOWER_NET_UDP
     #error "TOWER_GVEX needs a native platform (sessions are not played in the browser)"
 #endif
+// TOWER_GINDEMA: the build links gindema-ffi (crates/gindema-ffi, from the private MidManStudio/gindema repository, built with cargo as a cdylib --
+// a dynamic library, not a static one like the QUIC library above, because a program can only carry one Rust static library's worth of std/core
+// symbols, and the QUIC library already spends that; src/security/tower_gindema.c). Runtime anti-tamper and encrypted-asset reading, unrelated to
+// networking -- it does not need TOWER_NET_UDP -- but has no web/WASM bridge yet (DixScript itself has one, gindema does not), so for now it is
+// native-only too. Off unless the build passes -DTOWER_GINDEMA=1 (build_android.sh does, see TOWER_GINDEMA there for how it's actually gated).
+#ifndef TOWER_GINDEMA
+    #define TOWER_GINDEMA 0
+#endif
+#if TOWER_GINDEMA && TOWER_PLATFORM_WEB
+    #error "TOWER_GINDEMA needs a native platform (no WASM build of gindema-ffi exists yet)"
+#endif
 
 // The browser drives the frame loop (emscripten_set_main_loop); everywhere else main() runs its own while loop.
 #define TOWER_MAIN_LOOP_CALLBACK TOWER_PLATFORM_WEB
