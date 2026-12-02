@@ -1,153 +1,186 @@
-# .github/workflows/mirage-apply.yml
-name: mirage apply
+# Brought to u by MidManStudio
+# NOTICE: documentation for this file lives in docs/android.md, section ".github/workflows/android.yml"
+name: Android APK
 
-# Manual only. Puts a trained mirage pattern onto a video or a photo and hands the result back as a download.
-#   1. Get the clip into the repo (GitHub: Add file > Upload files, into a folder such as mirage-in/ -- the browser limit is about 25 MB),
-#      or have a direct https link to it.
-#   2. Run workflow: say where the clip is, and where the pattern comes from (pattern_run_id OR pattern_path).
-#   3. When it finishes, download the "mirage-result" artifact: the processed file, comparison pictures and a short report.
-# The audio track is copied through untouched. A video is re-encoded (x264), which is the only unavoidable quality cost besides the pattern.
+# Manual only. Builds a debug-signed APK of Tower of Babylon for 32-bit ARM (armeabi-v7a), the ABI a Galaxy A13 installs, with mid-net's QUIC
+# library (Rust, from the public repository Mid-D-Man/mid-engine) and gindema (Rust, from the private-but-public MidManStudio/gindema
+# repository) linked in unless you switch either off.
+# Open the Actions tab, choose "Android APK", Run workflow, then download the artifact (a zip with the .apk inside) when it finishes.
+# The run's summary page says whether QUIC and gindema are in the APK.
 on:
   workflow_dispatch:
     inputs:
-      input:
-        description: "The video or photo: a path in this repo (mirage-in/clip.mp4) or a direct https link"
-        type: string
-        required: true
-      pattern_run_id:
-        description: "Run id (the number in its URL) of a finished 'mirage-train bench' run that had run_training on. Empty: use pattern_path"
-        type: string
-        default: ""
-      pattern_path:
-        description: "Path of a .mirp pattern file in this repo (used only when pattern_run_id is empty)"
-        type: string
-        default: ""
-      variant:
-        description: "Which pattern from the training run: aspect (aspect-aware windows, newer) or legacy"
+      quic:
+        description: "Build mid-net's QUIC library and link it into the APK"
         type: choice
-        default: aspect
-        options: [aspect, legacy]
-      crf:
-        description: "Video quality for the re-encode, 0-51 (lower = better and bigger; 18 is close to lossless)"
+        default: "on"
+        options: ["on", "off"]
+      require_quic:
+        description: "Fail the run if the QUIC library cannot be built (off: build the APK without QUIC and warn)"
+        type: choice
+        default: "off"
+        options: ["off", "on"]
+      mid_engine_ref:
+        description: "mid-engine branch, tag or commit to build the QUIC library from (empty: its default branch)"
         type: string
-        default: "18"
-
-permissions:
-  contents: read
-  actions: read   # to download an artifact from an earlier run
+        default: ""
+      gindema:
+        description: "Build gindema and link it into the APK"
+        type: choice
+        default: "on"
+        options: ["on", "off"]
+      require_gindema:
+        description: "Fail the run if gindema cannot be built or linked (off: build the APK without it and warn)"
+        type: choice
+        default: "off"
+        options: ["off", "on"]
+      gindema_ref:
+        description: "gindema branch, tag or commit to build from (empty: its default branch)"
+        type: string
+        default: ""
 
 jobs:
-  apply:
+  apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ffmpeg
+      # mid-engine is public, so no token is needed. Both of the QUIC steps below can fail without stopping the run: scripts/build_android.sh
+      # looks for what it needs and decides (it builds the APK without QUIC and warns, or stops when require_quic is on).
+      - name: Check out mid-engine
+        if: inputs.quic == 'on'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: Mid-D-Man/mid-engine
+          ref: ${{ inputs.mid_engine_ref }}
+          path: mid-engine
+          fetch-depth: 1
+
+      # gindema is public (no token needed), same as mid-engine above, despite the proprietary license on its source.
+      - name: Check out gindema
+        if: inputs.gindema == 'on'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: MidManStudio/gindema
+          ref: ${{ inputs.gindema_ref }}
+          path: gindema
+          fetch-depth: 1
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Only for tools/mdix_bake.mjs, which turns assets/config/*.mdix into src/config/config_baked.c.
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # setup-android's default package set has no build-tools, so apksigner, aapt and zipalign are requested
+      # explicitly, plus a platform for android.jar.
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools build-tools;34.0.0 platforms;android-34"
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          link-to-sdk: true
+
+      # The runner already has rustup. mid-engine's rust-toolchain.toml says "stable", so that is installed, with the armv7 Android target.
+      # gindema needs the identical toolchain and target, so one step (and one cache below) covers both.
+      - name: Setup Rust
+        if: inputs.quic == 'on' || inputs.gindema == 'on'
+        continue-on-error: true
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version | head -n 1
+          rustup toolchain install stable --profile minimal --target armv7-linux-androideabi
+          rustup default stable
+          rustc --version
+          cargo --version
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/cache@v4
+      # Registry downloads and the compiled dependencies (the slow part, a few minutes cold on either library). The key follows the pinned
+      # lock file and the mid-net sources for QUIC, plus gindema-ffi's own sources (gindema commits no lock file of its own yet, unlike
+      # mid-engine, so only its sources can key the cache); when either changes, the newest older cache is restored and cargo rebuilds only
+      # what changed.
+      - name: Restore the Rust build cache
+        if: inputs.quic == 'on' || inputs.gindema == 'on'
+        uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
+            ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-cargo-gindema-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-gindema-
+            build/android/midnet/target
+            build/android/gindema/target
+          key: tower-native-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-${{ hashFiles('mid-engine/crates/mid-net/**/*.rs', 'mid-engine/crates/mid-net/**/Cargo.toml', 'gindema/crates/gindema-ffi/**/*.rs', 'gindema/crates/gindema-guard/**/*.rs', 'gindema/crates/gindema-container/**/*.rs', 'gindema/**/Cargo.toml') }}
+          restore-keys: |
+            tower-native-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-
+            tower-native-v1-
 
-      - name: Download the pattern from a training run
-        if: ${{ inputs.pattern_run_id != '' }}
-        uses: actions/download-artifact@v4
+      # The debug key is throwaway (no secrets), but a phone only updates an installed app in place when the new APK is
+      # signed with the same key. Keeping the key in the cache between runs gives that. If the cache has been cleared
+      # (GitHub drops entries unused for 7 days) the next APK has a new key and the old app must be uninstalled first.
+      - name: Restore the debug key
+        uses: actions/cache@v4
         with:
-          name: mirage-train-run
-          path: pattern-dl
-          run-id: ${{ inputs.pattern_run_id }}
-          github-token: ${{ github.token }}
+          path: build/android/debug.keystore
+          key: tower-debug-keystore-v1
 
-      - name: Build mirage-cli
-        run: cargo build -p mirage-cli --release
-
-      - name: Get the input and the pattern
+      - name: Versions
+        run: |
+          java -version
+          node --version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          if [ -d mid-engine ]; then echo "mid-engine: $(git -C mid-engine rev-parse HEAD)"; else echo "mid-engine: not checked out"; fi
+          if [ -d gindema ]; then echo "gindema: $(git -C gindema rev-parse HEAD)"; else echo "gindema: not checked out"; fi
         env:
-          INPUT: ${{ inputs.input }}
-          RUN_ID: ${{ inputs.pattern_run_id }}
-          PATTERN_PATH: ${{ inputs.pattern_path }}
-          VARIANT: ${{ inputs.variant }}
-        run: |
-          set -euo pipefail
-          mkdir -p in out
-          case "$INPUT" in
-            http://*|https://*)
-              name="$(basename "${INPUT%%\?*}")"
-              curl -fL --retry 3 --retry-delay 5 -o "in/$name" "$INPUT" ;;
-            *)
-              [ -f "$INPUT" ] || { echo "no file at '$INPUT' in this repo (did the upload get committed?)"; exit 1; }
-              cp "$INPUT" "in/$(basename "$INPUT")" ;;
-          esac
-          ls -l in
-          if [ -n "$RUN_ID" ]; then
-            pattern="$(find pattern-dl -path "*/${VARIANT}/pattern.mirp" | head -n 1)"
-            [ -n "$pattern" ] || { echo "run $RUN_ID has no ${VARIANT}/pattern.mirp (was run_training on? have its artifacts expired?)"; find pattern-dl -type f | head -n 20; exit 1; }
-          else
-            pattern="$PATTERN_PATH"
-            [ -f "$pattern" ] || { echo "give pattern_run_id or a pattern_path that exists in this repo"; exit 1; }
-          fi
-          echo "$pattern" > pattern.path
-          ./target/release/mirage-cli info "$pattern"
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
 
-      - name: Apply the pattern
+      - name: Build APK
         env:
-          CRF: ${{ inputs.crf }}
-        run: |
-          set -euo pipefail
-          case "$CRF" in ''|*[!0-9]*) echo "crf must be a whole number"; exit 1 ;; esac
-          pattern="$(cat pattern.path)"
-          f="$(ls in | head -n 1)"
-          stem="${f%.*}"; ext="${f##*.}"
-          lext="$(printf '%s' "$ext" | tr 'A-Z' 'a-z')"
-          case "$lext" in png|jpg|jpeg|mp4|mov|mkv) outext="$lext" ;; *) outext="mp4" ;; esac
-          ./target/release/mirage-cli apply --pattern "$pattern" --input "in/$f" --output "out/${stem}.mirage.${outext}" --crf "$CRF"
-          ls -l out
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          TOWER_VERSION_CODE: ${{ github.run_number }}
+          TOWER_VERSION_NAME: 0.1.${{ github.run_number }}
+          TOWER_MIDNET: ${{ inputs.quic == 'off' && '0' || '1' }}
+          TOWER_MIDNET_REQUIRED: ${{ inputs.require_quic == 'on' && '1' || '0' }}
+          MID_ENGINE: ${{ github.workspace }}/mid-engine
+          TOWER_GINDEMA: ${{ inputs.gindema == 'off' && '0' || '1' }}
+          TOWER_GINDEMA_REQUIRED: ${{ inputs.require_gindema == 'on' && '1' || '0' }}
+          GINDEMA_REPO: ${{ github.workspace }}/gindema
+        run: bash scripts/build_android.sh
 
-      - name: Compare and report
-        run: |
-          set -uo pipefail
-          f="$(ls in | head -n 1)"
-          stem="${f%.*}"
-          o="$(find out -maxdepth 1 -type f -printf '%f\n' | head -n 1)"
-          mkdir -p out/compare
-          lext="$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"
-          case "$lext" in
-            png|jpg|jpeg) cp "in/$f" out/compare/original.png 2>/dev/null || ffmpeg -v error -y -i "in/$f" out/compare/original.png
-                          ffmpeg -v error -y -i "out/$o" out/compare/mirage.png ;;
-            *) ffmpeg -v error -y -ss 1 -i "in/$f" -frames:v 1 out/compare/original.png || ffmpeg -v error -y -i "in/$f" -frames:v 1 out/compare/original.png
-               ffmpeg -v error -y -ss 1 -i "out/$o" -frames:v 1 out/compare/mirage.png || ffmpeg -v error -y -i "out/$o" -frames:v 1 out/compare/mirage.png ;;
-          esac
-          # What the pattern changed, brightened 16x so it can be seen at all (the real change is 8/255 at most).
-          ffmpeg -v error -y -i out/compare/original.png -i out/compare/mirage.png -lavfi \
-            "blend=all_mode=difference,lutrgb=r='clip(val*16,0,255)':g='clip(val*16,0,255)':b='clip(val*16,0,255)'" out/compare/difference_x16.png
-          psnr="$(ffmpeg -hide_banner -i "out/$o" -i "in/$f" -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | tail -n 1 || true)"
-          {
-            echo "## mirage apply"
-            echo
-            echo "- **Input:** \`$f\` ($(du -h "in/$f" | cut -f1))"
-            echo "- **Output:** \`$o\` ($(du -h "out/$o" | cut -f1))"
-            echo "- **Pattern:** $(cat pattern.path) — $(./target/release/mirage-cli info "$(cat pattern.path)")"
-            echo "- **PSNR, original vs result:** ${psnr:-n/a} dB (higher = closer to the original; ~40+ is hard to tell apart by eye)"
-            echo
-            echo "Not measured here: whether an AI vision model is actually thrown off by it. That needs the CLIP model; this run only shows what was done to the pixels."
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the result
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: mirage-result
-          path: out/
+          name: tower-of-babylon-armv7-debug-apk
+          path: build/android/tower-of-babylon-armv7-debug.apk
+
+      # The cargo log, for when the summary says QUIC is not in the APK. link.log is shared with gindema (stage_link checks both libraries
+      # in the same step; see docs/android.md), so it is attached to both logs rather than only one. Kept even when the build failed.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midnet-build-log
+          path: |
+            build/android/midnet.log
+            build/android/midnet-nm.log
+            build/android/link.log
           if-no-files-found: ignore
-          retention-days: 14
+
+      # Same, for gindema: the cargo log and the symbol check's log, for when the summary says gindema is not in the APK.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gindema-build-log
+          path: |
+            build/android/gindema.log
+            build/android/gindema-nm.log
+            build/android/link.log
+          if-no-files-found: ignore
