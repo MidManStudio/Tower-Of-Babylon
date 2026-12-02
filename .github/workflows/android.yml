@@ -3,9 +3,10 @@
 name: Android APK
 
 # Manual only. Builds a debug-signed APK of Tower of Babylon for 32-bit ARM (armeabi-v7a), the ABI a Galaxy A13 installs, with mid-net's QUIC
-# library (Rust, from the public repository Mid-D-Man/mid-engine) linked in unless you switch that off.
+# library (Rust, from the public repository Mid-D-Man/mid-engine) and gindema (Rust, from the private-but-public MidManStudio/gindema
+# repository) linked in unless you switch either off.
 # Open the Actions tab, choose "Android APK", Run workflow, then download the artifact (a zip with the .apk inside) when it finishes.
-# The run's summary page says whether QUIC is in the APK.
+# The run's summary page says whether QUIC and gindema are in the APK.
 on:
   workflow_dispatch:
     inputs:
@@ -21,6 +22,20 @@ on:
         options: ["off", "on"]
       mid_engine_ref:
         description: "mid-engine branch, tag or commit to build the QUIC library from (empty: its default branch)"
+        type: string
+        default: ""
+      gindema:
+        description: "Build gindema and link it into the APK"
+        type: choice
+        default: "on"
+        options: ["on", "off"]
+      require_gindema:
+        description: "Fail the run if gindema cannot be built or linked (off: build the APK without it and warn)"
+        type: choice
+        default: "off"
+        options: ["off", "on"]
+      gindema_ref:
+        description: "gindema branch, tag or commit to build from (empty: its default branch)"
         type: string
         default: ""
 
@@ -41,6 +56,17 @@ jobs:
           repository: Mid-D-Man/mid-engine
           ref: ${{ inputs.mid_engine_ref }}
           path: mid-engine
+          fetch-depth: 1
+
+      # gindema is public (no token needed), same as mid-engine above, despite the proprietary license on its source.
+      - name: Check out gindema
+        if: inputs.gindema == 'on'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: MidManStudio/gindema
+          ref: ${{ inputs.gindema_ref }}
+          path: gindema
           fetch-depth: 1
 
       - name: Setup Java
@@ -70,8 +96,9 @@ jobs:
           link-to-sdk: true
 
       # The runner already has rustup. mid-engine's rust-toolchain.toml says "stable", so that is installed, with the armv7 Android target.
+      # gindema needs the identical toolchain and target, so one step (and one cache below) covers both.
       - name: Setup Rust
-        if: inputs.quic == 'on'
+        if: inputs.quic == 'on' || inputs.gindema == 'on'
         continue-on-error: true
         run: |
           rustup toolchain install stable --profile minimal --target armv7-linux-androideabi
@@ -79,20 +106,23 @@ jobs:
           rustc --version
           cargo --version
 
-      # Registry downloads and the compiled dependencies (the slow part, a few minutes cold). The key follows the pinned lock file and the
-      # mid-net sources; when mid-engine changes, the newest older cache is restored and cargo rebuilds only what changed.
+      # Registry downloads and the compiled dependencies (the slow part, a few minutes cold on either library). The key follows the pinned
+      # lock file and the mid-net sources for QUIC, plus gindema-ffi's own sources (gindema commits no lock file of its own yet, unlike
+      # mid-engine, so only its sources can key the cache); when either changes, the newest older cache is restored and cargo rebuilds only
+      # what changed.
       - name: Restore the Rust build cache
-        if: inputs.quic == 'on'
+        if: inputs.quic == 'on' || inputs.gindema == 'on'
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             build/android/midnet/target
-          key: tower-midnet-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-${{ hashFiles('mid-engine/crates/mid-net/**/*.rs', 'mid-engine/crates/mid-net/**/Cargo.toml') }}
+            build/android/gindema/target
+          key: tower-native-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-${{ hashFiles('mid-engine/crates/mid-net/**/*.rs', 'mid-engine/crates/mid-net/**/Cargo.toml', 'gindema/crates/gindema-ffi/**/*.rs', 'gindema/crates/gindema-guard/**/*.rs', 'gindema/crates/gindema-container/**/*.rs', 'gindema/**/Cargo.toml') }}
           restore-keys: |
-            tower-midnet-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-
-            tower-midnet-v1-
+            tower-native-v1-${{ hashFiles('android/midnet.Cargo.lock') }}-
+            tower-native-v1-
 
       # The debug key is throwaway (no secrets), but a phone only updates an installed app in place when the new APK is
       # signed with the same key. Keeping the key in the cache between runs gives that. If the cache has been cleared
@@ -110,6 +140,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
           if [ -d mid-engine ]; then echo "mid-engine: $(git -C mid-engine rev-parse HEAD)"; else echo "mid-engine: not checked out"; fi
+          if [ -d gindema ]; then echo "gindema: $(git -C gindema rev-parse HEAD)"; else echo "gindema: not checked out"; fi
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
 
@@ -121,6 +152,9 @@ jobs:
           TOWER_MIDNET: ${{ inputs.quic == 'off' && '0' || '1' }}
           TOWER_MIDNET_REQUIRED: ${{ inputs.require_quic == 'on' && '1' || '0' }}
           MID_ENGINE: ${{ github.workspace }}/mid-engine
+          TOWER_GINDEMA: ${{ inputs.gindema == 'off' && '0' || '1' }}
+          TOWER_GINDEMA_REQUIRED: ${{ inputs.require_gindema == 'on' && '1' || '0' }}
+          GINDEMA_REPO: ${{ github.workspace }}/gindema
         run: bash scripts/build_android.sh
 
       - uses: actions/upload-artifact@v4
@@ -128,10 +162,25 @@ jobs:
           name: tower-of-babylon-armv7-debug-apk
           path: build/android/tower-of-babylon-armv7-debug.apk
 
-      # The cargo log, for when the summary says QUIC is not in the APK. Kept even when the build failed.
+      # The cargo log, for when the summary says QUIC is not in the APK. link.log is shared with gindema (stage_link checks both libraries
+      # in the same step; see docs/android.md), so it is attached to both logs rather than only one. Kept even when the build failed.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: midnet-build-log
-          path: build/android/midnet.log
+          path: |
+            build/android/midnet.log
+            build/android/midnet-nm.log
+            build/android/link.log
+          if-no-files-found: ignore
+
+      # Same, for gindema: the cargo log and the symbol check's log, for when the summary says gindema is not in the APK.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gindema-build-log
+          path: |
+            build/android/gindema.log
+            build/android/gindema-nm.log
+            build/android/link.log
           if-no-files-found: ignore
