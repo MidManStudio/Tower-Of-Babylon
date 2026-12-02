@@ -474,6 +474,8 @@ quic_so_ok() {
     for n in $needed; do
         case "$n" in
             libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libEGL.so|libGLESv2.so|libOpenSLES.so|libstdc++.so) ;;
+            # gindema is a second, separate library libmain.so legitimately needs (see link_so) -- gindema_so_ok is the check on it.
+            libgindema.so) ;;
             *) bad="$bad $n" ;;
         esac
     done
@@ -508,6 +510,13 @@ try_link() {
     return 0
 }
 
+# A link failure's reason lives in build/android/link.log; print it into the run's own log too, so reading why takes no artifact download.
+show_link_log() {
+    echo "---- build/android/link.log (last 40 lines) ----" >&2
+    tail -n 40 "$OUT/link.log" >&2 || true
+    echo "---- end of link.log ----" >&2
+}
+
 stage_link() {
     log "link libmain.so"
     require_tools
@@ -520,7 +529,8 @@ stage_link() {
     # gindema alone and retrying tells the difference without needing to parse the linker's own error text.
     if ! try_link 2>"$OUT/link.log"; then
         if gindema_active; then
-            if [ "$GINDEMA_REQUIRED" = "1" ]; then die "linking gindema failed, the reason is in build/android/link.log"; fi
+            show_link_log
+            if [ "$GINDEMA_REQUIRED" = "1" ]; then die "the link failed with gindema in it (QUIC too, if it is on, so either could be the cause: the log above says which)"; fi
             warn "the APK is built WITHOUT gindema: it was built but did not link cleanly into libmain.so (build/android/link.log)"
             summary "- **gindema: not in this APK.** It was built but did not link cleanly into libmain.so (log: link.log)."
             rm -f "$GINDEMA_LIB"
@@ -528,13 +538,14 @@ stage_link() {
         fi
         if ! try_link 2>"$OUT/link.log"; then
             if midnet_active; then
-                if [ "$MIDNET_REQUIRED" = "1" ]; then die "linking the QUIC library failed, the reason is in build/android/link.log"; fi
+                show_link_log
+                if [ "$MIDNET_REQUIRED" = "1" ]; then die "linking the QUIC library failed, the reason is in the log above"; fi
                 warn "the APK is built WITHOUT QUIC: the library was built but did not link cleanly into libmain.so (build/android/link.log)"
                 summary "- **QUIC: not in this APK.** The library was built but did not link cleanly into libmain.so (log: link.log)."
                 rm -f "$MIDNET_LIB"
                 stage_compile
             fi
-            try_link 2>"$OUT/link.log" || die "linking libmain.so failed even with neither QUIC nor gindema, the reason is in build/android/link.log"
+            try_link 2>"$OUT/link.log" || { show_link_log; die "linking libmain.so failed even with neither QUIC nor gindema"; }
         fi
     fi
     ls -la "$OUT/stage/lib/$ABI/libmain.so"
