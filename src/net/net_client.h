@@ -71,6 +71,8 @@ typedef struct {
     float           lastError, maxError;
 
     NetClientVitals vit;                       // the newest the server has said (hp 255, standing, until it says otherwise)
+    bool            cheats;                    // the server said it allows the cheat panel's cheats (the Welcome); the panel is shown only then (docs/cheats.md)
+    uint8_t         cheatFlags;                // the cheats on for this player (NET_CHEAT_*), as the newest snapshot says: the prediction steps under them
     NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
@@ -79,7 +81,9 @@ void NetClient_Init(NetClient *c, NetTransport tp, const char *character, double
 void NetClient_Poll(NetClient *c, double nowMs);                                            // reads what has arrived
 // Runs the ticks that are due by nowMs (asking fn for each tick's command), sending an Input for each. Returns how many ran.
 int  NetClient_Update(NetClient *c, double nowMs, NetCmdFn fn, void *user);
-void NetClient_Leave(NetClient *c);                                                         // tells the server and closes
+void NetClient_Leave(NetClient *c);
+// Asks the server for one of the cheat panel's cheats (a CheatOp, net_cheat.h; reliable). A server that does not allow cheats ignores it. False if not connected.
+bool NetClient_SendCheat(NetClient *c, uint8_t op);                                                         // tells the server and closes
 // How the connection stands (NETLINK_NO_SIGNAL is what to show as NO SIGNAL), when the transport watches it (net_driver.h): false for a transport that does not.
 bool NetClient_Link(const NetClient *c, NetLinkInfo *out);
 // The creatures the server told us about, interpolated like the other players (shown NET_INTERP_TICKS behind the newest snapshot). A creature is shown once two

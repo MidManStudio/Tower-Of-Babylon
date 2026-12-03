@@ -26,6 +26,7 @@ typedef struct {
     bool        anyPortIfBusy;       // port is taken: take a free one instead of failing
     uint16_t    discoveryPort;       // where "who is hosting?" is answered
     bool        discovery;           // answer it at all
+    bool        cheats;              // allow the cheat panel's cheats to everyone in this game (docs/cheats.md); false unless the opener asks
 } NetHostConfig;
 
 typedef struct {

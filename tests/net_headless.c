@@ -164,7 +164,7 @@ int main(void)
 
         NetMsg msgs[6]; memset(msgs, 0, sizeof msgs);
         msgs[0].kind = NET_MSG_HELLO; msgs[0].u.hello.version = 1; strcpy(msgs[0].u.hello.character, "totour_khan2");
-        msgs[1].kind = NET_MSG_WELCOME; msgs[1].u.welcome = (NetWelcome){ 1, 30, 2, 4, 0xCAFEF00Du, 7, 123456u, 73.5f, 13.5f };
+        msgs[1].kind = NET_MSG_WELCOME; msgs[1].u.welcome = (NetWelcome){ 1, 30, 2, 4, 0xCAFEF00Du, 7, 123456u, 73.5f, 13.5f, 1 };
         msgs[2].kind = NET_MSG_DISCONNECT; msgs[2].u.disc.reason = NET_DISC_FULL;
         msgs[3].kind = NET_MSG_INPUT; msgs[3].u.input.tick = 1000; msgs[3].u.input.ackServerTick = 990; msgs[3].u.input.count = 4;
         for (int i = 0; i < 4; ++i) msgs[3].u.input.cmds[i] = NetCmd_Make(0.5f, -0.5f, (float)i, 0.1f, (uint16_t)(i * 211));
@@ -172,6 +172,7 @@ int main(void)
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
         msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200;
+        msgs[4].u.snap.owner.cheat = NET_CHEAT_GOD | NET_CHEAT_FAST;
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
@@ -191,6 +192,7 @@ int main(void)
             NetMsg back;
             const size_t n4 = NetProto_Encode(&msgs[4], buf, sizeof buf);
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.w0 == 1 && back.u.snap.owner.w1 == NET_GEAR_MAX_ID && back.u.snap.owner.cur == NET_GEAR_MAX_ID && back.u.snap.owner.mag == 7 && back.u.snap.owner.cond == 200, "the weapons held, the one in hand, its magazine and its condition come back as they went");
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.cheat == (NET_CHEAT_GOD | NET_CHEAT_FAST), "the cheats that are on come back as they went");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.nItem == 2 && back.u.snap.item[0].id == 3 && back.u.snap.item[0].kind == 1 && back.u.snap.item[0].px == 12000 && back.u.snap.item[0].pz == -5000 && back.u.snap.item[1].id == 9 && back.u.snap.item[1].kind == NET_ITEM_KIND_MAX && back.u.snap.item[1].count == 40, "and so do the items on the floor");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
         }
@@ -217,7 +219,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 10, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health and its five of weapons), and the first one's flags byte
+        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 11, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons and its cheat flags), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte (the owner's eight flag bits all mean something now)
@@ -233,11 +235,15 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - 5, OWN_CUR = NREM_AT - 3, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - 6, OWN_CUR = NREM_AT - 4, OWN_CHEAT = NREM_AT - 1, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "and in hand"); memcpy(buf, save, lens[4]);
+            buf[OWN_CHEAT] = NET_CHEAT_ALL + 1;
+            Check(!NetProto_Decode(buf, lens[4], &o), "a cheat flag that is not one of the four is refused"); memcpy(buf, save, lens[4]);
+            buf[OWN_CHEAT] = NET_CHEAT_ALL;
+            Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.cheat == NET_CHEAT_ALL, "and all four are fine"); memcpy(buf, save, lens[4]);
             buf[N_ITEM] = NET_ITEMS_SENT + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "more items than a snapshot lists is refused"); memcpy(buf, save, lens[4]);
             buf[ITEM0_KIND] = NET_ITEM_KIND_MAX + 1;
@@ -368,7 +374,7 @@ int main(void)
 
         // A server of another version.
         NetClient_Init(&g_cl[0], NetLoopback_End(&L, 0), "steve", 30.0);
-        NetMsg w; memset(&w, 0, sizeof w); w.kind = NET_MSG_WELCOME; w.u.welcome = (NetWelcome){ NET_PROTOCOL_VERSION + 1, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f };      // a version that is not this one
+        NetMsg w; memset(&w, 0, sizeof w); w.kind = NET_MSG_WELCOME; w.u.welcome = (NetWelcome){ NET_PROTOCOL_VERSION + 1, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f, 0 };      // a version that is not this one
         n = NetProto_Encode(&w, buf, sizeof buf);
         NetTransport srv = NetLoopback_End(&L, 1);
         srv.sendReliable(srv.self, buf, n);
@@ -382,6 +388,60 @@ int main(void)
         NetClient_Init(&g_cl[0], NetLoopback_End(&extra, 0), "steve", g_now);
         NetLoopback_Advance(&extra, g_now + 20.0); NetClient_Poll(&g_cl[0], g_now + 20.0);
         Check(fifth == -1 && g_cl[0].state == NETC_CLOSED && g_cl[0].closedReason == NET_DISC_FULL, "a fifth client on a four-player server is told it is full");
+    }
+
+    printf("\nthe cheat panel on the wire (docs/cheats.md)\n");
+    {
+        uint8_t cb[64]; NetMsg cm, back;
+        memset(&cm, 0, sizeof cm); cm.kind = NET_MSG_CHEAT; cm.u.cheat.op = NET_CHEAT_OPS; cm.u.cheat.arg = -7;
+        const size_t cn = NetProto_Encode(&cm, cb, sizeof cb);
+        Check(cn > 0 && NetProto_Decode(cb, cn, &back) && back.kind == NET_MSG_CHEAT && back.u.cheat.op == NET_CHEAT_OPS && back.u.cheat.arg == -7, "a cheat request round-trips (the last of the cheats, an argument of -7)");
+        uint8_t again[64]; const size_t cn2 = NetProto_Encode(&back, again, sizeof again);
+        Check(cn2 == cn && memcmp(again, cb, cn) == 0, "and encodes to the very same bytes");
+        cm.u.cheat.op = 0;
+        Check(NetProto_Encode(&cm, cb, sizeof cb) == 0, "cheat 0 is never written");
+        cm.u.cheat.op = NET_CHEAT_OPS + 1;
+        Check(NetProto_Encode(&cm, cb, sizeof cb) == 0, "nor one past the last");
+        cm.u.cheat.op = 3;
+        const size_t cn3 = NetProto_Encode(&cm, cb, sizeof cb);
+        cb[cn3 - 5] = 0;                                                         // the op byte (before the four of the argument)
+        Check(!NetProto_Decode(cb, cn3, &back), "a request for cheat 0 is refused on the way in");
+        cb[cn3 - 5] = NET_CHEAT_OPS + 1;
+        Check(!NetProto_Decode(cb, cn3, &back), "and so is one past the last");
+        cb[cn3 - 5] = 3;
+        Check(!NetProto_Decode(cb, cn3 - 1, &back) && !NetProto_Decode(cb, cn3 + 1, &back), "and a request that is too short or too long");
+        NetMsg wm; memset(&wm, 0, sizeof wm); wm.kind = NET_MSG_WELCOME; wm.u.welcome = (NetWelcome){ NET_PROTOCOL_VERSION, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f, 1 };
+        uint8_t wb[128]; const size_t wn = NetProto_Encode(&wm, wb, sizeof wb);
+        Check(wn > 0 && NetProto_Decode(wb, wn, &back) && back.u.welcome.cheats == 1, "a Welcome that says cheats are allowed says so");
+        wb[wn - 1] = 2;
+        Check(!NetProto_Decode(wb, wn, &back), "a cheats byte that is neither 0 nor 1 is refused");
+    }
+
+    printf("\nthe movement step under the cheats\n");
+    {
+        static FloorMap fm;
+        GenerateFloorMap(&fm, 2, 4242u);
+        const NetCmd walk = NetCmd_Make(1.0f, 0.0f, 0.0f, 0.0f, 0), sprint = NetCmd_Make(1.0f, 0.0f, 0.0f, 0.0f, NET_BTN_SPRINT);
+        PlayerController a, b;
+        NetSim_Spawn(&a, fm.startX, fm.startZ); NetSim_Spawn(&b, fm.startX, fm.startZ);
+        for (int i = 0; i < 30; ++i) { NetSim_Step(&a, &sprint, &fm); NetSim_StepWith(&b, &sprint, &fm, 0); }
+        Check(memcmp(&a, &b, sizeof a) == 0, "with no cheats on, the step is exactly the ordinary one (a second of sprinting, byte for byte)");
+        PlayerController n1, n2;
+        NetSim_Spawn(&n1, fm.startX, fm.startZ); NetSim_Spawn(&n2, fm.startX, fm.startZ);
+        for (int i = 0; i < 12; ++i) { NetSim_StepWith(&n1, &walk, &fm, 0); NetSim_StepWith(&n2, &walk, &fm, NET_CHEAT_FAST); }
+        const float d1 = hypotf(n1.position.x - fm.startX, n1.position.z - fm.startZ), d2 = hypotf(n2.position.x - fm.startX, n2.position.z - fm.startZ);
+        Check(d1 > 0.3f && d2 > d1 * 1.6f && d2 < d1 * 2.4f, "double speed: 12 ticks of walking cover about twice the distance (it also speeds up twice as fast, so by more than 1.6 and under 2.4 times)");
+        PlayerController t1, t2;
+        NetSim_Spawn(&t1, fm.startX, fm.startZ); NetSim_Spawn(&t2, fm.startX, fm.startZ);
+        for (int i = 0; i < 180; ++i) { NetSim_StepWith(&t1, &sprint, &fm, 0); NetSim_StepWith(&t2, &sprint, &fm, NET_CHEAT_INF_STAMINA); }
+        Check(t1.stamina < PLAYER_STAMINA_MAX * 0.8f || t1.exhausted, "(without the cheat six seconds of sprinting wear the stamina down)");
+        Check(t2.stamina == PLAYER_STAMINA_MAX && !t2.exhausted, "infinite stamina: it is full after six seconds of sprinting, and never tired");
+        PlayerController g1, g2;
+        NetSim_Spawn(&g1, fm.startX, fm.startZ); NetSim_Spawn(&g2, fm.startX, fm.startZ);
+        for (int i = 0; i < 12; ++i) { NetSim_StepWith(&g1, &walk, &fm, NET_CHEAT_GOD | NET_CHEAT_INF_AMMO); NetSim_Step(&g2, &walk, &fm); }
+        Check(memcmp(&g1.position, &g2.position, sizeof g1.position) == 0 && g1.stamina == g2.stamina, "god mode and infinite ammo are the server's to keep: they change nothing about how the player moves");
+        NetSim_StepWith(&n2, &walk, &fm, 0);
+        Check(n2.speedMul == 0.0f, "and switching double speed off puts the speed back (the step sets it every time)");
     }
 
     printf("\nthe dive in the movement state\n");

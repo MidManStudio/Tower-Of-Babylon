@@ -115,6 +115,13 @@
     #error "TOWER_GINDEMA needs a native platform (no WASM build of gindema-ffi exists yet)"
 #endif
 
+// The cheat panel (docs/cheats.md): 1 lets a game hosted from this build allow the panel's cheats (god mode, infinite stamina, double speed, giving weapons ...) to everyone
+// in it. The owner is testing, so it is on; a release build passes -DTOWER_CHEATS=0 and the panel never appears in the games it hosts. A dedicated server (tower_server)
+// allows them only when started with --cheats, whatever this says.
+#ifndef TOWER_CHEATS
+    #define TOWER_CHEATS 1
+#endif
+
 // The browser drives the frame loop (emscripten_set_main_loop); everywhere else main() runs its own while loop.
 #define TOWER_MAIN_LOOP_CALLBACK TOWER_PLATFORM_WEB
 

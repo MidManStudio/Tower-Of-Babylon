@@ -24,6 +24,9 @@ NetGearResult NetGear_Pickup(Arsenal *a, PickupPool *pool, const FloorMap *map, 
 // DROP: puts the weapon in hand on the floor in front of the player (its magazine is lost: a dropped gun is fresh when picked up again). False for the hands, or
 // when the floor has no room for one more.
 bool NetGear_Drop(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos, float yaw);
+// The cheat panel's give (docs/cheats.md): the weapon into the player's hands without a floor item: a free slot takes it, otherwise it replaces the one in hand (or the
+// first held, with the hands in hand) without leaving it anywhere. A gun comes loaded; a weapon already held is made fresh (a gun reloaded). False for the hands.
+bool NetGear_Grant(Arsenal *a, WeaponId w);
 // Fills the owner state's weapon bytes: the weapons held (in id order, up to two), the one in hand, its magazine (guns) and its condition (melee, 255 new).
 void NetGear_Wire(const Arsenal *a, NetOwnerState *o);
 // The items nearest to `pos` within `range` metres on the floor plane, nearest first, as the snapshot lists them. Returns how many (up to max).

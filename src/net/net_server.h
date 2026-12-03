@@ -12,6 +12,7 @@
 #include "../dungeon/dungeon_types.h"
 #include "../weapons/weapons.h"
 #include "net_vitals.h"
+#include "net_cheat.h"
 #include "../weapons/pickups.h"
 
 // The authoritative side: it owns the floor and every player, runs them at NET_TICK_RATE from the commands the clients send (never from
@@ -32,6 +33,7 @@ typedef struct {
     double      lastHeardMs, connectedMs;
     PlayerController player;
     NetVitals   vit;                 // health, extra health, standing or downed or in the audience (net_vitals.h, docs/vitals.md); the server's alone: the clients are told it in every snapshot
+    uint8_t     cheat;               // the cheats that are on for this player (NET_CHEAT_*): only ever set when the server allows cheats (docs/cheats.md)
     uint16_t    buttons;             // the buttons of the command this tick, after what a downed player may send was taken out of it (NetVitals_Allow): the heal looks at USEHELD
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
     NetCmd      ring[NET_INPUT_RING];
@@ -54,6 +56,8 @@ typedef struct {
     NetServerClient c[NET_MAX_PLAYERS];
     unsigned    snapshotsSent;
     NetHistory  hist;                // where everyone was at each of the last ticks (net_history.h)
+    bool        cheats;              // this server does the cheat panel's cheats (set by whoever opens it: a game made for testing, or the server program's --cheats); off ignores every request
+    unsigned    cheatsRefused;       // requests that came while cheats were off
     PickupPool  items;               // the weapons lying on the floor (docs/items.md): the server's alone; each snapshot lists the nearest few to its player
     NetMonHistory mhist;             // and where each creature was, for the same reason: a punch is judged where the puncher saw the creature
     struct GvexWorld *gvex;          // the creatures of the game (src/gvex/gvex_world.h, docs/gvex_session.md): NULL in a build without TOWER_GVEX
@@ -68,6 +72,9 @@ void NetServer_Tick(NetServer *s, double nowMs);                                
 int  NetServer_PlayerCount(const NetServer *s);
 // Where player `id` was when a shooter whose command is for the tick being run saw the world `viewLag` ticks before (clamped to NET_REWIND_MAX):
 // the pose a shot is judged against. False if the player was not there. Call it while running that tick's commands (the server's `tick`).
+// Does one cheat of the panel for the player in slot `slot` (docs/cheats.md). False when the server does not allow cheats, the player is not in the game, or the cheat
+// had nothing to do (a revive of a standing player, a go-to with no creature). The switches (CHEAT_GOD to CHEAT_FAST) toggle.
+bool NetServer_Cheat(NetServer *s, int slot, CheatOp op);
 bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 *pos, float *yaw);
 // The creatures a melee attack of `def` hits: a swing from `eye`, facing `yaw`, by a player whose screen showed the creatures `viewLag` ticks before the
 // tick being run (clamped to NET_REWIND_MAX). Each creature is taken where that screen had it (the shared rule of enemy_plan.h, EnemyMelee_Reaches: the

@@ -52,6 +52,66 @@ bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 
     return NetHistory_PoseAt(&s->hist, NetHistory_RewindTick(s->tick, viewLag), id, pos, yaw);
 }
 
+bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
+{
+    if (!s->cheats || slot < 0 || slot >= NET_MAX_PLAYERS || op <= CHEAT_NONE || op >= CHEAT_COUNT) return false;
+    NetServerClient *cl = &s->c[slot];
+    if (!cl->used || !cl->welcomed) return false;
+    const VitalsConfig *vc = VitalsConfig_Get();
+    if (Cheat_IsSwitch(op)) { cl->cheat ^= Cheat_Flag(op); return true; }
+    switch (op) {
+    case CHEAT_HEAL:
+        if (cl->vit.status != NETV_ALIVE) return false;
+        cl->vit.hp = vc->maxHealth; cl->vit.extra = vc->maxExtra; cl->vit.sinceHit = 0.0f;
+        return true;
+    case CHEAT_EXTRA:      return NetVitals_GiveExtra(&cl->vit, vc, 25.0f);
+    case CHEAT_DOWN:       return cl->vit.status == NETV_ALIVE && NetVitals_Damage(&cl->vit, vc, 100000.0f);
+    case CHEAT_REVIVE:
+        if (cl->vit.status == NETV_ALIVE) return false;
+        cl->vit.status = NETV_ALIVE; cl->vit.hp = vc->maxHealth * vc->reviveHealth; cl->vit.sinceHit = 0.0f; cl->vit.bleed = 0.0f; cl->vit.heal = 0.0f;
+        return true;
+    case CHEAT_GIVE_PIPE:    return NetGear_Grant(&cl->arsenal, WEAPON_PIPE);
+    case CHEAT_GIVE_PISTOL:  return NetGear_Grant(&cl->arsenal, WEAPON_PISTOL);
+    case CHEAT_GIVE_SHOTGUN: return NetGear_Grant(&cl->arsenal, WEAPON_SHOTGUN);
+    case CHEAT_GIVE_RIFLE:   return NetGear_Grant(&cl->arsenal, WEAPON_RIFLE);
+    case CHEAT_RESTOCK:
+        PickupPool_Clear(&s->items);
+        PickupPool_SpawnForFloor(&s->items, &s->map, s->floorNumber, 0u, true);
+        return true;
+#if TOWER_GVEX
+    case CHEAT_KILL_ALL: {
+        if (!s->gvex) return false;
+        bool any = false;
+        for (int i = 0; i < NET_MAX_MONSTERS; ++i) if (GvexWorld_Damage(s->gvex, i, 1000000.0f)) any = true;      // (true: that one died)
+        return any;
+    }
+    case CHEAT_TP_CREATURE: {
+        if (!s->gvex) return false;
+        GvexRecord recs[GVEX_MAX_CREATURES];
+        const int n = GvexWorld_Records(s->gvex, recs, GVEX_MAX_CREATURES);
+        int best = -1; float bd = 1e30f;
+        for (int i = 0; i < n; ++i) {
+            const float dx = recs[i].x - cl->player.position.x, dz = recs[i].z - cl->player.position.z, d = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best < 0) return false;
+        static const float dirs[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        for (int k = 0; k < 4; ++k) {                                                  // 2.2 m from it, on a side with clear floor and sight to it
+            const float px = recs[best].x + dirs[k][0] * 2.2f, pz = recs[best].z + dirs[k][1] * 2.2f;
+            if (EnemyWalk_Blocked(&s->map, px, pz, 0.4f) || !EnemyWalk_LineOfSight(&s->map, (Vector3){ recs[best].x, 0, recs[best].z }, (Vector3){ px, 0, pz })) continue;
+            cl->player.position.x = px; cl->player.position.z = pz; cl->player.position.y = recs[best].y;
+            cl->player.velocityY = 0.0f; cl->player.moveVel = (Vector3){ 0, 0, 0 }; cl->player.knock = (Vector3){ 0, 0, 0 };
+            return true;
+        }
+        return false;
+    }
+#else
+    case CHEAT_KILL_ALL: case CHEAT_TP_CREATURE: return false;
+#endif
+    default: return false;
+    }
+}
+
 int NetServer_MeleeTargets(const NetServer *s, uint8_t viewLag, Vector3 eye, float yaw, const WeaponDef *def, uint16_t *ids, int max)
 {
 #if TOWER_GVEX
@@ -110,13 +170,22 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
     Arsenal_Init(&cl->arsenal);                                                       // hands only: a player starts with nothing else
     NetVitals_Init(&cl->vit, VitalsConfig_Get());                                      // standing, at full health
+    cl->cheat = 0;
     cl->welcomed = true;
     NetMsg m; memset(&m, 0, sizeof m);
     m.kind = NET_MSG_WELCOME;
     m.u.welcome.version = NET_PROTOCOL_VERSION; m.u.welcome.tickRate = NET_TICK_RATE; m.u.welcome.playerId = cl->id; m.u.welcome.maxPlayers = NET_MAX_PLAYERS;
     m.u.welcome.floorSeed = s->floorSeed; m.u.welcome.floorNumber = s->floorNumber; m.u.welcome.serverTick = s->tick;
     m.u.welcome.spawnX = s->map.startX; m.u.welcome.spawnZ = s->map.startZ;
+    m.u.welcome.cheats = s->cheats ? 1 : 0;
     Send(&cl->tp, &m, true);
+}
+
+static void OnCheat(NetServer *s, NetServerClient *cl, const NetCheat *c)
+{
+    if (!cl->welcomed) { ++cl->badPackets; return; }
+    if (!s->cheats) { ++s->cheatsRefused; return; }
+    NetServer_Cheat(s, (int)(cl - s->c), (CheatOp)c->op);
 }
 
 static void OnInput(NetServer *s, NetServerClient *cl, const NetInputMsg *in)
@@ -152,6 +221,7 @@ static void Drain(NetServer *s, int slot, double nowMs)
         if (n < 0 || !NetProto_Decode(buf, (size_t)n, &m)) { ++cl->badPackets; continue; }
         cl->lastHeardMs = nowMs;
         if (m.kind == NET_MSG_HELLO) OnHello(s, cl, &m.u.hello);
+        else if (m.kind == NET_MSG_CHEAT) OnCheat(s, cl, &m.u.cheat);
         else if (m.kind == NET_MSG_DISCONNECT) { if (cl->tp.close) cl->tp.close(cl->tp.self); cl->used = false; }
         else ++cl->badPackets;                                                                    // a datagram kind on the reliable channel
     }
@@ -210,6 +280,7 @@ static int StepCreatures(NetServer *s, NetMonster *out)
         if (hits[k].target >= NET_MAX_PLAYERS) continue;
         NetServerClient *cl = &s->c[hits[k].target];
         if (!cl->used || !cl->welcomed || !cl->started) continue;
+        if (cl->cheat & NET_CHEAT_GOD) continue;                                       // god mode: the blow does nothing
         const NetVitalStatus before = (NetVitalStatus)cl->vit.status;
         if (!NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage)) continue;
         if (before != NETV_ALIVE) continue;                                            // a downed player takes the blow that ends them where they lie
@@ -307,7 +378,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
         }
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
         cl->buttons = cmd.buttons;
-        NetSim_Step(&cl->player, &cmd, &s->map);
+        NetSim_StepWith(&cl->player, &cmd, &s->map, cl->cheat);                             // under the cheats that are on for this player (none unless the server allows them)
         RunGear(s, cl, &cmd);
         RunHands(s, cl, &cmd);
     }
@@ -339,6 +410,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             o->hp = NetVitals_Hp255(&cl->vit, vc); o->extra = NetVitals_Extra255(&cl->vit, vc); o->status = cl->vit.status;
             o->bleed = NetVitals_Bleed255(&cl->vit, vc); o->heal = NetVitals_Heal255(&cl->vit, vc);
             NetGear_Wire(&cl->arsenal, o);
+            o->cheat = cl->cheat;
             m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {

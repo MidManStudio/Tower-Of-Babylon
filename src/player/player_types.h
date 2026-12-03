@@ -53,6 +53,7 @@ typedef struct {
     float adsFov;             // field of view in degrees at full ADS; 0 = the weapon does not zoom
     float adsSecs;            // seconds from the hip to full ADS; 0 = the default
     float adsMoveMul;         // share of the walking speed left at full ADS; 0 = no slowing
+    float speedMul;           // multiplies the walking and sprinting speed; 0 = 1 (the cheat panel's double speed, docs/cheats.md)
 
     // Leaning is automatic, at the corner of a wall: facing a wall that is close, with an opening off to one side that a lean would
     // let the eye see into, the player leans toward the opening (the eye moves sideways and the view tilts). There is no button.

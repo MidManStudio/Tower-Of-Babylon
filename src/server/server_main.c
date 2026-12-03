@@ -5,7 +5,7 @@
 // The dedicated server: one floor, up to four players, over UDP. Built only on purpose (scripts/build_server.sh defines
 // TOWER_SERVER_MAIN), because mray and the Android build compile every .c file and the game has a main() of its own.
 //   ./tower_server [--port 7777] [--seed 12345] [--floor 1] [--max-seconds 0] [--loss 0] [--quiet]
-//                  [--name tower] [--discovery-port 7778] [--no-discovery] [--transport udp|quic]
+//                  [--name tower] [--discovery-port 7778] [--no-discovery] [--transport udp|quic] [--cheats]
 // --transport: plain UDP, or mid-net's QUIC (net/net_mid.h; only in a build that linked it, and then the default). --loss applies to plain UDP only.
 // By default it also answers "who is hosting?" on UDP port 7778 (net/net_discovery.h), so players on the same network find it without typing
 // an address, and it prints the addresses it can be reached at.
@@ -43,12 +43,13 @@ int main(int argc, char **argv)
     GameConfig_LoadBaked();                  // and the weapon numbers the players' hands use (weapons.mdix), both baked into the build: no file needed on a server
     unsigned port = 7777, seed = 12345, discPort = NET_DISC_PORT;
     const char *lobbyName = "tower";
-    int floorNumber = 1, quiet = 0, discovery = 1, useQuic = -1;
+    int floorNumber = 1, quiet = 0, discovery = 1, useQuic = -1, cheats = 0;
     double maxSeconds = 0.0, lossPercent = 0.0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--port") && i + 1 < argc) port = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--floor") && i + 1 < argc) floorNumber = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--cheats")) cheats = 1;
         else if (!strcmp(argv[i], "--max-seconds") && i + 1 < argc) maxSeconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--loss") && i + 1 < argc) lossPercent = atof(argv[++i]);
         else if (!strcmp(argv[i], "--quiet")) quiet = 1;
@@ -71,6 +72,7 @@ int main(int argc, char **argv)
     signal(SIGTERM, OnSignal);
     NetHostConfig cfg;
     NetHostConfig_Default(&cfg);
+    cfg.cheats = cheats != 0;
     cfg.seed = seed; cfg.floorNumber = floorNumber; cfg.name = lobbyName; cfg.port = (uint16_t)port; cfg.anyPortIfBusy = false;
     cfg.transport = useQuic ? NET_TRANSPORT_QUIC : NET_TRANSPORT_UDP;
     cfg.discoveryPort = (uint16_t)discPort; cfg.discovery = discovery != 0;

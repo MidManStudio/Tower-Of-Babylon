@@ -13,7 +13,7 @@
 // replaced by the next, and the client repeats its last few commands in every Input so that a lost one is rarely missed) and a reliable,
 // ordered channel (Hello, Welcome, Disconnect). Every packet starts with 'T' 'B' and a kind byte. Decoding checks everything (lengths,
 // counts, finite numbers, known flag bits, leftover bytes) and refuses what is wrong; nothing a stranger sends can run off a buffer.
-#define NET_PROTOCOL_VERSION 7             // 7: the owner state says which weapons the player holds (w0, w1, cur, mag, cond), the snapshot lists the items lying on the floor near the player (NetItem), and the DROP button; 6: the owner state carries the player's health, extra health, status (standing, downed, audience) and the two timers, and the remote flags say who is downed or in the audience (docs/vitals.md); 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
+#define NET_PROTOCOL_VERSION 8             // 8: the cheat panel (docs/cheats.md): the Welcome says whether the server allows cheats, the owner state carries the cheat flags, and a client can send a cheat; 7: the owner state says which weapons the player holds (w0, w1, cur, mag, cond), the snapshot lists the items lying on the floor near the player (NetItem), and the DROP button; 6: the owner state carries the player's health, extra health, status (standing, downed, audience) and the two timers, and the remote flags say who is downed or in the audience (docs/vitals.md); 5: snapshots carry the creatures of the server's world (nMonster and the NetMonster list, 19 bytes each); 4: every connection goes through mid-net's driver (net_driver.h), a different wire format that a build of version 3 cannot speak (it shows in the lobby as another version, and is refused with VERSION); 3: every command says how far behind the server the player saw the others (viewLag, for lag compensation); 2: the buttons are 16 bits and the owner's state carries a dive
 #define NET_TICK_RATE        30
 #define NET_TICK_SECS        (1.0f / 30.0f)
 #define NET_MAX_PLAYERS      4
@@ -52,7 +52,9 @@ typedef struct {
     uint8_t bleed, heal;                     // downed: the bleed-out time left, and the healing a teammate has done, each 0 to 255 for 0 to its full time
     uint8_t w0, w1, cur;                     // the weapons held (WeaponId, 0 for none: the hands are always held) and the one in hand (0: the hands)
     uint8_t mag, cond;                       // the rounds in the magazine of the gun in hand; the condition of the melee weapon in hand, 255 for new (docs/gvex_session.md, S3b)
+    uint8_t cheat;                           // the cheats that are on for this player (NET_CHEAT_*); 0 unless the server allows cheats (docs/cheats.md)
 } NetOwnerState;
+enum { NET_CHEAT_GOD = 1, NET_CHEAT_INF_AMMO = 2, NET_CHEAT_INF_STAMINA = 4, NET_CHEAT_FAST = 8, NET_CHEAT_ALL = 15 };
 #define NET_GEAR_MAX_ID 4                    // a weapon id above this is refused (WEAPON_RIFLE; net_server.c checks it against weapons.h)
 #define NET_STATUS_MAX 2                     // a status byte above this is refused
 
@@ -87,7 +89,11 @@ typedef struct {
     uint8_t version, tickRate, playerId, maxPlayers;
     uint32_t floorSeed; int32_t floorNumber; uint32_t serverTick;
     float spawnX, spawnZ;
+    uint8_t cheats;                         // 1: this server allows the cheat panel's cheats (a game made for testing), 0: it ignores them
 } NetWelcome;
+// A cheat a client asks for (docs/cheats.md): the op is a CheatOp (net_cheat.h; 1 to NET_CHEAT_OPS), the argument is not used yet. A server that does not allow cheats ignores it.
+typedef struct { uint8_t op; int32_t arg; } NetCheat;
+#define NET_CHEAT_OPS 15
 typedef struct {
     uint32_t tick;                          // the tick of cmds[0]
     uint32_t ackServerTick;                 // the newest snapshot the client has seen
@@ -108,10 +114,10 @@ typedef struct {
 } NetSnapshot;
 typedef struct { uint8_t reason; } NetDisconnect;
 
-typedef enum { NET_MSG_NONE = 0, NET_MSG_INPUT, NET_MSG_SNAPSHOT, NET_MSG_HELLO, NET_MSG_WELCOME, NET_MSG_DISCONNECT } NetMsgKind;
+typedef enum { NET_MSG_NONE = 0, NET_MSG_INPUT, NET_MSG_SNAPSHOT, NET_MSG_HELLO, NET_MSG_WELCOME, NET_MSG_DISCONNECT, NET_MSG_CHEAT } NetMsgKind;
 typedef struct {
     NetMsgKind kind;
-    union { NetHello hello; NetWelcome welcome; NetInputMsg input; NetSnapshot snap; NetDisconnect disc; } u;
+    union { NetHello hello; NetWelcome welcome; NetInputMsg input; NetSnapshot snap; NetDisconnect disc; NetCheat cheat; } u;
 } NetMsg;
 
 // Writes the message into buf; returns its length, or 0 when it does not fit or is not valid to send.

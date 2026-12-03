@@ -45,6 +45,7 @@ bool NetHost_Open(NetHost *h, const NetHostConfig *cfg, double nowMs)
     snprintf(h->name, sizeof h->name, "%s", cfg->name && NetDisc_NameOk(cfg->name) ? cfg->name : "TOWER");
 
     NetServer_Init(&h->server, cfg->seed, cfg->floorNumber);
+    h->server.cheats = cfg->cheats;
     if (!Listen(h, cfg->port)) {
         if (!(cfg->anyPortIfBusy && cfg->port != 0 && Listen(h, 0))) {
             snprintf(h->error, sizeof h->error, "cannot listen on UDP port %u (is another server using it?)", (unsigned)cfg->port);

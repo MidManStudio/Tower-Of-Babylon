@@ -22,6 +22,14 @@ void NetSim_Step(PlayerController *p, const NetCmd *cmd, const FloorMap *map)
     if (cmd->buttons & NET_BTN_JUMP) PlayerTryJump(p);
 }
 
+void NetSim_StepWith(PlayerController *p, const NetCmd *cmd, const FloorMap *map, uint8_t cheats)
+{
+    p->speedMul = (cheats & NET_CHEAT_FAST) ? 2.0f : 0.0f;                   // 0 is the ordinary speed
+    if (cheats & NET_CHEAT_INF_STAMINA) { p->stamina = PLAYER_STAMINA_MAX; p->staminaDelay = 0.0f; p->exhausted = false; }
+    NetSim_Step(p, cmd, map);
+    if (cheats & NET_CHEAT_INF_STAMINA) { p->stamina = PLAYER_STAMINA_MAX; p->staminaDelay = 0.0f; p->exhausted = false; }
+}
+
 void NetSim_Capture(const PlayerController *p, NetOwnerState *o)
 {
     o->px = p->position.x; o->py = p->position.y; o->pz = p->position.z; o->velY = p->velocityY;

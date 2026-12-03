@@ -51,6 +51,7 @@
 #include "lobby/lobby_ui.h"
 #include "lobby/lobby_net.h"
 #include "lobby/session_ui.h"
+#include "hud/cheat_panel.h"
 #include "lobby/play_hands.h"
 #include "lobby/play_ui.h"
 #include "security/tower_gindema.h"
@@ -315,6 +316,7 @@ static void NetWalkFrame(void)
     if (!g_walkBegun) {                                   // the first frame of the walk: the lights of the session's floor
         PlayUI_Begin(&g_session);
         PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
+        CheatPanel_Reset();                               // and the cheat panel starts shut
         g_netLightingDirty = true;
         g_walkBegun = true;
     }
@@ -332,6 +334,7 @@ static void NetWalkFrame(void)
         ictx.swapAvailable = Arsenal_OwnedCount(&g_hands.arsenal) > 1;                                  // more than one weapon held: SWAP exists
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
+    if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
@@ -346,7 +349,11 @@ static void NetWalkFrame(void)
 
     bool leave = false;
     Vector2 tap = { 0 };
-    if (Input_NewTap(&tap) && UiRect_Contains(SessionUI_Leave(), tap.x, tap.y)) leave = true;
+    if (Input_NewTap(&tap)) {
+        int cheatOp = 0;
+        if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); }    // the cheat panel (docs/cheats.md)
+        else if (UiRect_Contains(SessionUI_Leave(), tap.x, tap.y)) leave = true;
+    }
     if (in.inventoryToggle) { if (g_leaveArmed > 0.0f) leave = true; else g_leaveArmed = 3.0f; }     // Tab twice (nothing else uses it here)
     if (g_leaveArmed > 0.0f) g_leaveArmed -= dt;
 

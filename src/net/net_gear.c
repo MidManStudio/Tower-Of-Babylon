@@ -35,6 +35,21 @@ NetGearResult NetGear_Pickup(Arsenal *a, PickupPool *pool, const FloorMap *map, 
     return swapped ? NETGEAR_SWAPPED : NETGEAR_TOOK;
 }
 
+bool NetGear_Grant(Arsenal *a, WeaponId w)
+{
+    if (w == WEAPON_HANDS || (int)w >= WEAPON_COUNT) return false;
+    if (!Arsenal_IsEquipped(a, w) && !Arsenal_Give(a, w)) {
+        const WeaponId out = a->current != WEAPON_HANDS ? a->current : FirstHeld(a);
+        if (out == WEAPON_HANDS || !Arsenal_Replace(a, w, out)) return false;
+        Arsenal_TakeMag(a, out); a->wear[out] = 0;
+    }
+    const WeaponDef *d = Weapon_Def(w);
+    if (d->kind == WEAPON_KIND_GUN) Arsenal_Fill(a, w, d->pickupAmmo);
+    a->wear[w] = 0;
+    Arsenal_Equip(a, w);                                                            // into the hand (nothing if it is there already)
+    return true;
+}
+
 bool NetGear_Drop(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos, float yaw)
 {
     const WeaponId w = a->current;

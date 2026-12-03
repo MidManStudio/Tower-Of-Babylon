@@ -564,6 +564,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
     // Target speed: walking or sprinting, slower the more tired the player is (smoothly, from STAMINA_FRESH down to zero).
     const float fatigue = PlayerFatigue(player);
     float topSpeed = (player->sprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED) * fatigue;
+    if (player->speedMul > 0.0f) topSpeed *= player->speedMul;
     if (player->adsMoveMul > 0.0f) topSpeed *= 1.0f + (player->adsMoveMul - 1.0f) * PlayerAimAmount(player);   // aimed down sights: slower
     topSpeed *= 1.0f + ((player->sprinting ? PLAYER_LEAN_SPRINT_MOVE_MUL : PLAYER_LEAN_MOVE_MUL) - 1.0f) * fabsf(player->leanBlend);   // and leaning
     Vector3 want = { 0.0f, 0.0f, 0.0f };

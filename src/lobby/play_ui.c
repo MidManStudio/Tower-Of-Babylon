@@ -11,6 +11,7 @@
 #include "../dungeon/staircase.h"
 #include "../enemies/enemy_plan.h"
 #include "../gvex/gvex_world.h"
+#include "../hud/cheat_panel.h"
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_vitals.h"
@@ -261,4 +262,5 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         HudControls_Draw(&hv);
     }
 #endif
+    if (c->cheats) CheatPanel_Draw(c->cheatFlags);                                                   // over everything: the cheat panel, when the server allows cheats (docs/cheats.md)
 }

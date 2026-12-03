@@ -43,9 +43,10 @@ static GvexRecord g_hist[4096][GVEX_MAX_CREATURES];       // what the server's w
 static int g_histN[4096];
 
 static int g_sprint[2];                                    // set by the test: the client holds forward and sprint (what the player's fingers would do)
-typedef struct { int on, pl, id, towards; float dx, dz, dist; } KeepSpec;
+typedef struct { int on, pl, id, towards; float dx, dz, dist; int noRefill; } KeepSpec;
 static KeepSpec g_keep;                                    // see Run: the fists tests keep a player standing at a set distance from a creature
 static uint16_t g_press[2];                                // set by the test: buttons pressed once (USE, SWAP, DROP): sent in the next command and then cleared
+static int g_cheatsOn;                                     // set by the test before World(): the server allows the cheat panel's cheats (and says so in its Welcome)
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
@@ -68,6 +69,7 @@ static void World(float latency, float jitter, float loss)
     memset(g_yaw, 0, sizeof g_yaw);
     memset(&g_keep, 0, sizeof g_keep);
     NetServer_Init(&g_srv, SEED, FLOOR);
+    g_srv.cheats = g_cheatsOn != 0;
     for (int k = 0; k < 2; ++k) {
         NetLoopback_Init(&g_lb[k], 31u + (uint32_t)k);
         NetLinkCfg cfg = { latency, jitter, loss, 0.0f };
@@ -140,11 +142,13 @@ static void Keep(void)
     GvexRecord c;
     if (!RecOf(g_keep.id, &c)) return;
     Stand(g_keep.pl, &c, g_keep.dx, g_keep.dz, g_keep.dist, g_keep.towards);
+    if (g_keep.noRefill) return;                                               // (the cheat tests want the player hurt)
     NetVitals *v = &g_srv.c[g_keep.pl].vit;
     v->hp = VitalsConfig_Get()->maxHealth; v->status = NETV_ALIVE; v->extra = VitalsConfig_Get()->maxExtra;
 }
 static void KillAll(void) { for (int i = 0; i < NET_MAX_MONSTERS; ++i) GvexWorld_Damage(g_srv.gvex, i, 100000.0f); }
-#define KEEP(pl, id, dx, dz, dist, towards) (g_keep = (KeepSpec){ 1, (pl), (id), (towards), (dx), (dz), (dist) })
+#define KEEP(pl, id, dx, dz, dist, towards) (g_keep = (KeepSpec){ 1, (pl), (id), (towards), (dx), (dz), (dist), 0 })
+#define KEEPPOS(pl, id, dx, dz, dist, towards) (g_keep = (KeepSpec){ 1, (pl), (id), (towards), (dx), (dz), (dist), 1 })
 
 static const GvexRecord *Hist(uint32_t tick, int id) { if (tick >= 4096) return NULL; for (int i = 0; i < g_histN[tick]; ++i) if (g_hist[tick][i].id == id) return &g_hist[tick][i]; return NULL; }
 static const NetMonsterView *View(const NetMonsterView *v, int n, int id) { for (int i = 0; i < n; ++i) if (v[i].id == id) return &v[i]; return NULL; }
@@ -748,6 +752,144 @@ int main(void)
         RecOf(id, &after);
         Check(after.health == c.maxHealth && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 7, "a pistol in hand, the fire button held for two seconds at a creature: nothing is hurt and no round is spent (guns shoot from slice S3c)");
         Check(g_cl[0].gear.cur == WEAPON_PISTOL && g_cl[0].gear.mag == 7, "(and the screen shows the pistol with its seven rounds)");
+        Finish();
+    }
+
+    printf("the cheat panel: refused when the server does not allow it, done when it does\n");
+    {
+        const VitalsConfig *vc = VitalsConfig_Get();
+        // not allowed (the default): the server ignores every request and says so in its Welcome
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        Check(!g_cl[0].cheats && !g_cl[1].cheats, "a server that does not allow cheats says so in its Welcome (the panel is not shown)");
+        NetClient_SendCheat(&g_cl[0], CHEAT_GOD); NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_RIFLE); Run(400.0);
+        Check(g_srv.cheatsRefused == 2 && g_srv.c[0].cheat == 0 && g_cl[0].cheatFlags == 0 && Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 0, "two requests sent anyway are counted and ignored: nothing is on, nothing is given");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_GOD) && g_srv.c[0].cheat == 0, "and calling the server's own function does nothing either");
+        Finish();
+
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        Check(g_cl[0].cheats && g_cl[1].cheats && g_cl[0].cheatFlags == 0, "a server that allows cheats says so in its Welcome, and nothing is on to begin with");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_NONE) && !NetServer_Cheat(&g_srv, 0, CHEAT_COUNT) && !NetServer_Cheat(&g_srv, -1, CHEAT_GOD) && !NetServer_Cheat(&g_srv, NET_MAX_PLAYERS, CHEAT_GOD) && !NetServer_Cheat(&g_srv, 3, CHEAT_GOD), "no cheat, one past the last, a slot that does not exist, and a slot nobody is in: nothing");
+
+        // the switches: toggled by a request, the state back on the player's own screen
+        NetClient_SendCheat(&g_cl[0], CHEAT_FAST); Run(300.0);
+        Check((g_srv.c[0].cheat & NET_CHEAT_FAST) && (g_cl[0].cheatFlags & NET_CHEAT_FAST) && g_srv.c[1].cheat == 0 && g_cl[1].cheatFlags == 0, "double speed is on for the player who asked, on the server and on their screen, and for nobody else");
+        NetClient_SendCheat(&g_cl[0], CHEAT_FAST); Run(300.0);
+        Check(g_srv.c[0].cheat == 0 && g_cl[0].cheatFlags == 0, "asked again it is off");
+        NetClient_SendCheat(&g_cl[0], CHEAT_GOD); NetClient_SendCheat(&g_cl[0], CHEAT_INF_AMMO); NetClient_SendCheat(&g_cl[0], CHEAT_INF_STAMINA); NetClient_SendCheat(&g_cl[0], CHEAT_FAST); Run(400.0);
+        Check(g_srv.c[0].cheat == NET_CHEAT_ALL && g_cl[0].cheatFlags == NET_CHEAT_ALL, "all four switches can be on together");
+        for (int i = 0; i < 4; ++i) NetClient_SendCheat(&g_cl[0], (uint8_t)(CHEAT_GOD + i));
+        Run(400.0);
+        Check(g_srv.c[0].cheat == 0, "and off together");
+        Finish();
+
+        // double speed: the distance covered is about twice, and the player's own screen does not run ahead of the server
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        const Vector3 home = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ home.x + 60.0f, home.y, home.z };
+        g_sprint[0] = 1; Run(500.0); g_sprint[0] = 0;
+        const float slow = hypotf(g_srv.c[0].player.position.x - home.x, g_srv.c[0].player.position.z - home.z);
+        NetClient_SendCheat(&g_cl[0], CHEAT_FAST); Run(300.0);
+        g_srv.c[0].player.position = home; g_srv.c[0].player.moveVel = (Vector3){ 0, 0, 0 }; Run(500.0);
+        const unsigned hard0 = g_cl[0].hardSnaps;
+        g_sprint[0] = 1; Run(500.0); g_sprint[0] = 0;
+        const float fast = hypotf(g_srv.c[0].player.position.x - home.x, g_srv.c[0].player.position.z - home.z);
+
+        Check(slow > 1.0f && fast > slow * 1.2f, "with double speed on, the first half second of a sprint covers over 1.2 times the distance (the speed builds up at the same rate, so the top speed is not yet reached: net_headless measures the steady ratio)");
+        Check(g_cl[0].hardSnaps == hard0 && hypotf(g_cl[0].player.position.x - g_srv.c[0].player.position.x, g_cl[0].player.position.z - g_srv.c[0].player.position.z) < 1.5f, "and the player's own screen kept up (no hard snap, within 1.5 m of the server)");
+        Finish();
+
+        // infinite stamina
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        g_srv.c[1].player.position = (Vector3){ g_srv.c[0].player.position.x + 60.0f, g_srv.c[0].player.position.y, g_srv.c[0].player.position.z };
+        NetClient_SendCheat(&g_cl[0], CHEAT_INF_STAMINA); Run(300.0);
+        for (int i = 0; i < 16; ++i) { g_sprint[0] = 1; Run(500.0); g_srv.c[0].player.position.x = g_srv.c[1].player.position.x - 60.0f; g_srv.c[0].player.position.z = g_srv.c[1].player.position.z; }   // eight seconds of sprinting, put back each half second
+        g_sprint[0] = 0;
+        Check(g_srv.c[0].player.stamina == PLAYER_STAMINA_MAX && !g_srv.c[0].player.exhausted && g_cl[0].player.stamina == PLAYER_STAMINA_MAX && !g_cl[0].player.exhausted, "infinite stamina: full and rested after eight seconds of sprinting, on the server and on the screen");
+        Finish();
+
+        // god mode: a creature's blows do nothing; switched off they do
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        int id = -1; float dx = 0.0f, dz = 0.0f;
+        Check(FindSide(&id, &dx, &dz, -1), "(set up: a creature with clear floor to one side was found)");
+        GvexRecord c; RecOf(id, &c);
+        NetClient_SendCheat(&g_cl[0], CHEAT_GOD); Run(300.0);
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        KEEPPOS(0, id, dx, dz, 1.2f, 1);
+        Run(5000.0);
+        Check(g_srv.c[0].vit.hp == vc->maxHealth && g_srv.c[0].vit.extra == 0.0f && g_srv.c[0].vit.status == NETV_ALIVE, "god mode: five seconds beside a ghoul that is swinging at the player cost nothing");
+        NetClient_SendCheat(&g_cl[0], CHEAT_GOD); Run(300.0);
+        Run(4000.0);
+        Check(g_srv.c[0].vit.hp < vc->maxHealth, "with it off, the same ghoul hurts");
+        Finish();
+
+        // health
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 70.0f);
+        NetClient_SendCheat(&g_cl[0], CHEAT_HEAL); Run(300.0);
+        Check(g_srv.c[0].vit.hp == vc->maxHealth && g_srv.c[0].vit.extra == vc->maxExtra && g_cl[0].vit.hp == 255 && g_cl[0].vit.extra == 255, "FULL HEAL: health and extra health to the top, and the screen knows");
+        NetVitals_Damage(&g_srv.c[0].vit, vc, vc->maxExtra);
+        NetClient_SendCheat(&g_cl[0], CHEAT_EXTRA); NetClient_SendCheat(&g_cl[0], CHEAT_EXTRA); Run(300.0);
+        Check(g_srv.c[0].vit.extra == vc->maxExtra, "+25 extra health, twice, from none: the 50 it can hold");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_EXTRA), "and a third does nothing (it is full)");
+        NetClient_SendCheat(&g_cl[0], CHEAT_DOWN); Run(300.0);
+        Check(g_srv.c[0].vit.status == NETV_DOWNED && g_cl[0].vit.status == 1, "GET DOWNED: downed (the extra health goes before it: it takes a big blow, and that is what the cheat is)");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_HEAL) && g_srv.c[0].vit.hp == 0.0f && !NetServer_Cheat(&g_srv, 0, CHEAT_DOWN), "a full heal does not bring a downed player up (that is REVIVE), and a downed player cannot be downed again");
+        NetClient_SendCheat(&g_cl[0], CHEAT_REVIVE); Run(300.0);
+        Check(g_srv.c[0].vit.status == NETV_ALIVE && g_srv.c[0].vit.hp >= vc->maxHealth * vc->reviveHealth - 0.5f && g_cl[0].vit.status == 0, "REVIVE ME: up again with the health of a teammate's revive");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_REVIVE), "and a revive of a standing player does nothing");
+        NetVitals_Damage(&g_srv.c[0].vit, vc, 1000.0f); NetVitals_Damage(&g_srv.c[0].vit, vc, 1.0f);
+        Check(g_srv.c[0].vit.status == NETV_AUDIENCE && NetServer_Cheat(&g_srv, 0, CHEAT_REVIVE) && g_srv.c[0].vit.status == NETV_ALIVE, "REVIVE ME also brings a player back from the audience");
+        Finish();
+
+        // weapons
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_PISTOL); Run(300.0);
+        Check(g_srv.c[0].arsenal.owned[WEAPON_PISTOL] && g_srv.c[0].arsenal.current == WEAPON_PISTOL && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == Weapon_Def(WEAPON_PISTOL)->pickupAmmo && g_cl[0].gear.cur == WEAPON_PISTOL, "GIVE PISTOL: in the hand, loaded, and the screen shows it");
+        NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_PIPE); NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_SHOTGUN); Run(400.0);
+        Check(Arsenal_EquippedCount(&g_srv.c[0].arsenal) == 2 && g_srv.c[0].arsenal.current == WEAPON_SHOTGUN && g_srv.c[0].arsenal.owned[WEAPON_SHOTGUN] && g_srv.c[0].arsenal.owned[WEAPON_PISTOL] && !g_srv.c[0].arsenal.owned[WEAPON_PIPE], "a third weapon replaces the one in hand (the pipe, given last: two at most), and nothing is dropped on the floor");
+        NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_RIFLE); Run(300.0);
+        Check(g_srv.c[0].arsenal.current == WEAPON_RIFLE && g_srv.c[0].arsenal.owned[WEAPON_PISTOL] && !g_srv.c[0].arsenal.owned[WEAPON_SHOTGUN] && g_srv.c[0].arsenal.mag[WEAPON_RIFLE] == Weapon_Def(WEAPON_RIFLE)->pickupAmmo, "GIVE RIFLE: the rifle in hand, loaded, in the shotgun's place, the pistol still held");
+        g_srv.c[0].arsenal.mag[WEAPON_RIFLE] = 1;
+        NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_RIFLE); Run(300.0);
+        Check(g_srv.c[0].arsenal.mag[WEAPON_RIFLE] == Weapon_Def(WEAPON_RIFLE)->pickupAmmo, "giving a weapon already held loads it again");
+        Finish();
+
+        // the world
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        const int stocked = PickupPool_Count(&g_srv.items);
+        PickupPool_Clear(&g_srv.items);
+        NetClient_SendCheat(&g_cl[0], CHEAT_RESTOCK); Run(300.0);
+        Check(stocked >= 2 && PickupPool_Count(&g_srv.items) == stocked, "RESTOCK WEAPONS: the floor's weapons are put back as they were laid");
+        const int creatures = GvexWorld_Count(g_srv.gvex);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        g_srv.c[0].player.position = (Vector3){ c.x + 30.0f, c.y, c.z + 30.0f };
+        const Vector3 farAway = g_srv.c[0].player.position;
+        Check(NetServer_Cheat(&g_srv, 0, CHEAT_TP_CREATURE), "(GO TO A GHOUL found a spot)");
+        GvexRecord now[GVEX_MAX_CREATURES]; const int nn = GvexWorld_Records(g_srv.gvex, now, GVEX_MAX_CREATURES);
+        float nearest = 1e9f; for (int i = 0; i < nn; ++i) { const float d = hypotf(now[i].x - g_srv.c[0].player.position.x, now[i].z - g_srv.c[0].player.position.z); if (d < nearest) nearest = d; }
+        Check(creatures > 0 && nearest > 1.9f && nearest < 2.6f && hypotf(g_srv.c[0].player.position.x - farAway.x, g_srv.c[0].player.position.z - farAway.z) > 5.0f, "GO TO A GHOUL: the player is put 2 m or so from the nearest ghoul (not inside it), from wherever they were");
+        Run(300.0);
+        Check(hypotf(g_cl[0].player.position.x - g_srv.c[0].player.position.x, g_cl[0].player.position.z - g_srv.c[0].player.position.z) < 4.0f, "and their own screen has followed them there");
+        NetClient_SendCheat(&g_cl[0], CHEAT_KILL_ALL); Run(400.0);
+        NetMonsterView va[NET_MAX_MONSTERS], vb[NET_MAX_MONSTERS];
+        Check(GvexWorld_Count(g_srv.gvex) == 0 && NetClient_MonsterViews(&g_cl[0], g_now, va, NET_MAX_MONSTERS) == 0 && NetClient_MonsterViews(&g_cl[1], g_now, vb, NET_MAX_MONSTERS) == 0, "KILL ALL GHOULS: none left on the server, and none on either screen");
+        Check(!NetServer_Cheat(&g_srv, 0, CHEAT_KILL_ALL) && !NetServer_Cheat(&g_srv, 0, CHEAT_TP_CREATURE), "and with none left, killing them or going to one does nothing");
+        g_cheatsOn = 0;
         Finish();
     }
 

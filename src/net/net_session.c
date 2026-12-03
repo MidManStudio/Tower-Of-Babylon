@@ -58,6 +58,7 @@ bool NetSession_Host(NetSession *s, int transport, const char *lobbyName, const 
     NetHostConfig cfg;
     NetHostConfig_Default(&cfg);
     cfg.transport = transport; cfg.seed = floorSeed; cfg.name = lobbyName;
+    cfg.cheats = TOWER_CHEATS != 0;                                                     // a game hosted from a phone while it is being tested allows the cheat panel (platform.h)
     if (!NetHost_Open(&s->host, &cfg, nowMs)) { Fail(s, NetSession_CanHost() ? "COULD NOT OPEN A PORT TO HOST ON" : "A BROWSER CANNOT HOST"); return false; }
     if (!Connect(s, transport, "127.0.0.1", s->host.port, character, nowMs)) { NetHost_Close(&s->host, 0); return false; }
     return true;

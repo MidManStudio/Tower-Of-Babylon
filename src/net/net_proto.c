@@ -59,6 +59,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     NetW_U8(w, o->flags);
     NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
     NetW_U8(w, o->w0); NetW_U8(w, o->w1); NetW_U8(w, o->cur); NetW_U8(w, o->mag); NetW_U8(w, o->cond);
+    NetW_U8(w, o->cheat);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -70,7 +71,8 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->flags = NetR_U8(r);                                                 // all eight flag bits mean something
     o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
     o->w0 = NetR_U8(r); o->w1 = NetR_U8(r); o->cur = NetR_U8(r); o->mag = NetR_U8(r); o->cond = NetR_U8(r);
-    return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID;
+    o->cheat = NetR_U8(r);
+    return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
 }
 
 static bool CharacterOk(const char *s, size_t n)                          // lowercase letters, digits and _ (a roster id), at most NET_CHARACTER_LEN - 1
@@ -97,7 +99,12 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         if (!isfinite(v->spawnX) || !isfinite(v->spawnZ)) return 0;
         NetW_U8(&w, 17); NetW_U8(&w, v->version); NetW_U8(&w, v->tickRate); NetW_U8(&w, v->playerId); NetW_U8(&w, v->maxPlayers);
         NetW_U32(&w, v->floorSeed); NetW_I32(&w, v->floorNumber); NetW_U32(&w, v->serverTick); NetW_F32(&w, v->spawnX); NetW_F32(&w, v->spawnZ);
+        NetW_U8(&w, v->cheats);
         break; }
+    case NET_MSG_CHEAT:
+        if (m->u.cheat.op < 1 || m->u.cheat.op > NET_CHEAT_OPS) return 0;
+        NetW_U8(&w, 19); NetW_U8(&w, m->u.cheat.op); NetW_I32(&w, m->u.cheat.arg);
+        break;
     case NET_MSG_DISCONNECT:
         NetW_U8(&w, 18); NetW_U8(&w, m->u.disc.reason);
         break;
@@ -157,9 +164,16 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         out->kind = NET_MSG_WELCOME;
         v->version = NetR_U8(&r); v->tickRate = NetR_U8(&r); v->playerId = NetR_U8(&r); v->maxPlayers = NetR_U8(&r);
         v->floorSeed = NetR_U32(&r); v->floorNumber = NetR_I32(&r); v->serverTick = NetR_U32(&r); v->spawnX = NetR_F32(&r); v->spawnZ = NetR_F32(&r);
+        v->cheats = NetR_U8(&r);
+        if (v->cheats > 1) return false;
         if (!isfinite(v->spawnX) || !isfinite(v->spawnZ)) return false;
         if (v->tickRate < 1 || v->maxPlayers < 1 || v->maxPlayers > NET_MAX_PLAYERS || v->playerId >= v->maxPlayers) return false;
         break; }
+    case 19:
+        out->kind = NET_MSG_CHEAT;
+        out->u.cheat.op = NetR_U8(&r); out->u.cheat.arg = NetR_I32(&r);
+        if (out->u.cheat.op < 1 || out->u.cheat.op > NET_CHEAT_OPS) return false;
+        break;
     case 18:
         out->kind = NET_MSG_DISCONNECT;
         out->u.disc.reason = NetR_U8(&r);

@@ -13,7 +13,11 @@
 // client could not know got in the way. It is the same movement the single-player game uses (PlayerStep and the jump and slide rules).
 // The rules now live in GameSim (src/sim/game_sim.h, docs/sim.md), for one player; when it takes several players it replaces this.
 void NetSim_Spawn(PlayerController *p, float x, float z);
-void NetSim_Step(PlayerController *p, const NetCmd *cmd, const FloorMap *map);      // one fixed step of NET_TICK_SECS
+void NetSim_Step(PlayerController *p, const NetCmd *cmd, const FloorMap *map);
+// The same step under the cheats that are on for the player (NET_CHEAT_*; docs/cheats.md): FAST doubles the walking and sprinting speed, INF_STAMINA keeps the stamina
+// full and the player rested before and after the step. Both ends call this (the server for the player, the client to predict and to replay), with the flags the server
+// last said, so a cheat never makes the screen run ahead of the server. With no flags it is NetSim_Step.
+void NetSim_StepWith(PlayerController *p, const NetCmd *cmd, const FloorMap *map, uint8_t cheats);      // one fixed step of NET_TICK_SECS
 
 void  NetSim_Capture(const PlayerController *p, NetOwnerState *out);                // the movement state, for the owner
 void  NetSim_Apply(PlayerController *p, const NetOwnerState *s);                    // put it back (the view-only parts of the player are left as they are)

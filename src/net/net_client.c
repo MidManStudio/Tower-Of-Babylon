@@ -42,6 +42,7 @@ static void OnWelcome(NetClient *c, const NetWelcome *w, double nowMs)
 {
     if (c->state != NETC_HELLO) return;
     if (w->version != NET_PROTOCOL_VERSION || w->tickRate != NET_TICK_RATE) { c->state = NETC_CLOSED; c->closedReason = NET_DISC_VERSION; return; }
+    c->cheats = w->cheats != 0;
     c->id = w->playerId; c->maxPlayers = w->maxPlayers; c->floorSeed = w->floorSeed; c->floorNumber = w->floorNumber;
     GenerateFloorMap(&c->map, w->floorNumber, w->floorSeed);
     NetSim_Spawn(&c->player, w->spawnX, w->spawnZ);
@@ -102,7 +103,7 @@ static void Reconcile(NetClient *c, const NetSnapshot *s)
     for (uint32_t t = T + 1; t < c->tick; ++t) {
         const int i = (int)(t % NET_HISTORY);
         if (!c->hist[i].valid || c->hist[i].tick != t) break;
-        NetSim_Step(&st, &c->hist[i].cmd, &c->map);
+        NetSim_StepWith(&st, &c->hist[i].cmd, &c->map, c->cheatFlags);
         c->hist[i].state = st;
     }
     const Vector3 before = c->player.position;
@@ -144,6 +145,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
         if (m.u.snap.started && m.u.snap.serverTick >= c->vitTick) {                   // the newest word on the player's own health
             c->vitTick = m.u.snap.serverTick;
             c->vit = (NetClientVitals){ m.u.snap.owner.hp, m.u.snap.owner.extra, m.u.snap.owner.status, m.u.snap.owner.bleed, m.u.snap.owner.heal };
+            c->cheatFlags = m.u.snap.owner.cheat;
             c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond };
         }
         Reconcile(c, &m.u.snap);
@@ -166,7 +168,7 @@ static void RunTick(NetClient *c, NetCmd cmd)
     cmd = NetVitals_Allow(cmd, c->vit.status);                                  // a downed player crawls and presses nothing, as the server will have it
     const int i = (int)(c->tick % NET_HISTORY);
     c->prevPos = c->player.position;
-    NetSim_Step(&c->player, &cmd, &c->map);
+    NetSim_StepWith(&c->player, &cmd, &c->map, c->cheatFlags);
     c->hist[i].cmd = cmd; c->hist[i].state = c->player; c->hist[i].tick = c->tick; c->hist[i].valid = true;
     c->errOffset.x *= NET_SMOOTH_KEEP; c->errOffset.y *= NET_SMOOTH_KEEP; c->errOffset.z *= NET_SMOOTH_KEEP;
 
@@ -201,6 +203,15 @@ int NetClient_Update(NetClient *c, double nowMs, NetCmdFn fn, void *user)
         ++ran;
     }
     return ran;
+}
+
+bool NetClient_SendCheat(NetClient *c, uint8_t op)
+{
+    if (c->state != NETC_PLAYING) return false;
+    NetMsg m; memset(&m, 0, sizeof m);
+    m.kind = NET_MSG_CHEAT; m.u.cheat.op = op;
+    Send(c, &m, true);
+    return true;
 }
 
 void NetClient_Leave(NetClient *c)
