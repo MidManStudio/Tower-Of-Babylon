@@ -146,7 +146,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
             c->vitTick = m.u.snap.serverTick;
             c->vit = (NetClientVitals){ m.u.snap.owner.hp, m.u.snap.owner.extra, m.u.snap.owner.status, m.u.snap.owner.bleed, m.u.snap.owner.heal };
             c->cheatFlags = m.u.snap.owner.cheat;
-            c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond };
+            c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond, m.u.snap.owner.ammo };
         }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);

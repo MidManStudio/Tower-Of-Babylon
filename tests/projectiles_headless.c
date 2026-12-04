@@ -7,7 +7,7 @@
 // muzzle against a wall, pellets). Drawing goes through stubs that collect the quads.
 // Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DPROJECTILES_HEADLESS_TEST -Isrc -Iraylib/src tests/projectiles_headless.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/weapons/gunfire.c src/weapons/weapons.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c -lm -o projectiles_headless
+//   cc -O2 -std=c99 -DPROJECTILES_HEADLESS_TEST -Isrc -Iraylib/src tests/projectiles_headless.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/weapons/weapons.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c -lm -o projectiles_headless
 // Run:
 //   ./projectiles_headless
 #ifdef PROJECTILES_HEADLESS_TEST
@@ -363,6 +363,35 @@ int main(void)
         Check(Near(xAtWall, 18.0f, 0.05f), "the shot converges on the crosshair: it arrives at the wall on the view line, not 17 cm to the side of it");
         Check(Impacts_Active() == 1, "and sparks the wall");
 
+        // The plan is the shot: one seed throws the same pellets whether they are flown (the single-player game) or only planned (the server of a session, net_shoot.h).
+        {
+            InitProjectilesSystem();
+            uint32_t r1 = 777, r2 = 777; ShotPlan plan;
+            const int np = Gunfire_Plan(shotgun, &aim, &g_map, 4.5f, &r1, &plan);
+            const int nf = Gunfire_Shoot(shotgun, &aim, &g_map, 4.5f, &r2);
+            int same = np == 8 && nf == 8 && plan.n == 8 && r1 == r2;
+            int k = 0; float worst = 0.0f;
+            for (int i = 0; i < MAX_PROJECTILES && same; ++i) {
+                const Projectile *pr = Projectiles_Get(i);
+                if (!pr->alive) continue;
+                const Vector3 v = { pr->vx, pr->vy, pr->vz };
+                const float sp = Len(v);
+                if (k >= plan.n || sp < 1e-3f) { same = 0; break; }
+                const Vector3 d = { v.x / sp, v.y / sp, v.z / sp };
+                float e = fabsf(d.x - plan.dir[k].x) + fabsf(d.y - plan.dir[k].y) + fabsf(d.z - plan.dir[k].z) + fabsf(sp - plan.speed[k]) * 0.001f
+                        + fabsf(pr->x - plan.origin.x) + fabsf(pr->y - plan.origin.y) + fabsf(pr->z - plan.origin.z);
+                if (e > worst) worst = e;
+                ++k;
+            }
+            Check(same && k == 8 && worst < 1e-3f, "Gunfire_Plan and Gunfire_Shoot throw the same pellets from the same seed: origin, directions, speeds, and the seed is used up alike");
+            uint32_t r3 = 777; ShotPlan again;
+            Gunfire_Plan(shotgun, &aim, &g_map, 4.5f, &r3, &again);
+            Check(again.n == 8 && memcmp(again.dir, plan.dir, sizeof(Vector3) * 8) == 0, "(and the same seed plans the same pellets again)");
+            uint32_t r4 = 778; ShotPlan other;
+            Gunfire_Plan(shotgun, &aim, &g_map, 4.5f, &r4, &other);
+            Check(memcmp(other.dir, plan.dir, sizeof(Vector3) * 8) != 0, "a different seed plans different pellets");
+            Check(Projectiles_Active() == 8, "(planning flew nothing: only the one Gunfire_Shoot put pellets in the pool)");
+        }
         InitProjectilesSystem();
         Check(Gunfire_Shoot(shotgun, &aim, &g_map, 4.5f, &rng) == 8 && Projectiles_Active() == 8, "the shotgun fires 8 pellets");
         // The centre of the spread is the line from the muzzle to the crosshair point 19 m away (the wall), not straight ahead.

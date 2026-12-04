@@ -33,8 +33,8 @@ typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float y
 // What the server last said about the player's own health (NetOwnerState; docs/vitals.md): each 0 to 255, and the status (0 standing, 1 downed, 2 audience).
 // Both the screen (the extra health bar, the downed and audience overlays) and the prediction (a downed player crawls: NetVitals_Allow) read it.
 typedef struct { uint8_t hp, extra, status, bleed, heal; } NetClientVitals;
-// And the weapons the server says the player holds (NetOwnerState: w0, w1, cur, mag, cond; docs/items.md): the viewmodel and the weapon readout show them.
-typedef struct { uint8_t w0, w1, cur, mag, cond; } NetClientGear;
+// And the weapons the server says the player holds (NetOwnerState: w0, w1, cur, mag, cond, ammo; docs/items.md): the viewmodel and the weapon readout show them.
+typedef struct { uint8_t w0, w1, cur, mag, cond, ammo; } NetClientGear;     // ammo: the bag of the kind the gun in hand uses
 
 typedef struct {
     NetTransport    tp;

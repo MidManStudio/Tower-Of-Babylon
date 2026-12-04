@@ -233,6 +233,7 @@ void InitPlayerController(PlayerController *player, float startX, float startZ) 
     player->velocityY = 0.0f;
     player->radius = 0.35f;
     player->height = 1.8f;
+    player->speedMul = 0.0f;                  // the ordinary speed: a controller that is started again is not left at the cheat panel's double (and one on the stack is not garbage)
     player->isGrounded = true;
     player->eyeY = 0.0f;
     player->fireCooldown = 0.0f;

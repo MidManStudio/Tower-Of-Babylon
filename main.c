@@ -332,6 +332,7 @@ static void NetWalkFrame(void)
         uint8_t downedId;
         ictx.useAvailable = NetClient_ItemInReach(&g_session.client, PICKUP_REACH, NULL) || NetClient_NearestDowned(&g_session.client, GetTime() * 1000.0, VitalsConfig_Get()->reviveRange, &downedId);
         ictx.swapAvailable = Arsenal_OwnedCount(&g_hands.arsenal) > 1;                                  // more than one weapon held: SWAP exists
+        ictx.reloadAvailable = g_session.client.vit.status == NETV_ALIVE && Arsenal_CanReload(&g_hands.arsenal);   // the gun in hand has room in its magazine and rounds in the bag: RELOAD exists
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
@@ -339,8 +340,16 @@ static void NetWalkFrame(void)
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
     const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
-    PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond);   // what the server says is held
-    if (PlayHands_Update(&g_hands, dt, in.fire, standing)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
+    PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond, g_session.client.gear.ammo);   // what the server says is held
+    {   // the player's own hands and guns: shown at once; the server judges the blow and the shot (net_server.c, RunHands)
+        ArsenalEvents hev;
+        if (PlayHands_Update(&g_hands, dt, in.fire, in.reload, standing, &hev)) AudioEvents_Melee(false);
+        if (hev.shot && hev.def) AudioEvents_Shot((int)hev.def->id);
+        if (hev.dryFire) AudioEvents_DryFire();
+        if (hev.reloadStart) AudioEvents_Reload(0);
+        if (hev.reloadRound) AudioEvents_Reload(1);
+        if (hev.reloadDone && hev.def) AudioEvents_Reload(hev.def->reloadPerRound ? 3 : 2);
+    }
     {
         static bool prevFire = false;                                                          // the audience: a tap of fire watches the next player
         if (g_session.client.vit.status == NETV_AUDIENCE && in.fire && !prevFire) NetPlay_SpectateNext(&g_netPlay, &g_session.client);

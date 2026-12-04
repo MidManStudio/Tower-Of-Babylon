@@ -49,8 +49,10 @@ typedef struct { Pickup p[MAX_PICKUPS]; uint32_t rng; int flashlightSecs; } Pick
 
 void PickupPool_Clear(PickupPool *pool);
 // Scatters a floor's pickups as Pickups_SpawnForFloor does (the same placement rules, the same way every time for the same floor). weaponsOnly keeps only the
-// pipe, pistol, shotgun and rifle, one of each that single play would have handed out by that floor (the pipe and pistol, the shotgun from floor 2, the rifle from 3); owned is ignored. A session's floor holds those until the inventory comes (the rest are ammo, medkits, stims, flashlight and batteries).
-void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumber, unsigned owned, bool weaponsOnly);
+// pipe, pistol, shotgun and rifle, one of each that single play would have handed out by that floor (the pipe and pistol, the shotgun from floor 2, the rifle from 3); owned is ignored. PICKUPS_WEAPONS_AND_AMMO adds two boxes of the ammo of each gun that floor holds (two of pistol ammo, two of shells from floor 2, two of rifle rounds from floor 3: S3c). A session's floor holds those until the inventory comes (the rest are medkits, stims, flashlight and batteries).
+// mode is what weaponsOnly was: PICKUPS_ALL, PICKUPS_WEAPONS, PICKUPS_WEAPONS_AND_AMMO.
+enum { PICKUPS_ALL = 0, PICKUPS_WEAPONS = 1, PICKUPS_WEAPONS_AND_AMMO = 2 };     // what a pool is filled with (the last two are a session floor's: false and true of the old flag are 0 and 1)
+void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumber, unsigned owned, int mode);
 int  PickupPool_Count(const PickupPool *pool);
 const Pickup *PickupPool_Get(const PickupPool *pool, int i);
 void PickupPool_Update(PickupPool *pool, float dt);

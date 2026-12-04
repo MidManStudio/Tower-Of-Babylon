@@ -13,5 +13,8 @@ void ProjectileConfig_SetAll(const ProjectileConfig *configs, int count);
 int  ProjectileConfig_Count(void);
 const ProjectileConfig *ProjectileConfig_Get(int index);   // NULL when out of range
 int  ProjectileConfig_Find(const char *id);                // -1 when there is none
+// The damage a projectile does after flying `travel` metres: full up to the config's falloff start, fading to falloffMin. Here, not with the pool, so the
+// server (which judges a shot without flying it, net_shoot.h) needs no pool.
+float Projectile_FalloffDamage(const ProjectileConfig *cfg, float baseDamage, float travel);
 
 #endif

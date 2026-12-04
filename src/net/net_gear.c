@@ -61,6 +61,26 @@ bool NetGear_Drop(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos
     return true;
 }
 
+int NetGear_CollectAmmo(int bag[AMMO_TYPE_COUNT], PickupPool *pool, Vector3 pos)
+{
+    int took = 0;
+    for (int i = 0; i < MAX_PICKUPS; ++i) {
+        Pickup *p = &pool->p[i];
+        if (!p->active || !Pickup_IsAmmo(p->kind) || p->ignoreT > 0.0f) continue;
+        const float dx = pos.x - p->pos.x, dz = pos.z - p->pos.z;
+        if (dx * dx + dz * dz > AMMO_AUTO_REACH * AMMO_AUTO_REACH) continue;
+        const AmmoType t = Pickup_AmmoType(p->kind);
+        if (t <= AMMO_NONE || t >= AMMO_TYPE_COUNT) continue;
+        const int room = AMMO_MAX - bag[t];
+        if (room <= 0) continue;
+        const int n = p->count < room ? p->count : room;
+        bag[t] += n; took += n;
+        p->count -= n;
+        if (p->count <= 0) p->active = false;
+    }
+    return took;
+}
+
 void NetGear_Wire(const Arsenal *a, NetOwnerState *o)
 {
     o->w0 = o->w1 = 0;

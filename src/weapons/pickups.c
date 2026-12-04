@@ -90,7 +90,7 @@ static void Place(PickupPool *pool, PickupKind kind, int tx, int tz)
     }
 }
 
-void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumber, unsigned owned, bool weaponsOnly)
+void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumber, unsigned owned, int mode)
 {
     PickupPool_Clear(pool);
     pool->rng = (f->seed ^ ((uint32_t)floorNumber * 2654435761u)) | 1u;
@@ -146,11 +146,16 @@ void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumb
     list[n++] = PICKUP_BATTERY;
     if (floorNumber <= 1 || Rand(pool) % 10u < 4u) list[n++] = PICKUP_BATTERY;
 
-    if (weaponsOnly) {                                                  // a session's floor (docs/gvex_session.md, S3b): the weapons only (the rest of the items come with the inventory),
+    if (mode != PICKUPS_ALL) {                                                  // a session's floor (docs/gvex_session.md, S3b): the weapons only (the rest of the items come with the inventory),
         n = 0;                                                          // and one of each that single play would have handed out by this floor, because a session's players arrive
         list[n++] = PICKUP_PIPE; list[n++] = PICKUP_PISTOL;             // with their hands and nothing carried over: the pipe and pistol, the shotgun from floor 2, the rifle from floor 3
         if (floorNumber >= 2) list[n++] = PICKUP_SHOTGUN;
         if (floorNumber >= 3) list[n++] = PICKUP_RIFLE;
+        if (mode == PICKUPS_WEAPONS_AND_AMMO) {                         // and the rounds for them, two boxes of each kind (a team of four shares them)
+            list[n++] = PICKUP_AMMO; list[n++] = PICKUP_AMMO;
+            if (floorNumber >= 2) { list[n++] = PICKUP_SHELLS; list[n++] = PICKUP_SHELLS; }
+            if (floorNumber >= 3) { list[n++] = PICKUP_RIFLE_AMMO; list[n++] = PICKUP_RIFLE_AMMO; }
+        }
     }
     int placedX[MAX_PICKUPS], placedZ[MAX_PICKUPS], placed = 0;
     for (int i = 0; i < n; ++i) {

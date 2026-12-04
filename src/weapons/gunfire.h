@@ -23,4 +23,12 @@
 // map may be NULL (no walls to consider). Returns the number of projectiles fired.
 int Gunfire_Shoot(const WeaponDef *def, const AimFrame *aim, const FloorMap *map, float spreadDeg, uint32_t *rng);
 
+// The same shot as numbers, without flying it: where it leaves the gun and, for each pellet, its direction and its speed. Gunfire_Shoot is this followed by
+// one Projectiles_Spawn per pellet (so the two cannot disagree: the single-player game flies the pellets, the server of a session judges them where they
+// would go, net_shoot.h). `rng` is used in the same order as Gunfire_Shoot always did (the directions, then a speed per pellet), so a seed throws the same pellets.
+// Returns the number of pellets (0: the weapon fires nothing: out->n is 0 too).
+#define GUNFIRE_MAX_PELLETS 32
+typedef struct { Vector3 origin; int n; Vector3 dir[GUNFIRE_MAX_PELLETS]; float speed[GUNFIRE_MAX_PELLETS]; } ShotPlan;
+int Gunfire_Plan(const WeaponDef *def, const AimFrame *aim, const FloorMap *map, float spreadDeg, uint32_t *rng, ShotPlan *out);
+
 #endif

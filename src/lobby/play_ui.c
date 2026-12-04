@@ -242,6 +242,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         HudView wv = { 0 };
         wv.weaponName = d->name; wv.weaponIsGun = d->kind == WEAPON_KIND_GUN; wv.weaponIsMelee = d->kind == WEAPON_KIND_MELEE;
         wv.magSize = d->magSize; wv.mag = g->mag; wv.magEmpty = wv.weaponIsGun && g->mag == 0;
+        wv.ammo = g->ammo;                                                                           // the reserve in the bag
         wv.weaponWears = d->durability > 0; wv.weaponCondition = (float)g->cond / 255.0f;
         HudWeapon_Draw(&wv);
         NetClientItem near;
@@ -258,6 +259,11 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         hv.alive = p->health.isAlive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
+        {   // the RELOAD button: the gun in hand has room in its magazine and rounds in the bag
+            const NetClientGear *g = &c->gear;
+            const WeaponDef *d = Weapon_Def(g->cur < WEAPON_COUNT ? (WeaponId)g->cur : WEAPON_HANDS);
+            hv.reloadShown = hv.alive && d->kind == WEAPON_KIND_GUN && d->magSize > 0 && g->mag < d->magSize && g->ammo > 0;
+        }
         hv.tooTiredToSlide = p->stamina < STAMINA_SLIDE_COST; hv.tooTiredToDive = p->exhausted || p->stamina < STAMINA_DIVE_COST;
         HudControls_Draw(&hv);
     }

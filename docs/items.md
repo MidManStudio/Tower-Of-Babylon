@@ -7,7 +7,7 @@ Slice **S3b** of `gvex_session.md`. The floor of a session has weapons lying on 
 - **USE** takes the nearest weapon within 1.8 m. A free slot (a player holds at most two) takes it and it is in hand; with both full, the weapon in hand (or, with the hands in hand, the first held) goes on the floor in front of the player in its place. A gun comes with the rounds that come with it, in its magazine. A weapon already held is left where it is.
 - **SWAP** goes round the hands and the held weapons. **DROP** puts the weapon in hand on the floor in front of the player (its magazine is lost: a dropped gun is fresh when picked up again; a dropped or swapped weapon is fresh, no wear carried over). The hands cannot be dropped; a full floor (24 items) refuses a drop.
 - **A pipe works fully:** the server's hands (`RunHands`) now run whatever weapon is in hand, so a pipe hits with its own damage, reach and arc, wears with each swing that lands and **breaks** after its durability (30): it is gone, not dropped.
-- **Guns are held and shown but do not fire** until slice S3c (shooting). The server does not spend a round, and the player's own screen does not swing or shoot one.
+- **Guns fire** (slice S3c, `net_shots.md`): the server judges the shot and spends a round of the magazine; reload draws on the player's bag, which ammo boxes on the floor fill (walk over them). The floor of a session holds two boxes of the rounds of each gun it has.
 - Downed players and the audience cannot do any of it (their buttons are taken out of their command, `docs/vitals.md`).
 
 ## Files
@@ -33,7 +33,7 @@ A `PickupPool` per server, made with the floor. Each tick, after the player's st
 **Mutation pass:** 39 deliberate breakages (the rules, the wire, the server's requests and snapshot, the client, the sync, the protocol checks, the floor's weapons); each was caught after tests were added, except **four that are equivalent**: the already-held guard of `NetGear_Pickup` and the zero-hits guard of `NetGear_Blows` (the `Arsenal` refuses both itself), `PlayHands_Sync`'s check before bringing a weapon up (`Arsenal_Equip` refuses the weapon already in hand), and the item-count guard in the decoder (the exact-length check refuses it too).
 
 ## Not built (next small slices)
-- **Shooting (S3c):** guns are held and shown but silent. **Ammo, medkits (the extra health), stims, the flashlight and batteries:** the inventory slice (items as requests the server checks); `NetVitals_GiveExtra` is ready for medkits.
+- **Shooting (S3c) is built** (`net_shots.md`). **Medkits (the extra health), stims, the flashlight and batteries:** the inventory slice (items as requests the server checks); `NetVitals_GiveExtra` is ready for medkits.
 - **A touch DROP button** (keyboard G only for now; swapping on pick-up drops the old weapon, so a touch player can still change weapons). Other players' held weapons are not drawn on their bodies. No sound for picking up.
 - One of each weapon on a floor is a first guess: four players compete for four weapons at most.
 

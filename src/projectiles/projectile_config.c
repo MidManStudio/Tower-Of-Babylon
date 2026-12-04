@@ -26,3 +26,11 @@ int ProjectileConfig_Find(const char *id)
     for (int i = 0; i < g_count; ++i) if (strcmp(g_configs[i].id, id) == 0) return i;
     return -1;
 }
+
+float Projectile_FalloffDamage(const ProjectileConfig *cfg, float baseDamage, float travel)
+{
+    if (travel <= cfg->falloffStart || cfg->falloffEnd <= cfg->falloffStart) return baseDamage;
+    if (travel >= cfg->falloffEnd) return baseDamage * cfg->falloffMin;
+    const float u = (travel - cfg->falloffStart) / (cfg->falloffEnd - cfg->falloffStart);
+    return baseDamage * (1.0f + (cfg->falloffMin - 1.0f) * u);
+}

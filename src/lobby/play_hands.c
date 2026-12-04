@@ -8,17 +8,18 @@
 
 void PlayHands_Init(PlayHands *h) { Arsenal_Init(&h->arsenal); }
 
-bool PlayHands_Update(PlayHands *h, float dt, bool fireHeld, bool alive)
+bool PlayHands_Update(PlayHands *h, float dt, bool fireHeld, bool reload, bool alive, ArsenalEvents *evOut)
 {
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.1f) dt = 0.1f;                                                // a long frame (the tab was away) is not many swings
     ArsenalEvents ev;
-    const bool gun = Weapon_Def(h->arsenal.current)->kind == WEAPON_KIND_GUN;          // the server does not shoot yet (S3c), so the screen does not either
-    Arsenal_Update(&h->arsenal, dt, fireHeld && alive && !gun, &ev);
+    if (alive && reload) Arsenal_StartReload(&h->arsenal);                    // (false and nothing happens for anything that cannot reload)
+    Arsenal_Update(&h->arsenal, dt, fireHeld && alive, &ev);
+    if (evOut) *evOut = ev;
     return ev.impact;
 }
 
-void PlayHands_Sync(PlayHands *h, uint8_t w0, uint8_t w1, uint8_t cur, uint8_t mag, uint8_t cond)
+void PlayHands_Sync(PlayHands *h, uint8_t w0, uint8_t w1, uint8_t cur, uint8_t mag, uint8_t cond, uint8_t ammo)
 {
     Arsenal *a = &h->arsenal;
     for (int w = 1; w < WEAPON_COUNT; ++w) a->owned[w] = (w == w0 || w == w1);
@@ -26,7 +27,8 @@ void PlayHands_Sync(PlayHands *h, uint8_t w0, uint8_t w1, uint8_t cur, uint8_t m
     const WeaponId want = cur < WEAPON_COUNT && a->owned[cur] ? (WeaponId)cur : WEAPON_HANDS;     // never a weapon the server did not say is held
     if (a->current != want) Arsenal_Equip(a, want);                                               // brought up again
     const WeaponDef *d = Weapon_Def(want);
-    if (d->kind == WEAPON_KIND_GUN) a->mag[want] = mag;
+    if (d->kind == WEAPON_KIND_GUN) { a->mag[want] = mag; a->ammo = ammo; }                  // the reserve a reload draws on
+    else a->ammo = 0;
     if (d->durability > 0) a->wear[want] = (int)lroundf((1.0f - (float)cond / 255.0f) * (float)d->durability);
 }
 

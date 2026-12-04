@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "config/game_config.h"
+#include "dungeon/dungeon_raycast.h"
 #include "enemies/enemy_plan.h"
 #include "gvex/gvex_world.h"
 #include "net/net_client.h"
@@ -30,6 +31,7 @@ bool CheckObstacleCollision(Vector3 pos, float radius) { (void)pos; (void)radius
 
 static int g_failures = 0, g_checks = 0;
 static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", ok ? "pass" : "FAIL", what); if (!ok) ++g_failures; }
+static int Near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
 #define TICK_MS (1000.0 / 30.0)
 #define FLOOR 3
@@ -50,12 +52,13 @@ static int g_cheatsOn;                                     // set by the test be
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
+static float g_pitch[2];                                   // and how far up (radians; down is negative)
 static NetCmd Cmd(void *user, uint32_t tick)
 {
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
     const uint16_t once = g_press[k]; g_press[k] = 0;
-    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], 0, (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
+    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
 }
 
 static void World(float latency, float jitter, float loss)
@@ -67,6 +70,7 @@ static void World(float latency, float jitter, float loss)
     memset(g_use, 0, sizeof g_use);
     memset(g_press, 0, sizeof g_press);
     memset(g_yaw, 0, sizeof g_yaw);
+    memset(g_pitch, 0, sizeof g_pitch);
     memset(&g_keep, 0, sizeof g_keep);
     NetServer_Init(&g_srv, SEED, FLOOR);
     g_srv.cheats = g_cheatsOn != 0;
@@ -103,7 +107,7 @@ static void Run(double ms)
 static void Finish(void) { NetServer_Free(&g_srv); }
 
 // A creature (other than skipId) with clear floor to one side of it, and which side: (dx, dz) points from the creature to where a player can stand.
-static int FindSide(int *outId, float *dx, float *dz, int skipId)
+static int FindSideTo(float reachM, int *outId, float *dx, float *dz, int skipId)
 {
     GvexRecord rec[GVEX_MAX_CREATURES];
     const int n = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
@@ -112,7 +116,7 @@ static int FindSide(int *outId, float *dx, float *dz, int skipId)
         if (rec[i].id == skipId) continue;
         for (int k = 0; k < 4; ++k) {
             int clear = 1;
-            for (float d = 0.8f; d <= 3.0f; d += 0.2f) {
+            for (float d = 0.8f; d <= reachM; d += 0.2f) {
                 const float px = rec[i].x + dirs[k][0] * d, pz = rec[i].z + dirs[k][1] * d;
                 if (EnemyWalk_Blocked(&g_srv.map, px, pz, 0.7f) || !EnemyWalk_LineOfSight(&g_srv.map, (Vector3){ rec[i].x, 0, rec[i].z }, (Vector3){ px, 0, pz })) { clear = 0; break; }
             }
@@ -121,6 +125,7 @@ static int FindSide(int *outId, float *dx, float *dz, int skipId)
     }
     return 0;
 }
+static int FindSide(int *outId, float *dx, float *dz, int skipId) { return FindSideTo(3.0f, outId, dx, dz, skipId); }
 static int RecOf(int id, GvexRecord *out)
 {
     GvexRecord rec[GVEX_MAX_CREATURES];
@@ -630,9 +635,16 @@ int main(void)
     {
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
-        int weaponsOnly = PickupPool_Count(&g_srv.items) >= 2;
-        for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && !(g_srv.items.p[i].kind == PICKUP_PIPE || g_srv.items.p[i].kind == PICKUP_PISTOL || g_srv.items.p[i].kind == PICKUP_SHOTGUN || g_srv.items.p[i].kind == PICKUP_RIFLE)) weaponsOnly = 0;
-        Check(weaponsOnly, "the server's floor has weapons on it, and nothing else (the rest come with the inventory)");
+        int onlyOurs = PickupPool_Count(&g_srv.items) >= 2, pistolBoxes = 0, shellBoxes = 0, rifleBoxes = 0, guns = 0;
+        for (int i = 0; i < MAX_PICKUPS; ++i) {
+            if (!g_srv.items.p[i].active) continue;
+            const PickupKind k = g_srv.items.p[i].kind;
+            if (k == PICKUP_AMMO) ++pistolBoxes; else if (k == PICKUP_SHELLS) ++shellBoxes; else if (k == PICKUP_RIFLE_AMMO) ++rifleBoxes;
+            else if (k == PICKUP_PIPE || k == PICKUP_PISTOL || k == PICKUP_SHOTGUN || k == PICKUP_RIFLE) ++guns;
+            else onlyOurs = 0;
+        }
+        Check(onlyOurs && guns >= 2, "the server's floor has weapons on it, and boxes of rounds, and nothing else (medkits, stims and the rest come with the inventory)");
+        Check(pistolBoxes == 2 && shellBoxes == 2 && rifleBoxes == 2, "floor 3 holds two boxes of the rounds of each of the three guns it has (pistol, shells from floor 2, rifle from floor 3)");
         Check(g_cl[0].gear.cur == 0 && g_cl[0].gear.w0 == 0 && g_cl[0].gear.w1 == 0 && g_cl[1].gear.cur == 0, "and the players start holding nothing but their hands");
 
         // a floor of three, laid out by hand around where player 0 stands; player 1 is moved away
@@ -722,7 +734,7 @@ int main(void)
         Finish();
     }
 
-    printf("weapons in hand: a pipe hits harder and wears; a gun is held but does not fire yet\n");
+    printf("weapons in hand: a pipe hits harder and wears\n");
     {
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
@@ -742,16 +754,238 @@ int main(void)
         Check(g_srv.c[0].arsenal.wear[WEAPON_PIPE] == (int)roundf(blows) && g_cl[0].gear.cond < 255 && g_cl[0].gear.cond > 200, "each blow that landed wore it, and the screen is told its condition");
         Finish();
 
+    }
+
+    printf("guns: a shot is judged on the server, spends the magazine and is heard (slice S3c)\n");
+    {
+        const WeaponDef *pistol = Weapon_Def(WEAPON_PISTOL), *shotgun = Weapon_Def(WEAPON_SHOTGUN);
+        int id = -1; float dx = 0.0f, dz = 0.0f; GvexRecord c, after;
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
-        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
-        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 7);
-        Stand(0, &c, dx, dz, 1.2f, 1);
-        KEEP(0, id, dx, dz, 1.2f, 1);
-        g_fire[0] = 1; Run(2000.0); g_fire[0] = 0; Run(200.0);
+        Check(FindSideTo(5.0f, &id, &dx, &dz, -1), "(set up: a creature with 5 metres of clear floor to one side was found)");
+        RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
+        Run(500.0);                                                                         // the gun is raised
+        const unsigned fired0 = g_srv.c[0].shotsFired;
+        g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0);
         RecOf(id, &after);
-        Check(after.health == c.maxHealth && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 7, "a pistol in hand, the fire button held for two seconds at a creature: nothing is hurt and no round is spent (guns shoot from slice S3c)");
-        Check(g_cl[0].gear.cur == WEAPON_PISTOL && g_cl[0].gear.mag == 7, "(and the screen shows the pistol with its seven rounds)");
+        Check(g_srv.c[0].shotsFired == fired0 + 1 && g_srv.c[0].shotsHit == 1, "a pistol, one pull of the trigger at a creature 4 m away: one shot fires and it hits the one body");
+        Check(fabsf((c.maxHealth - after.health) - pistol->damage) < 0.01f, "and it does the pistol's damage (full: 4 m is inside the falloff)");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 11 && g_srv.c[0].bag[AMMO_PISTOL] == 30, "the shot spent one round of the magazine and none of the bag");
+        Check(g_cl[0].gear.mag == 11 && g_cl[0].gear.ammo == 30, "and the screen is told the magazine and the bag (the owner state's ammo byte)");
+        Check(g_srv.c[0].gunNoiseM == pistol->noiseMetres && g_srv.c[0].gunNoiseT > 0.0f, "the shot is loud: the creatures hear it as far as the pistol's row says, for a while");
+        Run(2500.0);
+        Check(g_srv.c[0].gunNoiseT <= 0.0f, "(and then it is quiet again)");
+
+        // reload from the bag
+        g_press[0] = NET_BTN_RELOAD; Run(2200.0);
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && g_srv.c[0].bag[AMMO_PISTOL] == 29, "RELOAD: the magazine is full again and the round it was short came out of the bag");
+        Check(g_cl[0].gear.mag == 12 && g_cl[0].gear.ammo == 29, "(the screen agrees)");
+
+        // an empty gun and an empty bag
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 0; g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        RecOf(id, &c);
+        const unsigned fired1 = g_srv.c[0].shotsFired;
+        for (int k = 0; k < 3; ++k) { g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0); }
+        RecOf(id, &after);
+        Check(g_srv.c[0].shotsFired == fired1 && after.health == c.health, "an empty gun with an empty bag: three pulls fire nothing and hurt nothing");
+
+        // a short bag: the reload takes what there is
+        g_srv.c[0].bag[AMMO_PISTOL] = 5;
+        g_press[0] = NET_BTN_RELOAD; Run(2200.0);
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 5 && g_srv.c[0].bag[AMMO_PISTOL] == 0, "with 5 rounds in the bag a reload puts those 5 in and leaves the bag empty");
+        Finish();
+
+        // a shotgun: its pellets spread, the body is counted once, each pellet does its damage
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_SHOTGUN); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 6);
+        g_srv.c[0].bag[AMMO_SHELLS] = 10;
+        Stand(0, &c, dx, dz, 3.0f, 1); KEEP(0, id, dx, dz, 3.0f, 1);
+        Run(700.0);
+        g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0);
+        RecOf(id, &after);
+        const float lost = c.maxHealth - after.health, per = shotgun->damage;
+        Check(g_srv.c[0].shotsFired == 1 && g_srv.c[0].shotsHit == 1, "a shotgun fired at a creature 3 m away: one shot, one body hit (the pellets are not counted as bodies)");
+        Check(lost >= 2.0f * per - 0.01f && lost <= (float)shotgun->pellets * per + 0.01f && fabsf(lost / per - roundf(lost / per)) < 1e-3f, "its damage is a whole number of pellets, at least two and at most all of them");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_SHOTGUN] == 5 && g_srv.c[0].bag[AMMO_SHELLS] == 10, "one shell left the magazine, none the bag");
+        Finish();
+
+        // the creatures as bodies for a shot: where the shooter's screen had them
+        World(30.0f, 4.0f, 0.0f);
+        Run(2500.0);
+        FindSide(&id, &dx, &dz, -1); RecOf(id, &c);
+        {
+            const Vector3 P = { c.x, c.y, c.z }, farX = { P.x + 12.0f, P.y, P.z }, farZ = { P.x, P.y, P.z + 12.0f };
+            const uint32_t T = g_srv.tick;
+            Check(T >= 60, "(set up: the server has run long enough to have history to rewind into)");
+            for (uint32_t t = T - 40; t < T; ++t) { NetMonHistory_Begin(&g_srv.mhist, t); NetMonHistory_Set(&g_srv.mhist, t, id, t < T - 20 ? farZ : (t < T - 7 ? farX : P)); }
+            NetShootTarget tg[GVEX_MAX_CREATURES];
+            int n = NetServer_ShotTargets(&g_srv, 0, tg, GVEX_MAX_CREATURES), at = -1;
+            for (int i = 0; i < n; ++i) if (tg[i].id == id) at = i;
+            Check(n == GvexWorld_Count(g_srv.gvex) && at >= 0 && Near(tg[at].pos.x, P.x) && Near(tg[at].pos.z, P.z), "with no lag every creature is a body where it is now");
+            float h, r; Color tint;
+            EnemyLook(EnemyHash32(g_srv.map.seed + (uint32_t)id * 0x9e3779b1U), &h, &r, &tint);
+            Check(at >= 0 && tg[at].height == h && tg[at].radius == r && h > 0.5f && r > 0.1f, "with the height and radius it is drawn and hit with");
+            NetServer_ShotTargets(&g_srv, 3, tg, GVEX_MAX_CREATURES);
+            Check(Near(tg[at].pos.x, P.x) && Near(tg[at].pos.z, P.z), "a lag of 3 ticks: it was here then too");
+            NetServer_ShotTargets(&g_srv, 10, tg, GVEX_MAX_CREATURES);
+            Check(Near(tg[at].pos.x, farX.x) && Near(tg[at].pos.z, farX.z), "a lag of 10 ticks: it was 12 m along x then, and that is the body to shoot at");
+            NetServer_ShotTargets(&g_srv, 30, tg, GVEX_MAX_CREATURES);
+            Check(Near(tg[at].pos.x, farX.x) && Near(tg[at].pos.z, farX.z), "a lag of 30 is held to 20 ticks: along x, not along z");
+            NetServer_ShotTargets(&g_srv, 255, tg, GVEX_MAX_CREATURES);
+            Check(Near(tg[at].pos.x, farX.x) && Near(tg[at].pos.z, farX.z), "and a lag of 255 is the same: nobody gets further back");
+            Check(NetServer_ShotTargets(&g_srv, 0, tg, 0) == 0 && NetServer_ShotTargets(&g_srv, 0, tg, 1) == 1, "the list is held to the room given");
+        }
+        Finish();
+
+        // how far a player is heard
+        World(30.0f, 4.0f, 0.0f);
+        Run(300.0);
+        {
+            NetServerClient *cl = &g_srv.c[0];
+            cl->gunNoiseT = 0.0f; cl->gunNoiseM = 40.0f;
+            Check(NetServer_Noise(cl) == PlayerNoise(&cl->player), "a quiet player is heard as far as their steps carry");
+            cl->gunNoiseT = 1.0f;
+            Check(NetServer_Noise(cl) == 40.0f, "for a moment after a shot they are heard as far as the shot carries");
+            cl->gunNoiseM = 1.0f;
+            Check(NetServer_Noise(cl) == PlayerNoise(&cl->player), "a shot quieter than the player's own steps does not make them quieter");
+            cl->gunNoiseT = 0.0f; cl->gunNoiseM = 40.0f;
+        }
+        Finish();
+
+        // heard through a wall, and not shot through one
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        {
+            GvexRecord rec[GVEX_MAX_CREATURES];
+            const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+            int keep = rec[0].id;
+            Vector3 spot = { 0 }, away = { 0 }; int found = 0, foundAway = 0;
+            for (int ci = 0; ci < nrec && !(found && foundAway); ++ci) {      // the first creature that has a wall of the right kind near it
+                keep = rec[ci].id; c = rec[ci]; found = 0; foundAway = 0;
+                for (int x = 1; x < MAP_WIDTH * 2 && !(found && foundAway); ++x) for (int z = 1; z < MAP_HEIGHT * 2; ++z) {
+                    const float fx = (float)x, fz = (float)z, d = hypotf(fx - c.x, fz - c.z);
+                    if (EnemyWalk_Blocked(&g_srv.map, fx, fz, 0.7f)) continue;
+                    if (!found && d >= 5.0f && d <= 14.0f && !EnemyWalk_LineOfSight(&g_srv.map, (Vector3){ c.x, c.y, c.z }, (Vector3){ fx, c.y, fz })) {
+                        // and the creature just behind the wall (the shot converges on the wall's face, so a creature far behind it would be passed by anyway)
+                        const float eyeY = c.y + g_srv.c[0].player.height * 0.4f;
+                        const Vector3 dir = { (c.x - fx) / d, 0.0f, (c.z - fz) / d };
+                        DungeonHit wh = { 0 };
+                        if (Dungeon_Raycast(&g_srv.map, (Vector3){ fx, eyeY, fz }, dir, d, &wh) && wh.hit && wh.t > 2.0f && d - wh.t < 5.0f) { spot = (Vector3){ fx, c.y, fz }; found = 1; }
+                    }
+                    if (!foundAway && d >= 60.0f) { away = (Vector3){ fx, c.y, fz }; foundAway = 1; }
+                }
+            }
+            for (int i = 0; i < nrec; ++i) if (rec[i].id != keep) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
+            RecOf(keep, &c);
+            printf("    (found %d, away %d)\n", found, foundAway);
+            Check(found && foundAway, "(set up: a spot 5 to 14 m from a creature with a wall just in front of it, and one far away for the other player)");
+            g_srv.c[0].player.position = spot; g_srv.c[1].player.position = away;
+            g_yaw[0] = atan2f(c.x - spot.x, c.z - spot.z); if (g_yaw[0] < 0.0f) g_yaw[0] += 6.28318531f;
+            Run(1500.0);
+            GvexRecord quiet; RecOf(keep, &quiet);
+            Check(quiet.state == GVEX_STATE_IDLE, "(set up: a player standing still, 5 m or more away behind a wall, is not noticed: steps carry 3 m)");
+            Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+            g_srv.c[0].bag[AMMO_PISTOL] = 30;
+            Run(500.0);
+            g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(200.0);
+            GvexRecord loud; RecOf(keep, &loud);
+            Check(g_srv.c[0].shotsFired == 1 && loud.state == GVEX_STATE_CHASE, "a pistol shot is heard through the wall (28 m): the creature that was idle now chases");
+            Check(g_srv.c[0].shotsHit == 0 && loud.health == quiet.health, "and the pellet did not go through the wall: the creature aimed at behind it is not hurt");
+        }
+        Finish();
+
+        // where the player looks, up and down, from the height of their eyes
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        {
+            float H, R; Color tint;
+            EnemyLook(EnemyHash32(g_srv.map.seed + (uint32_t)id * 0x9e3779b1U), &H, &R, &tint);
+            Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+            g_srv.c[0].bag[AMMO_PISTOL] = 60;
+            Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
+            const float eye = g_srv.c[0].player.height * 0.4f;
+            Check(H > 1.2f, "(set up: the creature is taller than a metre and a bit)");
+            Run(500.0);
+            const float up = atan2f(H + 0.6f - eye, 4.0f), level = 0.0f, low = atan2f(H - 0.4f - eye, 4.0f), floorward = -atan2f(eye, 2.0f);
+            unsigned hits0 = g_srv.c[0].shotsHit, fired0b = g_srv.c[0].shotsFired;
+            g_pitch[0] = up; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
+            Check(g_srv.c[0].shotsFired == fired0b + 1 && g_srv.c[0].shotsHit == hits0, "a shot aimed 60 cm over the creature's head from 4 m goes over it (the screen's pitch is used)");
+            hits0 = g_srv.c[0].shotsHit;
+            g_pitch[0] = low; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
+            Check(g_srv.c[0].shotsHit == hits0 + 1, "one aimed 40 cm under the top of its head hits");
+            hits0 = g_srv.c[0].shotsHit;
+            g_pitch[0] = floorward; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
+            Check(g_srv.c[0].shotsHit == hits0, "one aimed at the floor 2 m in front of the player hits the floor, not the creature behind it");
+            hits0 = g_srv.c[0].shotsHit;
+            g_pitch[0] = level; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
+            Check(g_srv.c[0].shotsHit == hits0 + 1, "and a level one, at the height of the eyes, hits");
+        }
+        Finish();
+
+        // the cheat panel's infinite ammo
+        g_cheatsOn = 1;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+        g_srv.c[0].bag[AMMO_PISTOL] = 3;
+        NetClient_SendCheat(&g_cl[0], CHEAT_INF_AMMO); Run(300.0);
+        Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
+        Run(500.0);
+        const unsigned fired2 = g_srv.c[0].shotsFired;
+        int minMag = 99;
+        for (int k = 0; k < 14; ++k) {
+            g_fire[0] = 1;
+            for (int ms = 0; ms < 80; ++ms) { Run(1.0); if (g_srv.c[0].arsenal.mag[WEAPON_PISTOL] < minMag) minMag = g_srv.c[0].arsenal.mag[WEAPON_PISTOL]; }
+            g_fire[0] = 0;
+            for (int ms = 0; ms < 300; ++ms) { Run(1.0); if (g_srv.c[0].arsenal.mag[WEAPON_PISTOL] < minMag) minMag = g_srv.c[0].arsenal.mag[WEAPON_PISTOL]; }
+        }
+        Check(g_srv.c[0].shotsFired >= fired2 + 13 && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && g_srv.c[0].bag[AMMO_PISTOL] == 3, "INFINITE AMMO: fourteen pulls fire (a magazine holds twelve), the magazine stays full and the bag is not touched");
+        Check(minMag == 12, "(and the magazine is never seen below full, not even for the tick after a shot: the screen's number does not flicker)");
+        Check(g_cl[0].gear.ammo == AMMO_MAX, "(the screen is told the bag is full)");
+        Finish();
+        g_cheatsOn = 0;
+
+        // ammo boxes: walking over them fills the bag
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 base = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ base.x + 60.0f, base.y, base.z };
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+        g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x + 0.5f, 0.0f, base.z } };
+        g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHELLS, .count = 6, .pos = { base.x, 0.0f, base.z + 0.5f } };
+        g_srv.items.p[2] = (Pickup){ .active = true, .kind = PICKUP_RIFLE_AMMO, .count = 20, .pos = { base.x + 30.0f, 0.0f, base.z } };
+        Run(300.0);
+        Check(g_srv.c[0].bag[AMMO_PISTOL] == 8 && g_srv.c[0].bag[AMMO_SHELLS] == 6 && g_srv.c[0].bag[AMMO_RIFLE] == 0, "walking over a pistol box and a shells box puts their rounds in the bag of each kind (a rifle box far away is left)");
+        Check(!g_srv.items.p[0].active && !g_srv.items.p[1].active && g_srv.items.p[2].active, "the boxes taken are gone, the far one is still there");
+        Check(g_cl[0].gear.cur == WEAPON_PISTOL && g_cl[0].gear.ammo == 8, "and the screen shows the bag of the kind the gun in hand uses (the pistol's 8, not the shells)");
+        g_srv.c[0].bag[AMMO_PISTOL] = 95;
+        g_srv.items.p[3] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x, 0.0f, base.z } };
+        Run(300.0);
+        Check(g_srv.c[0].bag[AMMO_PISTOL] == AMMO_MAX && g_srv.items.p[3].active && g_srv.items.p[3].count == 4, "a bag takes up to 99 of a kind: the box that does not fit stays with what is left (4 of 8)");
+        g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f;
+        Run(300.0);
+        Check(g_srv.c[0].bag[AMMO_PISTOL] == 0, "a downed player does not pick up rounds lying beside them");
+        Finish();
+
+        // a downed player's trigger does nothing
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        Stand(0, &c, dx, dz, 4.0f, 1);
+        g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f;
+        for (int k = 0; k < 3; ++k) { g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0); }
+        Check(g_srv.c[0].shotsFired == 0 && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12, "a downed player holding the fire button fires nothing");
         Finish();
     }
 

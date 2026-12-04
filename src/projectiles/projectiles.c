@@ -98,14 +98,6 @@ void UpdateProjectilesSystem(float dt)
     }
 }
 
-float Projectile_FalloffDamage(const ProjectileConfig *cfg, float baseDamage, float travel)
-{
-    if (travel <= cfg->falloffStart || cfg->falloffEnd <= cfg->falloffStart) return baseDamage;
-    if (travel >= cfg->falloffEnd) return baseDamage * cfg->falloffMin;
-    const float u = (travel - cfg->falloffStart) / (cfg->falloffEnd - cfg->falloffStart);
-    return baseDamage * (1.0f + (cfg->falloffMin - 1.0f) * u);
-}
-
 #define HIT_STEP     0.25f    // metres between hit tests along a projectile's path
 #define PIERCE_SKIP  1.6f     // metres a piercing projectile flies before it can hit again: more than the longest path through a target
                               // (2 x (0.7 m radius + the projectile's), so one target is not hit twice

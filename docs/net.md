@@ -167,6 +167,9 @@ The real network: `NetUdpHost`. A **server** listens on a UDP port (0 picks a fr
 ### The cheat panel (round 13)
 Protocol 8: `NET_MSG_CHEAT`, the Welcome's `cheats`, the owner state's `cheat` flags, `NetSim_StepWith`. The server does a cheat only if it allows cheats. Everything is in `docs/cheats.md`.
 
+### Shooting in a session (round 14)
+Protocol 9: the owner state carries `ammo`, the rounds in the player's bag of the kind the gun in hand uses (0 to 99), one byte after the cheat flags. The server shoots, spends and reloads (`docs/net_shots.md`, slice S3c).
+
 ### Items on the floor and the weapons held (round 12)
 Protocol 7: the owner state carries `w0`, `w1`, `cur`, `mag`, `cond`; the snapshot lists the nearest items; `NET_BTN_DROP`. The server has a `PickupPool` and runs USE, SWAP and DROP; the client keeps `gear` and the items; `PlayHands_Sync` holds what the server says. Everything is in `docs/items.md`.
 

@@ -11,9 +11,13 @@
 #include "../enemies/enemy_plan.h"
 #include "../gvex/gvex_world.h"
 #include "net_gear.h"
+#include "net_shoot.h"
+#include "net_shot.h"
+#include "../weapons/gunfire.h"
 
 // The wire's limits are written without the weapon and pickup headers (net_proto.h); these say they still match them.
 typedef char NetGearIdMatchesWeapons[(WEAPON_COUNT - 1 == NET_GEAR_MAX_ID) ? 1 : -1];
+typedef char NetAmmoMaxMatchesWeapons[(AMMO_MAX == NET_AMMO_MAX) ? 1 : -1];
 typedef char NetItemKindMatchesPickups[((int)PICKUP_STIM == NET_ITEM_KIND_MAX) ? 1 : -1];
 #include "../platform/platform.h"
 #include "net_driver.h"
@@ -33,7 +37,7 @@ void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
     s->floorNumber = floorNumber;
     GenerateFloorMap(&s->map, floorNumber, floorSeed);
     PickupPool_Clear(&s->items);
-    PickupPool_SpawnForFloor(&s->items, &s->map, floorNumber, 0u, true);                 // the weapons of this floor, where the single-player game would put them (a session starts with the hands only)
+    PickupPool_SpawnForFloor(&s->items, &s->map, floorNumber, 0u, PICKUPS_WEAPONS_AND_AMMO);   // the weapons of this floor, where the single-player game would put them (a session starts with the hands only), and the rounds for them
 #if TOWER_GVEX
     s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
 #endif
@@ -76,7 +80,7 @@ bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
     case CHEAT_GIVE_RIFLE:   return NetGear_Grant(&cl->arsenal, WEAPON_RIFLE);
     case CHEAT_RESTOCK:
         PickupPool_Clear(&s->items);
-        PickupPool_SpawnForFloor(&s->items, &s->map, s->floorNumber, 0u, true);
+        PickupPool_SpawnForFloor(&s->items, &s->map, s->floorNumber, 0u, PICKUPS_WEAPONS_AND_AMMO);
         return true;
 #if TOWER_GVEX
     case CHEAT_KILL_ALL: {
@@ -170,6 +174,8 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
     Arsenal_Init(&cl->arsenal);                                                       // hands only: a player starts with nothing else
     NetVitals_Init(&cl->vit, VitalsConfig_Get());                                      // standing, at full health
+    memset(cl->bag, 0, sizeof cl->bag);                                                // and no rounds in the bag
+    cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->cheat = 0;
     cl->welcomed = true;
     NetMsg m; memset(&m, 0, sizeof m);
@@ -260,6 +266,13 @@ static bool TakeCmd(NetServerClient *cl, uint32_t t, NetCmd *out)
     return true;
 }
 
+// How far the player can be heard: footsteps and breathing, and for a moment after a shot, the shot (each gun is as loud as its row in weapons.mdix says).
+float NetServer_Noise(const NetServerClient *cl)
+{
+    const float steps = PlayerNoise(&cl->player);
+    return cl->gunNoiseT > 0.0f && cl->gunNoiseM > steps ? cl->gunNoiseM : steps;
+}
+
 #if TOWER_GVEX
 // The creatures' tick: they sense the players that are in the game (started, with the noise each makes) and move; what they are after it goes to the clients.
 static int StepCreatures(NetServer *s, NetMonster *out)
@@ -270,7 +283,7 @@ static int StepCreatures(NetServer *s, NetMonster *out)
     for (int i = 0; i < NET_MAX_PLAYERS && i < GVEX_MAX_TARGETS; ++i) {
         const NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE) continue;       // the audience is out of the game
-        targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, PlayerNoise(&cl->player), cl->vit.status == NETV_DOWNED };
+        targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, NetServer_Noise(cl), cl->vit.status == NETV_DOWNED };
     }
     GvexWorld_Step(s->gvex, targets, GVEX_MAX_TARGETS, NET_TICK_SECS);
     // The blows the creatures landed: the extra health takes them first, then the health; a player who is hit is shoved away from the creature (as in single play).
@@ -315,11 +328,79 @@ static void RunGear(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     if (cmd->buttons & NET_BTN_DROP) NetGear_Drop(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
 }
 
+#if TOWER_GVEX
+int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max)
+{
+    if (!s->gvex || max < 1) return 0;
+    GvexRecord recs[GVEX_MAX_CREATURES];
+    int n = GvexWorld_Records(s->gvex, recs, GVEX_MAX_CREATURES);
+    if (n > max) n = max;
+    const uint32_t when = NetHistory_RewindTick(s->tick, viewLag);
+    for (int i = 0; i < n; ++i) {
+        Vector3 pos = { recs[i].x, recs[i].y, recs[i].z };
+        NetMonHistory_PosAt(&s->mhist, when, recs[i].id, &pos);                         // where the shooter saw it; where it is now when that tick is not kept
+        float height, radius; Color tint;
+        EnemyLook(EnemyHash32(s->map.seed + (uint32_t)recs[i].id * 0x9e3779b1U), &height, &radius, &tint);
+        out[i] = (NetShootTarget){ recs[i].id, pos, radius, height };
+    }
+    return n;
+}
+
+// A gun's shot (slice S3c, docs/net_shots.md): the shot is planned from the player's eye and aim exactly as the single-player game plans it (Gunfire_Plan, from a seed
+// that both ends could work out: who, at which tick), and every pellet is a ray judged against the creatures where the shooter's screen showed them (NetMonHistory,
+// rewound by the command's viewLag, as a punch is), the first body before a wall. Each body hit takes the damage of its pellets after the distance falloff.
+// A player at the eye height of a standing one (height * 0.4); the lean and the aim-down-sights offsets of the screen are not known here (the shot still goes to the
+// crosshair's point, only its start differs by centimetres). Returns the bodies hit.
+static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const WeaponDef *def, float spreadDeg)
+{
+    const ProjectileConfig *pcfg = ProjectileConfig_Get(def->projectile);
+    if (!s->gvex || !pcfg) return 0;
+    const float yaw = cl->player.yaw, pitch = cl->player.pitch;
+    Camera3D cam; memset(&cam, 0, sizeof cam);
+    cam.position = (Vector3){ cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
+    cam.target = (Vector3){ cam.position.x + sinf(yaw) * cosf(pitch), cam.position.y + sinf(pitch), cam.position.z + cosf(yaw) * cosf(pitch) };
+    const AimFrame aim = Aim_FromCamera(&cam);                                         // the frame the screen's own shot is made from
+    uint32_t seed = NetShot_Seed(cl->id, s->tick, 0);
+    ShotPlan plan;
+    if (Gunfire_Plan(def, &aim, &s->map, spreadDeg, &seed, &plan) == 0) return 0;
+    NetShootTarget targets[GVEX_MAX_CREATURES];
+    const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
+    NetShootHit hits[GVEX_MAX_CREATURES];
+    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n, hits, GVEX_MAX_CREATURES);
+    for (int i = 0; i < nh; ++i) GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage);         // (a creature at 0 health is gone)
+    return nh;
+}
+#else
+int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max) { (void)s; (void)viewLag; (void)out; (void)max; return 0; }
+#endif
+
+// The player's hands for this tick: the fire button works the arsenal (the same timing as the single-player game: a windup, then the blow connects, then a
+// cooldown; for a gun, a shot per pull or while held, spending the magazine), RELOAD reloads from the bag, and what the arsenal says happened is judged against the
+// creatures as the shooter's screen showed them and does its damage and knockback.
 static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 {
+    Arsenal *a = &cl->arsenal;
+    const WeaponDef *held = Weapon_Def(a->current);
+    const bool gun = held->kind == WEAPON_KIND_GUN;
+    const bool bagged = gun && held->ammo > AMMO_NONE && held->ammo < AMMO_TYPE_COUNT;           // a kind of rounds that has a bag
+    const bool infinite = gun && (cl->cheat & NET_CHEAT_INF_AMMO) != 0;                             // the cheat panel's INFINITE AMMO (docs/cheats.md)
+    a->ammo = bagged ? cl->bag[held->ammo] : 0;
+    if (infinite) { a->ammo = AMMO_MAX; if (held->magSize > 0) a->mag[a->current] = held->magSize; }
+    const float spreadBefore = Arsenal_SpreadDeg(a);                                              // a shot uses the spread from before it heated the gun
+    if (gun && (cmd->buttons & NET_BTN_RELOAD)) Arsenal_StartReload(a);                            // (the bag is set just above: a reload draws on it)
     ArsenalEvents ev;
-    const bool gun = Weapon_Def(cl->arsenal.current)->kind == WEAPON_KIND_GUN;                // a gun in hand does not shoot in a session yet (slice S3c): held, shown, not fired
-    Arsenal_Update(&cl->arsenal, NET_TICK_SECS, (cmd->buttons & NET_BTN_FIRE) != 0 && !gun, &ev);
+    Arsenal_Update(a, NET_TICK_SECS, (cmd->buttons & NET_BTN_FIRE) != 0, &ev);
+    if (bagged && !infinite) cl->bag[held->ammo] = a->ammo;                                         // what the reload took out
+    if (infinite && held->magSize > 0) a->mag[a->current] = held->magSize;                          // and what the shot spent comes back
+    if (ev.shot && ev.def) {
+        ++cl->shotsFired;
+        cl->gunNoiseT = ev.def->noiseSecs; cl->gunNoiseM = ev.def->noiseMetres;
+#if TOWER_GVEX
+        cl->shotsHit += (unsigned)FireGun(s, cl, cmd, ev.def, spreadBefore);
+#else
+        (void)spreadBefore;
+#endif
+    } else if (cl->gunNoiseT > 0.0f) cl->gunNoiseT -= NET_TICK_SECS;
 #if TOWER_GVEX
     if (!ev.impact || !ev.def || !s->gvex) return;
     const Vector3 eye = { cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
@@ -380,6 +461,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
         cl->buttons = cmd.buttons;
         NetSim_StepWith(&cl->player, &cmd, &s->map, cl->cheat);                             // under the cheats that are on for this player (none unless the server allows them)
         RunGear(s, cl, &cmd);
+        if (cl->vit.status == NETV_ALIVE) NetGear_CollectAmmo(cl->bag, &s->items, cl->player.position);       // rounds on the floor are picked up by walking over them
         RunHands(s, cl, &cmd);
     }
     TickVitals(s);
@@ -410,6 +492,12 @@ void NetServer_Tick(NetServer *s, double nowMs)
             o->hp = NetVitals_Hp255(&cl->vit, vc); o->extra = NetVitals_Extra255(&cl->vit, vc); o->status = cl->vit.status;
             o->bleed = NetVitals_Bleed255(&cl->vit, vc); o->heal = NetVitals_Heal255(&cl->vit, vc);
             NetGear_Wire(&cl->arsenal, o);
+            {
+                const WeaponDef *hd = Weapon_Def(cl->arsenal.current);
+                const bool bagged = hd->kind == WEAPON_KIND_GUN && hd->ammo > AMMO_NONE && hd->ammo < AMMO_TYPE_COUNT;
+                const int bag = !bagged ? 0 : ((cl->cheat & NET_CHEAT_INF_AMMO) ? AMMO_MAX : cl->bag[hd->ammo]);
+                o->ammo = (uint8_t)(bag < 0 ? 0 : (bag > AMMO_MAX ? AMMO_MAX : bag));
+            }
             o->cheat = cl->cheat;
             m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }

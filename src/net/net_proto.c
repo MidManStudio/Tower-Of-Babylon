@@ -59,7 +59,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     NetW_U8(w, o->flags);
     NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
     NetW_U8(w, o->w0); NetW_U8(w, o->w1); NetW_U8(w, o->cur); NetW_U8(w, o->mag); NetW_U8(w, o->cond);
-    NetW_U8(w, o->cheat);
+    NetW_U8(w, o->cheat); NetW_U8(w, o->ammo);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -71,8 +71,8 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->flags = NetR_U8(r);                                                 // all eight flag bits mean something
     o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
     o->w0 = NetR_U8(r); o->w1 = NetR_U8(r); o->cur = NetR_U8(r); o->mag = NetR_U8(r); o->cond = NetR_U8(r);
-    o->cheat = NetR_U8(r);
-    return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
+    o->cheat = NetR_U8(r); o->ammo = NetR_U8(r);
+    return o->ammo <= NET_AMMO_MAX && o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
 }
 
 static bool CharacterOk(const char *s, size_t n)                          // lowercase letters, digits and _ (a roster id), at most NET_CHARACTER_LEN - 1

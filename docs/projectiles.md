@@ -40,7 +40,7 @@ How the pellets of one pull of the trigger are spread: `SHOT_CONE` puts each pel
 ### `projectiles.h` and `projectiles.c`
 
 - `Projectiles_Spawn(config, origin, dir, speed, damage)` fires one. When the pool is full it replaces the one that has flown longest, so a shot is never dropped.
-- `Projectile_FalloffDamage(config, baseDamage, travel)`.
+- `Projectile_FalloffDamage(config, baseDamage, travel)` (it lives in `projectile_config.c`, declared in `projectile_config.h`, so the server of a session can use it without the pool).
 - `ResolveProjectileHits(map, hitFn)`, run after the move each frame. For every live projectile it takes the path from where the projectile was to where it is, and:
   1. casts it against the floor map's walls, floor and ceiling (`Dungeon_Raycast`, the same test the player's collision uses); a wall ends the projectile at the wall, and leaves a spark;
   2. offers points along the path up to that wall to `hitFn(position, radius, damage)`, every 0.25 m (a new projectile also tests the place it left the gun). The first point `hitFn` accepts ends the projectile, or, for a piercer, counts a hit and lets it go on. The damage offered is the falloff damage at the distance that point is from the muzzle.

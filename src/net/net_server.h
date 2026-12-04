@@ -14,6 +14,7 @@
 #include "net_vitals.h"
 #include "net_cheat.h"
 #include "../weapons/pickups.h"
+#include "net_shoot.h"
 
 // The authoritative side: it owns the floor and every player, runs them at NET_TICK_RATE from the commands the clients send (never from
 // positions the clients claim), and tells each client the result in a snapshot every tick. The caller drives time: NetServer_Poll as
@@ -36,6 +37,9 @@ typedef struct {
     uint8_t     cheat;               // the cheats that are on for this player (NET_CHEAT_*): only ever set when the server allows cheats (docs/cheats.md)
     uint16_t    buttons;             // the buttons of the command this tick, after what a downed player may send was taken out of it (NetVitals_Allow): the heal looks at USEHELD
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
+    int         bag[AMMO_TYPE_COUNT];  // the rounds the player carries for each kind of gun (the reserve a reload draws on): filled by walking over ammo boxes (docs/net_shots.md, S3c)
+    float       gunNoiseT, gunNoiseM;  // the last shot is still heard by creatures for this many seconds, this many metres away
+    unsigned    shotsFired, shotsHit;  // guns' pulls of the trigger that fired, and bodies hit by them (for the tests and for tuning)
     NetCmd      ring[NET_INPUT_RING];
     uint32_t    ringTick[NET_INPUT_RING];
     bool        ringHave[NET_INPUT_RING];
@@ -81,5 +85,11 @@ bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 
 // same as the single-player game's); one with no frame kept for that tick (a lag of 0, or older than the ring) is taken where it is now. Writes up to
 // `max` ids and returns how many. 0 in a build without TOWER_GVEX. It judges and changes nothing.
 int NetServer_MeleeTargets(const NetServer *s, uint8_t viewLag, Vector3 eye, float yaw, const WeaponDef *def, uint16_t *ids, int max);
+// The creatures as bodies for a gun's shot (net_shoot.h): each where the shooting player's screen had it, `viewLag` ticks before the tick being run (clamped
+// to NET_REWIND_MAX; a creature with no frame kept for that tick is where it is now), with the size it is drawn and hit with. Writes up to `max` and returns how
+// many. 0 in a build without TOWER_GVEX. It judges and changes nothing.
+int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max);
+// How far a player can be heard by the creatures now: their steps and breathing, or for a moment after a shot, the shot (the gun's noise_metres / noise_secs).
+float NetServer_Noise(const NetServerClient *cl);
 
 #endif

@@ -6,7 +6,7 @@
 // are stubbed. Inside a macro so mray's build, which compiles every .c file, does not pick up a
 // second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
+//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
 // Run:
 //   ./weapons_headless                      checks only
 //   VM_DUMP=/tmp/vm ./weapons_headless      also writes /tmp/vm_<pose>.txt, the view model triangles of several poses
@@ -1125,6 +1125,27 @@ int main(void)
                 for (int i = 0; i < MAX_PICKUPS; ++i) if (F.p[i].active) { if (F.p[i].kind == PICKUP_PIPE) ++have[0]; if (F.p[i].kind == PICKUP_PISTOL) ++have[1]; if (F.p[i].kind == PICKUP_SHOTGUN) ++have[2]; if (F.p[i].kind == PICKUP_RIFLE) ++have[3]; }
                 Check(have[0] == 1 && have[1] == 1 && have[2] == (floor >= 2) && have[3] == (floor >= 3) && PickupPool_Count(&F) == 2 + (floor >= 2) + (floor >= 3), floor == 1 ? "a session's floor 1: a pipe and a pistol" : (floor == 2 ? "floor 2: and a shotgun" : (floor == 3 ? "floor 3: and a rifle" : "floor 4: the same four (and what was owned makes no difference)")));
             }
+        }
+        {   // PICKUPS_WEAPONS_AND_AMMO: a session floor's weapons and two boxes of the rounds of each gun the floor holds (slice S3c)
+            static PickupPool G;
+            for (int floor = 1; floor <= 4; ++floor) {
+                PickupPool_Clear(&G); PickupPool_SpawnForFloor(&G, &g_floor, floor, 0u, PICKUPS_WEAPONS_AND_AMMO);
+                int pistolBoxes = 0, shellBoxes = 0, rifleBoxes = 0, guns = 0, other = 0;
+                for (int i = 0; i < MAX_PICKUPS; ++i) {
+                    if (!G.p[i].active) continue;
+                    const PickupKind k = G.p[i].kind;
+                    if (k == PICKUP_AMMO) ++pistolBoxes; else if (k == PICKUP_SHELLS) ++shellBoxes; else if (k == PICKUP_RIFLE_AMMO) ++rifleBoxes;
+                    else if (k == PICKUP_PIPE || k == PICKUP_PISTOL || k == PICKUP_SHOTGUN || k == PICKUP_RIFLE) ++guns; else ++other;
+                }
+                Check(other == 0 && guns == 2 + (floor >= 2) + (floor >= 3) && pistolBoxes == 2 && shellBoxes == 2 * (floor >= 2) && rifleBoxes == 2 * (floor >= 3), floor == 1 ? "weapons and ammo, floor 1: a pipe and a pistol and two boxes of pistol rounds" : (floor == 2 ? "floor 2: and a shotgun, with two boxes of shells" : (floor == 3 ? "floor 3: and a rifle, with two boxes of rifle rounds" : "floor 4: as floor 3")));
+            }
+            PickupPool_Clear(&G); PickupPool_SpawnForFloor(&G, &g_floor, 3, 0u, PICKUPS_WEAPONS);
+            int boxes = 0; for (int i = 0; i < MAX_PICKUPS; ++i) if (G.p[i].active && Pickup_IsAmmo(G.p[i].kind)) ++boxes;
+            Check(boxes == 0, "PICKUPS_WEAPONS (what true meant) still holds no ammo boxes");
+            PickupPool_Clear(&G); PickupPool_SpawnForFloor(&G, &g_floor, 3, 0u, PICKUPS_WEAPONS_AND_AMMO);
+            int apart = 1;
+            for (int i = 0; i < MAX_PICKUPS; ++i) for (int j = i + 1; j < MAX_PICKUPS; ++j) if (G.p[i].active && G.p[j].active) { const float dx = G.p[i].pos.x - G.p[j].pos.x, dz = G.p[i].pos.z - G.p[j].pos.z; if (dx * dx + dz * dz < 1.0f) apart = 0; }
+            Check(apart, "(and no two items lie on the same spot)");
         }
         int first = -1;
         for (int i = 0; i < MAX_PICKUPS && first < 0; ++i) if (PickupPool_Get(&B, i)->active) first = i;

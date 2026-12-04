@@ -11,7 +11,7 @@ A list of predefined cheats you can tap in a session, so a tester can get to the
 | Cheat | What it does |
 |---|---|
 | GOD MODE (switch) | the creatures' blows do nothing to the player |
-| INFINITE AMMO (switch) | the flag is kept and sent; guns do not fire in a session until slice S3c (shooting), which will read it |
+| INFINITE AMMO (switch) | a gun in hand never runs out: the magazine is kept full at every tick and the bag shown as full (the bag itself is not touched); read by `RunHands` (`net_shots.md`) |
 | INFINITE STAMINA (switch) | the stamina is kept full and the player rested, before and after every step, on both ends |
 | DOUBLE SPEED (switch) | the walking and sprinting speed times 2 (`PlayerController.speedMul`, applied in `PlayerStep`) |
 | FULL HEAL | health and extra health to the top (refused for a downed player: use REVIVE) |
@@ -40,4 +40,6 @@ The layout and the taps, with no drawing (so tests need no raylib; `cheat_panel_
 **Mutation pass:** 34 deliberate breakages of the new code (requests honoured when off, the switches, god mode, the step on both ends, the flags and the welcome, each cheat's rule, the protocol checks, the movement step, the panel's taps, blocked rects and layout) were each caught except one: **the client replaying its history without the cheat flags** (`Reconcile`): it only differs when a small correction happens during a cheat that changes movement, which no test here can make happen on purpose.
 
 ## Not built
-- A single-play panel. A touch or keyboard shortcut to open it (tap CHEAT). More cheats (spawn a ghoul, noclip, set the floor) and infinite ammo's effect (with S3c). The cheat flags are lost when a player leaves (they start again off).
+- A single-play panel. A touch or keyboard shortcut to open it (tap CHEAT). More cheats (spawn a ghoul, noclip, set the floor). The cheat flags are lost when a player leaves (they start again off).
+
+**Found with the shooting slice (round 14):** `InitPlayerController` did not set `speedMul`, so a controller that was not zeroed first (the movement and sim tests start one on the stack) read garbage: `movement_headless.c` failed 24 to 49 checks, a different number on each build. It sets it to 0 now (the ordinary speed). The game was not affected (its controllers start zeroed), but a controller started again would have kept the double speed.

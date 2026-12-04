@@ -30,9 +30,6 @@ void UpdateProjectilesSystem(float dt);
 // piercing one go on. map may be NULL to skip walls. Returns the number of targets hit.
 int ResolveProjectileHits(const FloorMap *map, ProjectileHitFn hit);
 
-// The damage a projectile does after flying `travel` metres: full up to the config's falloff start, fading to falloffMin.
-float Projectile_FalloffDamage(const ProjectileConfig *cfg, float baseDamage, float travel);
-
 // Draws the live projectiles as glowing streaks and the wall sparks, additively and without writing depth. Call after
 // everything opaque in the 3D pass has been drawn.
 void DrawProjectilesSystem(Vector3 viewer);
