@@ -18,6 +18,7 @@
 // The wire's limits are written without the weapon and pickup headers (net_proto.h); these say they still match them.
 typedef char NetGearIdMatchesWeapons[(WEAPON_COUNT - 1 == NET_GEAR_MAX_ID) ? 1 : -1];
 typedef char NetAmmoMaxMatchesWeapons[(AMMO_MAX == NET_AMMO_MAX) ? 1 : -1];
+typedef char NetRemoteWeaponFits[(WEAPON_COUNT - 1 <= NET_GEAR_MAX_ID && NET_GEAR_MAX_ID <= 7) ? 1 : -1];     // the weapon id is three bits of a remote's flags
 typedef char NetItemKindMatchesPickups[((int)PICKUP_STIM == NET_ITEM_KIND_MAX) ? 1 : -1];
 #include "../platform/platform.h"
 #include "net_driver.h"
@@ -351,8 +352,9 @@ int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *o
 // rewound by the command's viewLag, as a punch is), the first body before a wall. Each body hit takes the damage of its pellets after the distance falloff.
 // A player at the eye height of a standing one (height * 0.4); the lean and the aim-down-sights offsets of the screen are not known here (the shot still goes to the
 // crosshair's point, only its start differs by centimetres). Returns the bodies hit.
-static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const WeaponDef *def, float spreadDeg)
+static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const WeaponDef *def, float spreadDeg, int *killed)
 {
+    *killed = 0;
     const ProjectileConfig *pcfg = ProjectileConfig_Get(def->projectile);
     if (!s->gvex || !pcfg) return 0;
     const float yaw = cl->player.yaw, pitch = cl->player.pitch;
@@ -363,11 +365,18 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
     uint32_t seed = NetShot_Seed(cl->id, s->tick, 0);
     ShotPlan plan;
     if (Gunfire_Plan(def, &aim, &s->map, spreadDeg, &seed, &plan) == 0) return 0;
+    if (s->fxN < NET_FX_MAX_SHOTS) {                                                    // the other players' screens draw the tracers of this shot
+        NetFxShot *f = &s->fx[s->fxN++];
+        memset(f, 0, sizeof *f);
+        f->shooter = cl->id; f->weapon = (uint8_t)def->id; f->n = (uint8_t)(plan.n > NET_FX_MAX_PELLETS ? NET_FX_MAX_PELLETS : plan.n);
+        NetFx_SetOrigin(f, plan.origin.x, plan.origin.y, plan.origin.z);
+        for (int i = 0; i < f->n; ++i) { NetFx_SetDir(f, i, plan.dir[i].x, plan.dir[i].y, plan.dir[i].z); f->sp[i] = NetShoot_SpeedByte(pcfg, plan.speed[i]); }
+    }
     NetShootTarget targets[GVEX_MAX_CREATURES];
     const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
     NetShootHit hits[GVEX_MAX_CREATURES];
     const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n, hits, GVEX_MAX_CREATURES);
-    for (int i = 0; i < nh; ++i) GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage);         // (a creature at 0 health is gone)
+    for (int i = 0; i < nh; ++i) if (GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage)) *killed += 1;      // (a creature at 0 health is gone)
     return nh;
 }
 #else
@@ -396,7 +405,12 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
         ++cl->shotsFired;
         cl->gunNoiseT = ev.def->noiseSecs; cl->gunNoiseM = ev.def->noiseMetres;
 #if TOWER_GVEX
-        cl->shotsHit += (unsigned)FireGun(s, cl, cmd, ev.def, spreadBefore);
+        {
+            int killed = 0;
+            const int bodies = FireGun(s, cl, cmd, ev.def, spreadBefore, &killed);
+            cl->shotsHit += (unsigned)bodies;
+            if (bodies > 0) { ++cl->hitSeq; if (killed > 0) ++cl->killSeq; }                    // the hit marker
+        }
 #else
         (void)spreadBefore;
 #endif
@@ -406,10 +420,12 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     const Vector3 eye = { cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
     uint16_t ids[NET_MAX_MONSTERS];
     const int n = NetServer_MeleeTargets(s, cmd->viewLag, eye, cl->player.yaw, ev.def, ids, NET_MAX_MONSTERS);
+    int killed = 0;
     for (int i = 0; i < n; ++i) {
-        if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) continue;              // killed: gone
+        if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) { ++killed; continue; }          // killed: gone
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
     }
+    if (n > 0) { ++cl->hitSeq; if (killed > 0) ++cl->killSeq; }                                  // the hit marker
     if (n > 0) NetGear_Blows(&cl->arsenal, ev.def->id, 1);                             // a swing that lands wears a melee weapon, and it breaks (single play's rule)
 #else
     (void)s; (void)ev;
@@ -441,6 +457,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
 {
     s->nowMs = nowMs;
     const uint32_t T = ++s->tick;
+    s->fxN = 0;                                                                              // this tick's shots start over
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
         NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed) continue;
@@ -499,6 +516,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
                 o->ammo = (uint8_t)(bag < 0 ? 0 : (bag > AMMO_MAX ? AMMO_MAX : bag));
             }
             o->cheat = cl->cheat;
+            o->hits = cl->hitSeq; o->kills = cl->killSeq;
             m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
@@ -507,6 +525,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             NetSim_Remote(&s->c[j].player, s->c[j].id, r);
             if (s->c[j].vit.status == NETV_DOWNED) r->flags |= NET_REM_DOWNED;
             else if (s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;
+            r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
         }
 #if TOWER_GVEX
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);
@@ -514,5 +533,11 @@ void NetServer_Tick(NetServer *s, double nowMs)
 #endif
         Send(&cl->tp, &m, false);
         ++s->snapshotsSent;
+        if (s->fxN > 0) {                                                                   // the shots of this tick that were not this player's own (their screen has them already)
+            NetMsg fm; memset(&fm, 0, sizeof fm);
+            fm.kind = NET_MSG_FX; fm.u.fx.serverTick = T;
+            for (int k = 0; k < s->fxN; ++k) if (s->fx[k].shooter != cl->id) fm.u.fx.shot[fm.u.fx.n++] = s->fx[k];
+            if (fm.u.fx.n > 0) { Send(&cl->tp, &fm, false); ++s->fxSent; }
+        }
     }
 }

@@ -72,6 +72,9 @@ typedef struct {
 
     NetClientVitals vit;                       // the newest the server has said (hp 255, standing, until it says otherwise)
     bool            cheats;                    // the server said it allows the cheat panel's cheats (the Welcome); the panel is shown only then (docs/cheats.md)
+    uint8_t         hitCount, killCount;       // the owner state's counters of own attacks that hurt a creature and that killed one (NetClient_HitCounts)
+    NetFxShot       fxq[16];                   // other players' shots waiting for the screen (NetClient_TakeFx)
+    int             fxN;
     uint8_t         cheatFlags;                // the cheats on for this player (NET_CHEAT_*), as the newest snapshot says: the prediction steps under them
     NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
     uint32_t        vitTick;                   // the server tick of it
@@ -94,6 +97,8 @@ Vector3 NetClient_ViewPos(const NetClient *c);
 // The flags (NET_REM_*) of another player in the newest snapshot that has them; 0 for one that is not there. Downed players are drawn lying and can be healed;
 // the audience is not drawn at all.
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id);
+// The weapon another player holds (a WeaponId; 0: the hands, or nobody there), from the newest snapshot that has them.
+uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id);
 // The downed player nearest to this player, within `range` metres (as the screen shows both), and its id. False if there is none. The prompt to hold USE.
 bool    NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint8_t *id);
 // For the audience: the next player after `afterId` (wrapping round, never this player) who can be watched: not in the audience, standing ones before downed ones.
@@ -111,7 +116,12 @@ Vector3 NetClient_ViewPosAt(const NetClient *c, float alpha);
 float   NetClient_Alpha(const NetClient *c);
 // The viewLag a command made now for `tick` carries (net_proto.h): that tick minus the server tick the others are drawn at on this screen right now
 // (the estimated server tick minus NET_INTERP_TICKS), rounded, 0 to 255; 0 before the first snapshot. The server rewinds by it to judge a shot.
-uint8_t NetClient_ViewLag(const NetClient *c, double nowMs, uint32_t tick);                                                // 0 to 1: how far the next tick is from the last
+uint8_t NetClient_ViewLag(const NetClient *c, double nowMs, uint32_t tick);
+// The shots the other players fired since the last call (what their screens' tracers are made from): up to `max`, oldest first; the queue holds 16 and drops the oldest
+// beyond that. A shot lost with its datagram is simply never drawn.
+int NetClient_TakeFx(NetClient *c, NetFxShot *out, int max);
+// The player's own attacks that hurt a creature, and those that killed one, as the counters the server keeps (they wrap at 256): the screen shows a hit marker when they change.
+void NetClient_HitCounts(const NetClient *c, uint8_t *hits, uint8_t *kills);                                                // 0 to 1: how far the next tick is from the last
 // Where another player is drawn, nowMs; false when no snapshot has had them. Between two snapshots, a little in the past; past the newest, held.
 bool NetClient_RemoteView(const NetClient *c, uint8_t id, double nowMs, Vector3 *pos, float *yaw);
 

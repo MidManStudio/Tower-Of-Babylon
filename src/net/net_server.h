@@ -39,6 +39,7 @@ typedef struct {
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
     int         bag[AMMO_TYPE_COUNT];  // the rounds the player carries for each kind of gun (the reserve a reload draws on): filled by walking over ammo boxes (docs/net_shots.md, S3c)
     float       gunNoiseT, gunNoiseM;  // the last shot is still heard by creatures for this many seconds, this many metres away
+    uint8_t     hitSeq, killSeq;       // counters that wrap: attacks of this player (a blow or a shot) that hurt a creature, and that killed one (the owner state's hits and kills: the hit marker)
     unsigned    shotsFired, shotsHit;  // guns' pulls of the trigger that fired, and bodies hit by them (for the tests and for tuning)
     NetCmd      ring[NET_INPUT_RING];
     uint32_t    ringTick[NET_INPUT_RING];
@@ -59,6 +60,9 @@ typedef struct {
     double      nowMs;
     NetServerClient c[NET_MAX_PLAYERS];
     unsigned    snapshotsSent;
+    NetFxShot   fx[NET_FX_MAX_SHOTS];  // the shots fired this tick, for the other players' screens (NET_MSG_FX)
+    int         fxN;
+    unsigned    fxSent;            // datagrams of them sent (for the tests)
     NetHistory  hist;                // where everyone was at each of the last ticks (net_history.h)
     bool        cheats;              // this server does the cheat panel's cheats (set by whoever opens it: a game made for testing, or the server program's --cheats); off ignores every request
     unsigned    cheatsRefused;       // requests that came while cheats were off

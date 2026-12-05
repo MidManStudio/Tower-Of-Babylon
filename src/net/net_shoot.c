@@ -81,3 +81,14 @@ int NetShoot_Judge(const FloorMap *map, const ShotPlan *plan, const ProjectileCo
     }
     return nOut;
 }
+
+uint8_t NetShoot_SpeedByte(const ProjectileConfig *cfg, float speed)
+{
+    const float span = cfg->speedMax - cfg->speedMin;
+    if (span <= 1e-4f) return 0;
+    float u = (speed - cfg->speedMin) / span;
+    if (!(u > 0.0f)) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    return (uint8_t)lroundf(u * 255.0f);
+}
+float NetShoot_SpeedFromByte(const ProjectileConfig *cfg, uint8_t b) { return cfg->speedMin + (cfg->speedMax - cfg->speedMin) * ((float)b / 255.0f); }

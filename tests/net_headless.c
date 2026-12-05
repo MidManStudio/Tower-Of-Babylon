@@ -171,7 +171,7 @@ int main(void)
         msgs[4].kind = NET_MSG_SNAPSHOT; msgs[4].u.snap.serverTick = 555; msgs[4].u.snap.started = 1; msgs[4].u.snap.margin = -3;
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
-        msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200; msgs[4].u.snap.owner.ammo = 57;
+        msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200; msgs[4].u.snap.owner.ammo = 57; msgs[4].u.snap.owner.hits = 250; msgs[4].u.snap.owner.kills = 3;
         msgs[4].u.snap.owner.cheat = NET_CHEAT_GOD | NET_CHEAT_FAST;
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
@@ -191,7 +191,7 @@ int main(void)
         {
             NetMsg back;
             const size_t n4 = NetProto_Encode(&msgs[4], buf, sizeof buf);
-            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.w0 == 1 && back.u.snap.owner.w1 == NET_GEAR_MAX_ID && back.u.snap.owner.cur == NET_GEAR_MAX_ID && back.u.snap.owner.mag == 7 && back.u.snap.owner.cond == 200 && back.u.snap.owner.ammo == 57, "the weapons held, the one in hand, its magazine and its condition come back as they went");
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.w0 == 1 && back.u.snap.owner.w1 == NET_GEAR_MAX_ID && back.u.snap.owner.cur == NET_GEAR_MAX_ID && back.u.snap.owner.mag == 7 && back.u.snap.owner.cond == 200 && back.u.snap.owner.ammo == 57 && back.u.snap.owner.hits == 250 && back.u.snap.owner.kills == 3, "the weapons held, the one in hand, its magazine and its condition come back as they went");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.cheat == (NET_CHEAT_GOD | NET_CHEAT_FAST), "the cheats that are on come back as they went");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.nItem == 2 && back.u.snap.item[0].id == 3 && back.u.snap.item[0].kind == 1 && back.u.snap.item[0].px == 12000 && back.u.snap.item[0].pz == -5000 && back.u.snap.item[1].id == 9 && back.u.snap.item[1].kind == NET_ITEM_KIND_MAX && back.u.snap.item[1].count == 40, "and so do the items on the floor");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
@@ -219,11 +219,15 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 12, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags and its ammo), and the first one's flags byte
+        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
-        buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte (the owner's eight flag bits all mean something now)
-        Check(!NetProto_Decode(buf, lens[4], &o), "unknown flag bits on another player are refused"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte: weapon 7 (and the audience bit)
+        Check(!NetProto_Decode(buf, lens[4], &o), "a weapon that does not exist in another player's flags is refused"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT] = (uint8_t)(NET_GEAR_MAX_ID << NET_REM_WEAPON_SHIFT) | NET_REM_GROUNDED;
+        Check(NetProto_Decode(buf, lens[4], &o) && NET_REM_WEAPON(o.u.snap.remote[0].flags) == NET_GEAR_MAX_ID && (o.u.snap.remote[0].flags & NET_REM_GROUNDED), "the weapon they hold, up to the highest there is, travels in the top bits beside the other flags"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT] = (uint8_t)((NET_GEAR_MAX_ID + 1) << NET_REM_WEAPON_SHIFT);
+        Check(!NetProto_Decode(buf, lens[4], &o), "one more than that is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = NET_REM_DOWNED | NET_REM_AUDIENCE;
         Check(!NetProto_Decode(buf, lens[4], &o), "a player who is both downed and in the audience is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = NET_REM_DOWNED | NET_REM_GROUNDED;
@@ -235,7 +239,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - 7, OWN_CUR = NREM_AT - 5, OWN_CHEAT = NREM_AT - 2, OWN_AMMO = NREM_AT - 1, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - 9, OWN_CUR = NREM_AT - 7, OWN_CHEAT = NREM_AT - 4, OWN_AMMO = NREM_AT - 3, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
@@ -392,6 +396,64 @@ int main(void)
         NetClient_Init(&g_cl[0], NetLoopback_End(&extra, 0), "steve", g_now);
         NetLoopback_Advance(&extra, g_now + 20.0); NetClient_Poll(&g_cl[0], g_now + 20.0);
         Check(fifth == -1 && g_cl[0].state == NETC_CLOSED && g_cl[0].closedReason == NET_DISC_FULL, "a fifth client on a four-player server is told it is full");
+    }
+
+    printf("\nthe shots the other screens draw (NET_MSG_FX, docs/net_shots.md)\n");
+    {
+        uint8_t fb[NET_MTU]; NetMsg fm, back;
+        memset(&fm, 0, sizeof fm); fm.kind = NET_MSG_FX; fm.u.fx.serverTick = 4242; fm.u.fx.n = 2;
+        NetFxShot *a = &fm.u.fx.shot[0], *b = &fm.u.fx.shot[1];
+        a->shooter = 1; a->weapon = 2; a->n = 1; NetFx_SetOrigin(a, 12.3456f, 0.75f, 200.5f); NetFx_SetDir(a, 0, 0.0f, 0.0f, 1.0f); a->sp[0] = 200;
+        b->shooter = 3; b->weapon = NET_GEAR_MAX_ID; b->n = NET_FX_MAX_PELLETS; NetFx_SetOrigin(b, -3.0f, 1.2f, 0.01f);
+        for (int i = 0; i < NET_FX_MAX_PELLETS; ++i) { NetFx_SetDir(b, i, sinf((float)i), 0.1f * (float)i - 0.3f, cosf((float)i)); b->sp[i] = (uint8_t)(i * 30); }
+        const size_t n = NetProto_Encode(&fm, fb, sizeof fb);
+        Check(n > 0 && n < 200, "a message of two shots (a pistol's and a shotgun's eight pellets) encodes into a small datagram");
+        Check(NetProto_Decode(fb, n, &back) && back.kind == NET_MSG_FX && back.u.fx.serverTick == 4242 && back.u.fx.n == 2 && memcmp(&back.u.fx.shot[0], a, sizeof *a) == 0 && memcmp(&back.u.fx.shot[1], b, sizeof *b) == 0, "and decodes to the same shots, field by field");
+        float o[3]; NetFx_Origin(&back.u.fx.shot[0], o);
+        Check(fabsf(o[0] - 12.3456f) < 0.01f && fabsf(o[1] - 0.75f) < 0.01f && fabsf(o[2] - 200.5f) < 0.01f, "the origin comes back to within a centimetre and a half (64ths of a metre)");
+        int dirsOk = 1;
+        for (int k = 0; k < 400; ++k) {                                                      // directions all round, the poles and the wrap at north included
+            const float az = (float)k * 0.0157f, el = -1.57f + (float)(k % 37) * 0.0849f;
+            float dx = sinf(az) * cosf(el), dy = sinf(el), dz = cosf(az) * cosf(el), q[3];
+            NetFxShot t; memset(&t, 0, sizeof t); NetFx_SetDir(&t, 0, dx, dy, dz); NetFx_Dir(&t, 0, q);
+            if (fabsf(q[0] - dx) > 2e-3f || fabsf(q[1] - dy) > 2e-3f || fabsf(q[2] - dz) > 2e-3f || fabsf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] - 1.0f) > 1e-3f) dirsOk = 0;
+        }
+        { float up[3], dn[3], nn[3]; NetFxShot t; memset(&t, 0, sizeof t); NetFx_SetDir(&t, 0, 0, 1, 0); NetFx_Dir(&t, 0, up); NetFx_SetDir(&t, 0, 0, -1, 0); NetFx_Dir(&t, 0, dn); NetFx_SetDir(&t, 0, 0, 0, -1); NetFx_Dir(&t, 0, nn);
+          if (up[1] < 0.999f || dn[1] > -0.999f || nn[2] > -0.999f) dirsOk = 0; }
+        Check(dirsOk, "a direction comes back as a unit vector within a thousandth, all round, straight up and down and due south included");
+        { NetFxShot t; memset(&t, 0, sizeof t); NetFx_SetOrigin(&t, 1.0e9f, -1.0e9f, NAN); float q[3]; NetFx_Origin(&t, q);
+          Check(q[0] > 500.0f && q[1] < -500.0f && isfinite(q[2]), "an origin far out of range is held to what the field can say (and nothing becomes not-a-number)"); }
+
+        NetMsg bad = fm; bad.u.fx.n = 0;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "a message with no shots is not sent");
+        bad = fm; bad.u.fx.n = NET_FX_MAX_SHOTS + 1;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "and one with more shots than the limit is not either");
+        bad = fm; bad.u.fx.shot[1].n = 0;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "a shot with no pellets is not sent");
+        bad = fm; bad.u.fx.shot[1].n = NET_FX_MAX_PELLETS + 1;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "nor one with too many");
+        bad = fm; bad.u.fx.shot[0].shooter = NET_MAX_PLAYERS;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "nor from a player who cannot exist");
+        bad = fm; bad.u.fx.shot[0].weapon = NET_GEAR_MAX_ID + 1;
+        Check(NetProto_Encode(&bad, fb, sizeof fb) == 0, "nor of a weapon that does not exist");
+        uint8_t cp[NET_MTU]; memcpy(cp, fb, 0);
+        const size_t good = NetProto_Encode(&fm, cp, sizeof cp);
+        int truncOk = 1;
+        for (size_t cut = 0; cut < good; ++cut) if (NetProto_Decode(cp, cut, &back)) truncOk = 0;
+        Check(truncOk, "every shorter prefix of the datagram is refused");
+        uint8_t mut[NET_MTU]; memcpy(mut, cp, good);
+        mut[7] = 0;                                                                            // the count of shots (after 'T', 'B', the tag and the four bytes of the tick)
+        Check(!NetProto_Decode(mut, good, &back), "a datagram that says it holds no shots is refused");
+        memcpy(mut, cp, good); mut[7] = NET_FX_MAX_SHOTS + 1;
+        Check(!NetProto_Decode(mut, good, &back), "and one that says it holds more than the limit");
+        memcpy(mut, cp, good); mut[8] = NET_MAX_PLAYERS;
+        Check(!NetProto_Decode(mut, good, &back), "and one from a shooter who cannot exist");
+        memcpy(mut, cp, good); mut[10] = 0;
+        Check(!NetProto_Decode(mut, good, &back), "and a first shot with no pellets");
+        memcpy(mut, cp, good); mut[9] = NET_GEAR_MAX_ID + 1;
+        Check(!NetProto_Decode(mut, good, &back), "and a first shot of a weapon that does not exist");
+        memcpy(mut, cp, good); mut[10] = NET_FX_MAX_PELLETS + 1;
+        Check(!NetProto_Decode(mut, good, &back), "and a first shot that says it has more pellets than there can be");
     }
 
     printf("\nthe cheat panel on the wire (docs/cheats.md)\n");

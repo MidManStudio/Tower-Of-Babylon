@@ -138,7 +138,15 @@ void NetClient_Poll(NetClient *c, double nowMs)
         else if (m.kind == NET_MSG_DISCONNECT) { c->state = NETC_CLOSED; c->closedReason = m.u.disc.reason; return; }
     }
     for (int k = 0; k < 64 && (n = c->tp.recvDatagram(c->tp.self, buf, sizeof buf)) != 0; ++k) {
-        if (n < 0 || !NetProto_Decode(buf, (size_t)n, &m) || m.kind != NET_MSG_SNAPSHOT || c->state != NETC_PLAYING) continue;
+        if (n < 0 || !NetProto_Decode(buf, (size_t)n, &m) || c->state != NETC_PLAYING) continue;
+        if (m.kind == NET_MSG_FX) {                                                   // other players' shots: kept for the screen to draw
+            for (int i = 0; i < m.u.fx.n; ++i) {
+                if (c->fxN == 16) { memmove(&c->fxq[0], &c->fxq[1], sizeof(NetFxShot) * 15); c->fxN = 15; }
+                c->fxq[c->fxN++] = m.u.fx.shot[i];
+            }
+            continue;
+        }
+        if (m.kind != NET_MSG_SNAPSHOT) continue;
         ++c->snapshotsSeen;
         if (m.u.snap.serverTick > c->lastServerTick) { c->lastServerTick = m.u.snap.serverTick; c->lastSnapMs = nowMs; }
         AddSnapshot(c, &m.u.snap, nowMs);
@@ -146,6 +154,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
             c->vitTick = m.u.snap.serverTick;
             c->vit = (NetClientVitals){ m.u.snap.owner.hp, m.u.snap.owner.extra, m.u.snap.owner.status, m.u.snap.owner.bleed, m.u.snap.owner.heal };
             c->cheatFlags = m.u.snap.owner.cheat;
+            c->hitCount = m.u.snap.owner.hits; c->killCount = m.u.snap.owner.kills;
             c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond, m.u.snap.owner.ammo };
         }
         Reconcile(c, &m.u.snap);
@@ -232,6 +241,18 @@ Vector3 NetClient_ViewPos(const NetClient *c)
     return (Vector3){ c->player.position.x + c->errOffset.x, c->player.position.y + c->errOffset.y, c->player.position.z + c->errOffset.z };
 }
 
+int NetClient_TakeFx(NetClient *c, NetFxShot *out, int max)
+{
+    int n = c->fxN < max ? c->fxN : max;
+    if (n < 0) n = 0;
+    if (n > 0) memcpy(out, c->fxq, sizeof(NetFxShot) * (size_t)n);
+    if (n < c->fxN) memmove(&c->fxq[0], &c->fxq[n], sizeof(NetFxShot) * (size_t)(c->fxN - n));
+    c->fxN -= n;
+    return n;
+}
+
+void NetClient_HitCounts(const NetClient *c, uint8_t *hits, uint8_t *kills) { *hits = c->hitCount; *kills = c->killCount; }
+
 uint8_t NetClient_ViewLag(const NetClient *c, double nowMs, uint32_t tick)
 {
     if (c->snapCount == 0) return 0;
@@ -298,6 +319,8 @@ bool NetClient_RemoteView(const NetClient *c, uint8_t id, double nowMs, Vector3 
     *pos = RemotePos(r); *yaw = RemoteYaw(r);
     return true;
 }
+
+uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id) { return (uint8_t)NET_REM_WEAPON(NetClient_RemoteFlags(c, id)); }
 
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id)
 {

@@ -59,7 +59,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     NetW_U8(w, o->flags);
     NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
     NetW_U8(w, o->w0); NetW_U8(w, o->w1); NetW_U8(w, o->cur); NetW_U8(w, o->mag); NetW_U8(w, o->cond);
-    NetW_U8(w, o->cheat); NetW_U8(w, o->ammo);
+    NetW_U8(w, o->cheat); NetW_U8(w, o->ammo); NetW_U8(w, o->hits); NetW_U8(w, o->kills);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -71,8 +71,29 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->flags = NetR_U8(r);                                                 // all eight flag bits mean something
     o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
     o->w0 = NetR_U8(r); o->w1 = NetR_U8(r); o->cur = NetR_U8(r); o->mag = NetR_U8(r); o->cond = NetR_U8(r);
-    o->cheat = NetR_U8(r); o->ammo = NetR_U8(r);
+    o->cheat = NetR_U8(r); o->ammo = NetR_U8(r); o->hits = NetR_U8(r); o->kills = NetR_U8(r);
     return o->ammo <= NET_AMMO_MAX && o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
+}
+
+void NetFx_SetOrigin(NetFxShot *s, float x, float y, float z)
+{
+    const float v[3] = { x, y, z };
+    int16_t *o[3] = { &s->ox, &s->oy, &s->oz };
+    for (int i = 0; i < 3; ++i) { float q = roundf(v[i] * 64.0f); if (!(q > -32768.0f)) q = -32768.0f; if (q > 32767.0f) q = 32767.0f; *o[i] = (int16_t)q; }
+}
+void NetFx_Origin(const NetFxShot *s, float out[3]) { out[0] = (float)s->ox / 64.0f; out[1] = (float)s->oy / 64.0f; out[2] = (float)s->oz / 64.0f; }
+void NetFx_SetDir(NetFxShot *s, int i, float dx, float dy, float dz)
+{
+    float az = atan2f(dx, dz);
+    if (az < 0.0f) az += 6.28318531f;
+    float y = dy; if (y > 1.0f) y = 1.0f; if (y < -1.0f) y = -1.0f;
+    s->az[i] = (uint16_t)((uint32_t)lroundf(az / 6.28318531f * 65536.0f) & 0xFFFFu);
+    s->el[i] = (int16_t)lroundf(asinf(y) / 1.57079633f * 32767.0f);
+}
+void NetFx_Dir(const NetFxShot *s, int i, float out[3])
+{
+    const float az = (float)s->az[i] / 65536.0f * 6.28318531f, el = (float)s->el[i] / 32767.0f * 1.57079633f, c = cosf(el);
+    out[0] = sinf(az) * c; out[1] = sinf(el); out[2] = cosf(az) * c;
 }
 
 static bool CharacterOk(const char *s, size_t n)                          // lowercase letters, digits and _ (a roster id), at most NET_CHARACTER_LEN - 1
@@ -105,6 +126,17 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         if (m->u.cheat.op < 1 || m->u.cheat.op > NET_CHEAT_OPS) return 0;
         NetW_U8(&w, 19); NetW_U8(&w, m->u.cheat.op); NetW_I32(&w, m->u.cheat.arg);
         break;
+    case NET_MSG_FX: {
+        const NetFx *f = &m->u.fx;
+        if (f->n < 1 || f->n > NET_FX_MAX_SHOTS) return 0;
+        NetW_U8(&w, 20); NetW_U32(&w, f->serverTick); NetW_U8(&w, f->n);
+        for (int i = 0; i < f->n; ++i) {
+            const NetFxShot *t = &f->shot[i];
+            if (t->n < 1 || t->n > NET_FX_MAX_PELLETS || t->shooter >= NET_MAX_PLAYERS || t->weapon > NET_GEAR_MAX_ID) return 0;
+            NetW_U8(&w, t->shooter); NetW_U8(&w, t->weapon); NetW_U8(&w, t->n); NetW_I16(&w, t->ox); NetW_I16(&w, t->oy); NetW_I16(&w, t->oz);
+            for (int k = 0; k < t->n; ++k) { NetW_U16(&w, t->az[k]); NetW_I16(&w, t->el[k]); NetW_U8(&w, t->sp[k]); }
+        }
+        break; }
     case NET_MSG_DISCONNECT:
         NetW_U8(&w, 18); NetW_U8(&w, m->u.disc.reason);
         break;
@@ -174,6 +206,18 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         out->u.cheat.op = NetR_U8(&r); out->u.cheat.arg = NetR_I32(&r);
         if (out->u.cheat.op < 1 || out->u.cheat.op > NET_CHEAT_OPS) return false;
         break;
+    case 20: {
+        out->kind = NET_MSG_FX;
+        NetFx *f = &out->u.fx; memset(f, 0, sizeof *f);
+        f->serverTick = NetR_U32(&r); f->n = NetR_U8(&r);
+        if (f->n < 1 || f->n > NET_FX_MAX_SHOTS) return false;
+        for (int i = 0; i < f->n; ++i) {
+            NetFxShot *t = &f->shot[i];
+            t->shooter = NetR_U8(&r); t->weapon = NetR_U8(&r); t->n = NetR_U8(&r); t->ox = NetR_I16(&r); t->oy = NetR_I16(&r); t->oz = NetR_I16(&r);
+            if (t->n < 1 || t->n > NET_FX_MAX_PELLETS || t->shooter >= NET_MAX_PLAYERS || t->weapon > NET_GEAR_MAX_ID) return false;
+            for (int k = 0; k < t->n; ++k) { t->az[k] = NetR_U16(&r); t->el[k] = NetR_I16(&r); t->sp[k] = NetR_U8(&r); }
+        }
+        break; }
     case 18:
         out->kind = NET_MSG_DISCONNECT;
         out->u.disc.reason = NetR_U8(&r);
@@ -197,7 +241,7 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         for (int i = 0; i < s->nRemote; ++i) {
             NetRemote *m = &s->remote[i];
             m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r);
-            if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE)) || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
+            if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE | (7 << NET_REM_WEAPON_SHIFT))) || NET_REM_WEAPON(m->flags) > NET_GEAR_MAX_ID || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
         }
         s->nMonster = NetR_U8(&r);
         if (s->nMonster > NET_MAX_MONSTERS) return false;

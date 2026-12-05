@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -22,6 +22,8 @@
 #include "net/net_server.h"
 #include "net/net_gear.h"
 #include "net/net_vitals.h"
+#include "net/net_shoot.h"
+#include "lobby/touch_view.h"
 #include "net/net_wire.h"
 #include "weapons/weapons.h"
 
@@ -53,12 +55,13 @@ static int g_use[2];                                       // set by the test: t
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
 static float g_pitch[2];                                   // and how far up (radians; down is negative)
+static float g_move[2];                                    // forward (-1: forward is -y on the stick) or back (1), when the player is not sprinting
 static NetCmd Cmd(void *user, uint32_t tick)
 {
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
     const uint16_t once = g_press[k]; g_press[k] = 0;
-    return NetCmd_Make(0, sprint ? 1.0f : 0.0f, g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
+    return NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
 }
 
 static void World(float latency, float jitter, float loss)
@@ -71,6 +74,7 @@ static void World(float latency, float jitter, float loss)
     memset(g_press, 0, sizeof g_press);
     memset(g_yaw, 0, sizeof g_yaw);
     memset(g_pitch, 0, sizeof g_pitch);
+    memset(g_move, 0, sizeof g_move);
     memset(&g_keep, 0, sizeof g_keep);
     NetServer_Init(&g_srv, SEED, FLOOR);
     g_srv.cheats = g_cheatsOn != 0;
@@ -179,6 +183,49 @@ static float ShownYawError(const NetClient *c, const NetMonsterView *v)
     float d = fabsf(v->yaw - a->yaw);
     d = fmodf(d, 6.28318531f);
     return d > 3.14159265f ? 6.28318531f - d : d;
+}
+
+// A player who plays as a person does: walks up to the creature, turns to face it, holds fire; the creature fights back (shoves, blows). Over a link with the given latency.
+// Returns the creature's health afterwards (0: it died), and says how many of the player's attacks hurt it and what the counters the server keeps said.
+typedef struct { float hpAfter; int blows; unsigned hitSeq, killSeq; int playerHp; int playerStatus; unsigned clientHits, clientKills; } DuelResult;
+static DuelResult Duel(float latency, float seconds)
+{
+    DuelResult r; memset(&r, 0, sizeof r);
+    World(latency, 4.0f, 0.0f);
+    Run(600.0);
+    int id = -1; float dx = 0.0f, dz = 0.0f;
+    FindSideTo(5.0f, &id, &dx, &dz, -1);
+    GvexRecord rec[GVEX_MAX_CREATURES];
+    const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+    for (int i = 0; i < nrec; ++i) if (rec[i].id != id) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
+    GvexRecord c; RecOf(id, &c);
+    g_srv.c[1].player.position = (Vector3){ c.x + 80.0f, c.y, c.z };
+    Stand(0, &c, dx, dz, 5.0f, 1);
+    float lastHp = c.health;
+    for (int step = 0; step < (int)(seconds * 1000.0f / 30.0f); ++step) {
+        GvexRecord cur;
+        if (!RecOf(id, &cur)) break;
+        const Vector3 me = g_srv.c[0].player.position;
+        const float ex = cur.x - me.x, ez = cur.z - me.z, d = sqrtf(ex * ex + ez * ez);
+        float yaw = atan2f(ex, ez); if (yaw < 0.0f) yaw += 6.28318531f;
+        g_yaw[0] = yaw;
+        g_move[0] = d > 1.3f ? -1.0f : 0.0f;                       // forward is -y on the stick
+        g_fire[0] = d < 2.4f;
+        Run(30.0);
+        GvexRecord now;
+        if (!RecOf(id, &now)) { ++r.blows; lastHp = 0.0f; break; }
+        if (now.health < lastHp - 0.01f) { ++r.blows; lastHp = now.health; }
+    }
+    g_fire[0] = 0; g_move[0] = 0.0f;
+    Run(600.0);                                                      // the last snapshots reach the screen
+    GvexRecord fin;
+    r.hpAfter = RecOf(id, &fin) ? fin.health : 0.0f;
+    r.hitSeq = g_srv.c[0].hitSeq; r.killSeq = g_srv.c[0].killSeq;
+    r.playerHp = (int)g_srv.c[0].vit.hp; r.playerStatus = (int)g_srv.c[0].vit.status;
+    uint8_t ch, ck; NetClient_HitCounts(&g_cl[0], &ch, &ck); r.clientHits = ch; r.clientKills = ck;
+    g_fire[0] = 0; g_move[0] = 0.0f;
+    Finish();
+    return r;
 }
 
 int main(void)
@@ -756,6 +803,91 @@ int main(void)
 
     }
 
+    printf("the round touch buttons a session shows: USE (pick up, revive), SWAP, RELOAD (lobby/touch_view.h)\n");
+    {
+        HudView hv;
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        {   // no creature to spoil it: one that hurts a downed teammate puts them in the audience (docs/vitals.md)
+            GvexRecord rec[GVEX_MAX_CREATURES];
+            const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+            for (int i = 0; i < nrec; ++i) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
+        }
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 base = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ base.x + 40.0f, base.y, base.z };
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.alive && !hv.useShown && hv.weaponsOwned == 0 && !hv.reloadShown, "empty-handed with nothing near: no USE, no SWAP, no RELOAD");
+        g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
+        g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHOTGUN, .count = 1, .pos = { base.x + 12.0f, 0.0f, base.z } };
+        Run(400.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.useShown && strncmp(hv.useLabel, "PICKUP\n", 7) == 0 && strstr(hv.useLabel, Pickup_Label(PICKUP_PISTOL)) != NULL && !hv.useLocked, "a pistol within reach: the USE button is shown, and says PICKUP and what (the first session HUD had no such button at all)");
+        g_srv.items.p[0].active = false;
+        Run(400.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(!hv.useShown, "a shotgun 12 m away is out of reach: no USE button");
+        g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
+        Run(300.0);
+        g_press[0] = NET_BTN_USE; Run(300.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(g_srv.c[0].arsenal.current == WEAPON_PISTOL && hv.weaponsOwned == 1 && !hv.useShown, "after picking it up: one weapon held (no SWAP yet) and nothing left to use");
+        Check(!hv.reloadShown, "a loaded pistol with no rounds in the bag: no RELOAD");
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 20;
+        Run(300.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.reloadShown, "a magazine with room and rounds in the bag: RELOAD is shown");
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = Weapon_Def(WEAPON_PISTOL)->magSize;
+        Run(300.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(!hv.reloadShown, "a full magazine with rounds in the bag: nothing to reload");
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        Run(300.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(!hv.reloadShown, "and with room in the magazine but the bag empty it is not");
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PIPE);
+        Run(300.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.weaponsOwned == 2, "a second weapon: SWAP is shown (two held)");
+
+        // a downed teammate beside the player
+        g_srv.c[1].player.position = (Vector3){ base.x + 1.0f, base.y, base.z };
+        g_srv.c[1].vit.status = NETV_DOWNED; g_srv.c[1].vit.hp = 0.0f; g_srv.c[1].vit.bleed = VitalsConfig_Get()->bleedSecs;     // (a bleed-out clock that has run out is the audience)
+        g_srv.items.p[2] = (Pickup){ .active = true, .kind = PICKUP_RIFLE, .count = 1, .pos = { base.x + 0.4f, 0.0f, base.z } };
+        Run(500.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.useShown && strcmp(hv.useLabel, "HOLD\nREVIVE") == 0, "a downed teammate within reach: the USE button is shown and says HOLD REVIVE (even with a rifle lying there too: reviving is what holding does)");
+        g_srv.items.p[2].active = false;
+        Run(500.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(hv.useShown && strcmp(hv.useLabel, "HOLD\nREVIVE") == 0, "the downed teammate alone, with nothing else lying near: the USE button is still shown (it is the only way to revive them)");
+        g_srv.c[1].player.position = (Vector3){ base.x + 9.0f, base.y, base.z };
+        Run(500.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(!hv.useShown, "the same teammate 9 m away: no USE button");
+        g_srv.c[1].player.position = (Vector3){ base.x + 1.0f, base.y, base.z };
+        g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = VitalsConfig_Get()->bleedSecs;
+        Run(500.0);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        Check(!hv.alive && !hv.useShown && !hv.reloadShown, "a player who is down themselves has no USE and no RELOAD");
+        Finish();
+    }
+
+    printf("a player who walks up to a ghoul and punches it, the way a person plays (slice S3a, the bug report: punches did nothing)\n");
+    {
+        const float lat[3] = { 30.0f, 80.0f, 150.0f };
+        for (int i = 0; i < 3; ++i) {
+            const DuelResult r = Duel(lat[i], 14.0f);
+            char what[220];
+            snprintf(what, sizeof what, "latency %.0f ms: the ghoul dies of the punches (10 blows of 10 on its 100 health) and the player is still on their feet", lat[i]);
+            Check(r.hpAfter == 0.0f && r.blows >= 10 && r.playerStatus == NETV_ALIVE, what);
+            snprintf(what, sizeof what, "latency %.0f ms: the server counted every blow that hurt it, and the killing one", lat[i]);
+            Check((int)r.hitSeq == r.blows && r.killSeq == 1, what);
+            snprintf(what, sizeof what, "latency %.0f ms: and the player's screen was told both counters", lat[i]);
+            Check(r.clientHits == r.hitSeq && r.clientKills == r.killSeq, what);
+        }
+    }
+
     printf("guns: a shot is judged on the server, spends the magazine and is heard (slice S3c)\n");
     {
         const WeaponDef *pistol = Weapon_Def(WEAPON_PISTOL), *shotgun = Weapon_Def(WEAPON_SHOTGUN);
@@ -768,9 +900,25 @@ int main(void)
         g_srv.c[0].bag[AMMO_PISTOL] = 30;
         Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
         Run(500.0);                                                                         // the gun is raised
-        const unsigned fired0 = g_srv.c[0].shotsFired;
-        g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0);
+        Check(NetClient_RemoteWeapon(&g_cl[1], g_srv.c[0].id) == WEAPON_PISTOL && NetClient_RemoteWeapon(&g_cl[0], g_srv.c[1].id) == WEAPON_HANDS, "the other player's screen is told which weapon the shooter holds (the pistol), and that the other player holds only their hands");
+        Check(NetClient_RemoteWeapon(&g_cl[1], 7) == 0, "(and a player who is not there holds nothing)");
+        const unsigned fired0 = g_srv.c[0].shotsFired, fxSent0 = g_srv.fxSent;
+        NetFxShot fxbuf[16];
+        NetClient_TakeFx(&g_cl[0], fxbuf, 16); NetClient_TakeFx(&g_cl[1], fxbuf, 16);               // (nothing left over from before)
+        g_fire[0] = 1; Run(80.0); const Vector3 spShot = g_srv.c[0].player.position; g_fire[0] = 0; Run(400.0);
         RecOf(id, &after);
+        {
+            const int n1 = NetClient_TakeFx(&g_cl[1], fxbuf, 16), n0 = NetClient_TakeFx(&g_cl[0], fxbuf + 8, 8);
+            Check(n1 == 1 && n0 == 0 && g_srv.fxSent == fxSent0 + 1, "the other player's screen is told of the shot, in one datagram, and the shooter's is not (it shows its own at once)");
+            const Vector3 sp = spShot;                                                                  // where the shooter stood when it fired (the creature and the player move on after it)
+            float o[3], d[3]; NetFx_Origin(&fxbuf[0], o); NetFx_Dir(&fxbuf[0], 0, d);
+            const float tx = c.x - o[0], ty = (c.y + 0.7f) - o[1], tz = c.z - o[2], tl = sqrtf(tx * tx + ty * ty + tz * tz);
+            Check(fxbuf[0].shooter == 0 && fxbuf[0].weapon == WEAPON_PISTOL && fxbuf[0].n == 1, "it says who fired, with what, and one pellet");
+            Check(hypotf(o[0] - sp.x, o[2] - sp.z) < 0.6f && o[1] > 0.2f && o[1] < 1.6f, "from near the shooter's gun, at about the height of the eyes");
+            Check((d[0] * tx + d[1] * ty + d[2] * tz) / tl > 0.99f, "and the pellet goes the way of the creature it was aimed at (within about 8 degrees)");
+        }
+        Check(g_srv.c[0].hitSeq == 1 && g_srv.c[0].killSeq == 0, "the server counted the hit (and no kill)");
+        { uint8_t hc, kc; NetClient_HitCounts(&g_cl[0], &hc, &kc); Check(hc == 1 && kc == 0, "and the shooter's screen was told (the hit marker)"); }
         Check(g_srv.c[0].shotsFired == fired0 + 1 && g_srv.c[0].shotsHit == 1, "a pistol, one pull of the trigger at a creature 4 m away: one shot fires and it hits the one body");
         Check(fabsf((c.maxHealth - after.health) - pistol->damage) < 0.01f, "and it does the pistol's damage (full: 4 m is inside the falloff)");
         Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 11 && g_srv.c[0].bag[AMMO_PISTOL] == 30, "the shot spent one round of the magazine and none of the bag");
@@ -806,8 +954,25 @@ int main(void)
         g_srv.c[0].bag[AMMO_SHELLS] = 10;
         Stand(0, &c, dx, dz, 3.0f, 1); KEEP(0, id, dx, dz, 3.0f, 1);
         Run(700.0);
+        { NetFxShot drain[16]; NetClient_TakeFx(&g_cl[1], drain, 16); }
         g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0);
         RecOf(id, &after);
+        {
+            NetFxShot f[16];
+            const int n1 = NetClient_TakeFx(&g_cl[1], f, 16);
+            float mean[3] = { 0, 0, 0 }, dir[8][3]; int distinct = 0;
+            for (int k = 0; k < 8 && n1 == 1 && k < f[0].n; ++k) { NetFx_Dir(&f[0], k, dir[k]); for (int a = 0; a < 3; ++a) mean[a] += dir[k][a] / 8.0f; }
+            float worst = 0.0f;
+            for (int k = 0; k < 8 && n1 == 1 && f[0].n == 8; ++k) {
+                const float cosA = (dir[k][0] * mean[0] + dir[k][1] * mean[1] + dir[k][2] * mean[2]) / sqrtf(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
+                const float deg = acosf(cosA > 1.0f ? 1.0f : cosA) * 57.2957795f;
+                if (deg > worst) worst = deg;
+                if (k > 0 && (fabsf(dir[k][0] - dir[0][0]) > 1e-4f || fabsf(dir[k][2] - dir[0][2]) > 1e-4f)) ++distinct;
+            }
+            Check(n1 == 1 && f[0].weapon == WEAPON_SHOTGUN && f[0].n == 8, "a shotgun's shot reaches the other screen as one shot of eight pellets");
+            Check(distinct >= 6 && worst > 0.3f && worst < 8.0f, "that are spread, not eight copies of one (a cone of a few degrees)");
+        }
+        Check(g_srv.c[0].hitSeq == 1, "(one attack, one hit counted, however many pellets landed)");
         const float lost = c.maxHealth - after.health, per = shotgun->damage;
         Check(g_srv.c[0].shotsFired == 1 && g_srv.c[0].shotsHit == 1, "a shotgun fired at a creature 3 m away: one shot, one body hit (the pellets are not counted as bodies)");
         Check(lost >= 2.0f * per - 0.01f && lost <= (float)shotgun->pellets * per + 0.01f && fabsf(lost / per - roundf(lost / per)) < 1e-3f, "its damage is a whole number of pellets, at least two and at most all of them");
@@ -914,8 +1079,11 @@ int main(void)
             Run(500.0);
             const float up = atan2f(H + 0.6f - eye, 4.0f), level = 0.0f, low = atan2f(H - 0.4f - eye, 4.0f), floorward = -atan2f(eye, 2.0f);
             unsigned hits0 = g_srv.c[0].shotsHit, fired0b = g_srv.c[0].shotsFired;
+            { NetFxShot drain[16]; NetClient_TakeFx(&g_cl[1], drain, 16); }
+            const uint8_t seq0 = g_srv.c[0].hitSeq;
             g_pitch[0] = up; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
             Check(g_srv.c[0].shotsFired == fired0b + 1 && g_srv.c[0].shotsHit == hits0, "a shot aimed 60 cm over the creature's head from 4 m goes over it (the screen's pitch is used)");
+            { NetFxShot f[16]; Check(NetClient_TakeFx(&g_cl[1], f, 16) == 1 && g_srv.c[0].hitSeq == seq0, "the other screen still sees the shot go by, and no hit is counted for it"); }
             hits0 = g_srv.c[0].shotsHit;
             g_pitch[0] = low; Run(150.0); g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0);
             Check(g_srv.c[0].shotsHit == hits0 + 1, "one aimed 40 cm under the top of its head hits");

@@ -33,4 +33,8 @@ bool NetShoot_RayCylinder(Vector3 origin, Vector3 dir, float maxT, Vector3 pos, 
 int NetShoot_Judge(const FloorMap *map, const ShotPlan *plan, const ProjectileConfig *cfg, float damage,
                    const NetShootTarget *targets, int nTargets, NetShootHit *out, int max);
 
+// A pellet's speed on the wire (net_proto.h, NetFxShot): 0 to 255 from the config's slowest speed to its fastest, and back.
+uint8_t NetShoot_SpeedByte(const ProjectileConfig *cfg, float speed);
+float   NetShoot_SpeedFromByte(const ProjectileConfig *cfg, uint8_t b);
+
 #endif

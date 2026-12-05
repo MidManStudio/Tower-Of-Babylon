@@ -168,6 +168,7 @@ The real network: `NetUdpHost`. A **server** listens on a UDP port (0 picks a fr
 Protocol 8: `NET_MSG_CHEAT`, the Welcome's `cheats`, the owner state's `cheat` flags, `NetSim_StepWith`. The server does a cheat only if it allows cheats. Everything is in `docs/cheats.md`.
 
 ### Shooting in a session (round 14)
+Protocol 10 (S3c, feedback): the owner state also carries `hits` and `kills`, counters (wrapping at 256) of the player's own attacks that hurt a creature and that killed one, for the hit marker; another player's `flags` carry the weapon they hold in the top three bits (`NET_REM_WEAPON`), so their screens can draw it; and a new datagram, `NET_MSG_FX` (tag 20), tells every player but the shooter about the shots of a tick: the origin (64ths of a metre) and, per pellet, the direction (a turn in 65536ths and an angle in 32767ths of a right angle) and a speed byte. At most 6 shots of 8 pellets, about 200 bytes. The screens fly the pellets themselves and stop them on walls and bodies. A lost datagram is a streak never drawn.
 Protocol 9: the owner state carries `ammo`, the rounds in the player's bag of the kind the gun in hand uses (0 to 99), one byte after the cheat flags. The server shoots, spends and reloads (`docs/net_shots.md`, slice S3c).
 
 ### Items on the floor and the weapons held (round 12)

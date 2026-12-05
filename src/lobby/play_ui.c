@@ -21,6 +21,7 @@
 #include "../platform/platform.h"
 #include "../ui/screen_fx.h"
 #include "session_ui.h"
+#include "touch_view.h"
 
 static Rectangle R(UiRect r) { return (Rectangle){ r.x, r.y, r.w, r.h }; }
 
@@ -63,8 +64,40 @@ static void DrawItem(const NetClientItem *it, double nowMs)
     DrawCubeWires(at, size.x * 1.15f, size.y * 1.4f, size.z * 1.4f, Fade(WHITE, 0.35f + 0.2f * sinf(t * 3.0f)));
 }
 
+// What another player holds, from their right hand, as simple shapes in the direction they face: a pipe, a pistol, a shotgun, a rifle (docs/net_shots.md). Nothing for the hands.
+static Vector3 Along(Vector3 o, float yaw, float fwd, float right, float up)
+{
+    return (Vector3){ o.x + sinf(yaw) * fwd - cosf(yaw) * right, o.y + up, o.z + cosf(yaw) * fwd + sinf(yaw) * right };
+}
+static void DrawHeld(Vector3 feet, float yaw, int weapon)
+{
+    if (weapon <= 0) return;
+    const float light = Lighting_AtPoint(feet);
+    const Color steel = Lit((Color){ 70, 72, 80, 255 }, light), pipe = Lit((Color){ 150, 152, 160, 255 }, light), wood = Lit((Color){ 110, 74, 44, 255 }, light);
+    const Vector3 hand = Along(feet, yaw, 0.10f, 0.17f, 0.36f);
+    switch (weapon) {
+    case WEAPON_PIPE:
+        DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, 0.40f, 0, 0.14f), 0.022f, 0.022f, 8, pipe);
+        break;
+    case WEAPON_PISTOL:
+        DrawCylinderEx(hand, Along(hand, yaw, 0.17f, 0, 0), 0.024f, 0.022f, 8, steel);
+        DrawCylinderEx(Along(hand, yaw, 0.0f, 0, 0), Along(hand, yaw, -0.02f, 0, -0.09f), 0.02f, 0.02f, 6, wood);
+        break;
+    case WEAPON_SHOTGUN:
+        DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, 0.50f, 0, 0.03f), 0.03f, 0.028f, 8, steel);
+        DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, -0.24f, 0, -0.05f), 0.034f, 0.026f, 8, wood);
+        break;
+    case WEAPON_RIFLE:
+        DrawCylinderEx(Along(hand, yaw, -0.08f, 0, 0), Along(hand, yaw, 0.58f, 0, 0.03f), 0.024f, 0.02f, 8, steel);
+        DrawCylinderEx(Along(hand, yaw, -0.08f, 0, 0), Along(hand, yaw, -0.26f, 0, -0.05f), 0.032f, 0.024f, 8, wood);
+        DrawCylinderEx(Along(hand, yaw, 0.10f, 0, -0.01f), Along(hand, yaw, 0.12f, 0, -0.11f), 0.022f, 0.022f, 6, steel);
+        break;
+    default: break;
+    }
+}
+
 // Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
-static void DrawFigure(Vector3 feet, float yaw, int id, bool downed)
+static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon)
 {
     Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
     if (downed) {
@@ -79,6 +112,7 @@ static void DrawFigure(Vector3 feet, float yaw, int id, bool downed)
     DrawSphere((Vector3){ feet.x, feet.y + 0.62f, feet.z }, 0.10f, col);
     const float fx = sinf(yaw), fz = cosf(yaw);
     DrawCube((Vector3){ feet.x + fx * 0.10f, feet.y + 0.62f, feet.z + fz * 0.10f }, 0.05f, 0.05f, 0.05f, Lit(WHITE, Lighting_AtPoint(feet)));
+    DrawHeld(feet, yaw, weapon);
 }
 
 // One creature of the server's world (the G.V.E.X., docs/design/10-gvex-dossier.md). Its size and colour come from the same hash the single-player game uses for its
@@ -139,7 +173,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
         Vector3 pos; float yaw;
         const uint8_t flags = NetClient_RemoteFlags(c, (uint8_t)id);
         if (flags & NET_REM_AUDIENCE) continue;                                                     // out of the match: not in the world any more
-        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0);
+        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags));
     }
     static double lastMs = 0.0;                                          // the screen's frame time, for easing the attack pose
     float dt = (float)((nowMs - lastMs) / 1000.0);
@@ -169,6 +203,28 @@ void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs)
         const Vector2 at = GetWorldToScreen(head, *cam);
         const char *tag = TextFormat("P%d", id + 1);
         DrawText(tag, (int)at.x - MeasureText(tag, 14) / 2, (int)at.y - 8, 14, PlayUI_PlayerColor(id));
+    }
+    // A creature that has been hurt shows its health over its head, so a blow or a shot that did something can be seen to have (docs/net_shots.md): a bar and the percentage.
+    // Not through a wall, not behind the view, and only inside 30 m; a creature at full health shows nothing.
+    NetMonsterView creatures[NET_MAX_MONSTERS];
+    const int n = NetClient_MonsterViews(c, nowMs, creatures, NET_MAX_MONSTERS);
+    for (int i = 0; i < n; ++i) {
+        const NetMonsterView *m = &creatures[i];
+        if (m->health >= 0.995f || m->health <= 0.0f) continue;
+        float height, radius; Color tint;
+        EnemyLook(EnemyHash32(c->map.seed + (uint32_t)m->id * 0x9e3779b1U), &height, &radius, &tint);
+        const Vector3 head = { m->pos.x, m->pos.y + height + 0.35f, m->pos.z };
+        const Vector3 d = { head.x - cam->position.x, head.y - cam->position.y, head.z - cam->position.z };
+        if (d.x * fwd.x + d.y * fwd.y + d.z * fwd.z <= 0.0f) continue;                                  // behind the view
+        if (d.x * d.x + d.y * d.y + d.z * d.z > 30.0f * 30.0f) continue;                                  // too far to read
+        if (!EnemyWalk_LineOfSight(&c->map, cam->position, head)) continue;                               // behind a wall
+        const Vector2 at = GetWorldToScreen(head, *cam);
+        const int w = 46, h = 6, x = (int)at.x - w / 2, y = (int)at.y - h;
+        const float hp = m->health;
+        DrawRectangle(x - 1, y - 1, w + 2, h + 2, (Color){ 0, 0, 0, 200 });
+        DrawRectangle(x, y, (int)((float)w * hp), h, (Color){ (unsigned char)(255.0f * (1.0f - hp * 0.6f)), (unsigned char)(70.0f + 150.0f * hp), 60, 255 });
+        const char *pct = TextFormat("%d%%", (int)(hp * 100.0f + 0.5f));
+        DrawText(pct, (int)at.x - MeasureText(pct, 12) / 2, y - 14, 12, WHITE);
     }
 }
 
@@ -250,6 +306,11 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
             const char *t = TextFormat("USE: PICK UP %s", Pickup_Label((PickupKind)near.kind));
             DrawText(t, 400 - MeasureText(t, 16) / 2, 326, 16, Fade(WHITE, 0.6f + 0.3f * sinf((float)GetTime() * 5.0f)));
         }
+        uint8_t downedId;
+        if (NetClient_NearestDowned(c, GetTime() * 1000.0, VitalsConfig_Get()->reviveRange, &downedId)) {
+            const char *t = TextFormat("HOLD USE: REVIVE P%d", downedId + 1);
+            DrawText(t, 400 - MeasureText(t, 16) / 2, 346, 16, Fade((Color){ 120, 255, 140, 255 }, 0.6f + 0.3f * sinf((float)GetTime() * 5.0f)));
+        }
     }
     HudStamina_Draw(p->stamina / PLAYER_STAMINA_MAX, p->exhausted, STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX);      // the same always-on bar the single-player HUD draws
 
@@ -259,11 +320,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         hv.alive = p->health.isAlive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
-        {   // the RELOAD button: the gun in hand has room in its magazine and rounds in the bag
-            const NetClientGear *g = &c->gear;
-            const WeaponDef *d = Weapon_Def(g->cur < WEAPON_COUNT ? (WeaponId)g->cur : WEAPON_HANDS);
-            hv.reloadShown = hv.alive && d->kind == WEAPON_KIND_GUN && d->magSize > 0 && g->mag < d->magSize && g->ammo > 0;
-        }
+        SessionTouchView_Fill(c, GetTime() * 1000.0, &hv);                        // USE (pick up / revive), SWAP and RELOAD: the same answer the touch input uses (touch_view.h)
         hv.tooTiredToSlide = p->stamina < STAMINA_SLIDE_COST; hv.tooTiredToDive = p->exhausted || p->stamina < STAMINA_DIVE_COST;
         HudControls_Draw(&hv);
     }
