@@ -16,6 +16,12 @@
 #include "../floorgen/fg_probe.h"
 #include "../floorgen/fg_skeleton.h"
 #include "../floorgen/fg_rng.h"
+#include "../platform/platform.h"
+
+#if TOWER_GINDEMA
+#include "../security/gindema.h"
+#include "floor_quality_gate_gvm.h"
+#endif
 
 // Integer only: no float, no double and no libm in this file (docs/floorgen.md). The one float, the display fraction in the
 // report, carries the allow marker and is never read by the layout. tests/floorgen_integer_headless.c keeps it that way.
@@ -1015,6 +1021,42 @@ static bool MeetsTargets(const FloorMap *f)
         && f->openTiles * 100 <= WALKABLE_MAX_PCT * hallArea;
 }
 
+#if TOWER_GINDEMA
+// Runs MeetsTargets through gindema-vm instead of the native formula above,
+// which stays compiled in either way as the fallback: a generated floor must
+// never depend on gindema actually being linked and working. The program is
+// loaded once (lazily, on the first floor of the process) and kept for the
+// process's life; any failure to load or run it -- gindema not linked right,
+// a corrupted build, anything -- falls straight back to MeetsTargets rather
+// than ever stopping floor generation. See docs/dungeon.md's note on this
+// function for how floor_quality_gate.gvm was cross-checked against this
+// exact formula before being trusted here.
+static bool GindemaMeetsTargets(const FloorMap *f)
+{
+    static GindemaVmProgram *program = NULL;
+    static bool loadFailed = false;
+
+    if (program == NULL && !loadFailed) {
+        const int rc = gindema_vm_program_load(g_floorQualityGateGvm, g_floorQualityGateGvmLen, &program);
+        if (rc != GINDEMA_OK) {
+            fprintf(stderr, "GINDEMA: floor_quality_gate load failed (rc=%d); falling back to the native quality gate\n", rc);
+            loadFailed = true;
+        }
+    }
+    if (program != NULL) {
+        const int64_t args[4] = { f->pathLength, f->openTiles, f->w, f->h };
+        int64_t out = 0;
+        const int rc = gindema_vm_run_i64(program, args, 4, &out);
+        if (rc == GINDEMA_OK) return out != 0;
+        fprintf(stderr, "GINDEMA: floor_quality_gate run failed (rc=%d); falling back to the native quality gate\n", rc);
+    }
+    return MeetsTargets(f);
+}
+#define FLOOR_MEETS_TARGETS(f) GindemaMeetsTargets(f)
+#else
+#define FLOOR_MEETS_TARGETS(f) MeetsTargets(f)
+#endif
+
 static void StageEnd(FloorMap *f, GenStage s, uint32_t t0) { f->stageMicros[s] += FgClockMicros() - t0; }
 
 // One attempt. Every random choice comes from a stream of its own (the zone's halls, partitions and pillars), keyed by the floor's
@@ -1099,7 +1141,7 @@ void GenerateFloorMapEx(FloorMap *outFloor, int floorNum, uint32_t baseSeed, con
     Metrics m;
     for (int attempt = 0; attempt < GEN_MAX_ATTEMPTS; ++attempt) {
         BuildAttempt(outFloor, floorSeed, (uint32_t)attempt, false, teams, &m);
-        if (MetricsError(&m) == NULL && MeetsTargets(outFloor)) {
+        if (MetricsError(&m) == NULL && FLOOR_MEETS_TARGETS(outFloor)) {
             outFloor->attempts = attempt + 1;
             outFloor->usedFallback = false;
             outFloor->genMicros = FgClockMicros() - started;
