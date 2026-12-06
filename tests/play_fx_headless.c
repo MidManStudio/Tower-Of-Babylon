@@ -120,21 +120,21 @@ int main(void)
         InitProjectilesSystem(); PlayFx_Reset();
         NetMonsterView body; memset(&body, 0, sizeof body);
         body.id = 3; body.pos = (Vector3){ 18.0f, 0.0f, 18.0f }; body.health = 1.0f;
-        PlayFx_SetBodies(&body, 1, 12345u);
+        PlayFx_SetBodies(&body, 1, 12345u, cam.position);
         Check(PlayFx_BodyHit((Vector3){ 18.0f, 0.5f, 18.0f }, 0.05f, 0.0f), "a point in the middle of a creature is a hit");
         Check(!PlayFx_BodyHit((Vector3){ 18.0f, 0.5f, 19.5f }, 0.05f, 0.0f) && !PlayFx_BodyHit((Vector3){ 21.0f, 0.5f, 18.0f }, 0.05f, 0.0f), "and one clear of it is not");
         Check(!PlayFx_BodyHit((Vector3){ 18.0f, 4.0f, 18.0f }, 0.05f, 0.0f) && !PlayFx_BodyHit((Vector3){ 18.0f, -1.0f, 18.0f }, 0.05f, 0.0f), "nor one over its head or under its feet");
-        PlayFx_SetBodies(NULL, 0, 12345u);
+        PlayFx_SetBodies(NULL, 0, 12345u, cam.position);
         Check(!PlayFx_BodyHit((Vector3){ 18.0f, 0.5f, 18.0f }, 0.05f, 0.0f), "with no creatures nothing is a hit");
 
         // a pellet aimed straight along +z from z = 12 at a creature at z = 18, in the room (a wall at the far end)
         cam.position = (Vector3){ 18.0f, 0.7f, 12.0f }; cam.target = (Vector3){ 18.0f, 0.7f, 13.0f };
-        PlayFx_Reset(); PlayFx_SetBodies(&body, 1, 12345u);
+        PlayFx_Reset(); PlayFx_SetBodies(&body, 1, 12345u, cam.position);
         PlayFx_SpawnOwn(pistol, &cam, &g_map, 0.0f);
         int alive = 1;
         for (int i = 0; i < 6 && alive; ++i) { PlayFx_Step(0.05f, &g_map); alive = Projectiles_Active(); }
         Check(alive == 0, "a tracer that flies into a creature ends there");
-        PlayFx_Reset(); PlayFx_SetBodies(NULL, 0, 12345u);
+        PlayFx_Reset(); PlayFx_SetBodies(NULL, 0, 12345u, cam.position);
         PlayFx_SpawnOwn(pistol, &cam, &g_map, 0.0f);
         for (int i = 0; i < 3; ++i) PlayFx_Step(0.05f, &g_map);
         Check(Projectiles_Active() == 1, "(the same tracer with no creature is still flying 0.15 s on: it was the creature that ended it)");
@@ -145,6 +145,67 @@ int main(void)
         PlayFx_SpawnOwn(pistol, &cam, &g_map, 0.0f);
         PlayFx_Step(5.0f, &g_map);
         Check(Projectiles_Active() == 0 || Projectiles_Get(0) != NULL, "(a very long frame is held to a tenth of a second: nothing breaks)");
+    }
+
+    printf("a creature that is hit: a burst, a flash and a flinch (the screen sees its health fall)\n");
+    {
+        PlayFx_Reset();
+        const Vector3 viewer = { 18.0f, 1.0f, 10.0f };
+        NetMonsterView m; memset(&m, 0, sizeof m);
+        m.id = 3; m.pos = (Vector3){ 18.0f, 0.0f, 18.0f }; m.health = 1.0f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Check(PlayFx_Hurt(3) == 0.0f && Impacts_Active() == 0, "a creature seen for the first time is not hurt: no flash, no sparks");
+        PlayFx_Reset();
+        m.health = 0.6f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Check(PlayFx_Hurt(3) == 0.0f && Impacts_Active() == 0, "a creature first seen already hurt (the player just arrived) is not shown being hit");
+        PlayFx_Reset();
+        m.health = 1.0f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        m.health = 0.9f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Check(PlayFx_Hurt(3) == 1.0f, "its health falls: it is hurt, at full strength");
+        Check(Impacts_Active() >= 3, "and sparks burst on it (three sprays)");
+        const Vector3 sh = PlayFx_HurtShift(3);
+        Check(sh.z > 0.15f && sh.z < 0.25f && fabsf(sh.x) < 0.01f && sh.y == 0.0f, "it flinches about 20 cm straight away from the viewer (the viewer is south of it: pushed north, along +z)");
+        const int sparks = Impacts_Active();
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Check(Impacts_Active() == sparks, "the same health the next frame: no second burst");
+        PlayFx_Step(0.1f, &g_map);
+        Check(Near(PlayFx_Hurt(3), 0.45f, 0.03f) && PlayFx_HurtShift(3).z < 0.06f && PlayFx_HurtShift(3).z > 0.0f, "the flash fades in about a fifth of a second, and the flinch eases out faster than it fades");
+        PlayFx_Step(0.2f, &g_map);
+        Check(PlayFx_Hurt(3) == 0.0f && PlayFx_HurtShift(3).z == 0.0f, "and is gone");
+        m.health = 0.95f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Check(PlayFx_Hurt(3) == 0.0f, "health coming back is not a hit");
+        Check(PlayFx_Hurt(4) == 0.0f && PlayFx_Hurt(-1) == 0.0f && PlayFx_Hurt(NET_MAX_MONSTERS + 5) == 0.0f && PlayFx_HurtShift(NET_MAX_MONSTERS + 5).z == 0.0f, "another creature, and ids that cannot exist: not hurt, and nothing breaks");
+
+        // it dies: gone from the list after being hurt
+        Projectiles_Clear();
+        PlayFx_SetBodies(NULL, 0, 777u, viewer);
+        Check(Impacts_Active() >= 3 && PlayFx_Hurt(3) == 0.0f, "a creature that was hurt and is gone has died: a hard burst where it stood");
+        PlayFx_Reset();
+        m.health = 1.0f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        PlayFx_SetBodies(NULL, 0, 777u, viewer);
+        Check(Impacts_Active() == 0, "one that was never hurt and vanishes (the floor changed) bursts nothing");
+        PlayFx_Reset();
+        m.pos = (Vector3){ 18.0f, 0.0f, 118.0f }; m.health = 1.0f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        m.health = 0.3f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        Projectiles_Clear();
+        PlayFx_SetBodies(NULL, 0, 777u, viewer);
+        Check(Impacts_Active() == 0, "a hurt creature that vanishes 100 m from the viewer is not worth a burst");
+        PlayFx_Reset();
+        m.pos = (Vector3){ 18.0f, 0.0f, 18.0f }; m.health = 1.0f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        m.health = 0.5f;
+        PlayFx_SetBodies(&m, 1, 777u, viewer);
+        PlayFx_Reset();
+        Check(PlayFx_Hurt(3) == 0.0f && Impacts_Active() == 0, "a reset clears the flash and the sparks");
+        Impacts_Burst((Vector3){ 1, 1, 1 }, (Vector3){ 0, 0, 0 }, 0xFFFFFF, 99.0f);
+        Check(Impacts_Active() == 3, "a burst with no direction and a silly strength still makes its three sprays (and nothing is not-a-number)");
     }
 
     printf("the hit marker follows the server's counters\n");

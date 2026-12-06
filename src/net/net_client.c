@@ -322,6 +322,15 @@ bool NetClient_RemoteView(const NetClient *c, uint8_t id, double nowMs, Vector3 
 
 uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id) { return (uint8_t)NET_REM_WEAPON(NetClient_RemoteFlags(c, id)); }
 
+uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id)
+{
+    for (int i = 0; i < c->snapCount; ++i) {
+        const NetRemote *r = Find(&c->snaps[i], id);
+        if (r) return r->act;
+    }
+    return 0;
+}
+
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id)
 {
     for (int i = 0; i < c->snapCount; ++i) {                                                // newest first

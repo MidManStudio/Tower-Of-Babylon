@@ -154,7 +154,7 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         NetW_U8(&w, s->nRemote);
         for (int i = 0; i < s->nRemote; ++i) {
             const NetRemote *r = &s->remote[i];
-            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags);
+            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags); NetW_U8(&w, r->act);
         }
         if (s->nMonster > NET_MAX_MONSTERS) return 0;
         NetW_U8(&w, s->nMonster);
@@ -240,7 +240,7 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         if (s->nRemote > NET_MAX_PLAYERS - 1) return false;
         for (int i = 0; i < s->nRemote; ++i) {
             NetRemote *m = &s->remote[i];
-            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r);
+            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r); m->act = NetR_U8(&r);
             if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE | (7 << NET_REM_WEAPON_SHIFT))) || NET_REM_WEAPON(m->flags) > NET_GEAR_MAX_ID || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
         }
         s->nMonster = NetR_U8(&r);

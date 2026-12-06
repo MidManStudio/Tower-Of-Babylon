@@ -176,7 +176,7 @@ int main(void)
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
-        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING };
+        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40) };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
         int roundtrip = 1;
         size_t lens[6];
@@ -232,6 +232,10 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[4], &o), "a player who is both downed and in the audience is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = NET_REM_DOWNED | NET_REM_GROUNDED;
         Check(NetProto_Decode(buf, lens[4], &o) && (o.u.snap.remote[0].flags & NET_REM_DOWNED), "a downed player (with the other flags) is fine"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT + 1] = (uint8_t)(NET_ACT_LEFT | 90);                         // the byte after the flags: what the hands are doing
+        Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.remote[0].act == (NET_ACT_LEFT | 90) && NET_ACT_PHASE(o.u.snap.remote[0].act) == 90, "what another player's hands are doing (the left fist, 90 of 127 through a blow) travels with them"); memcpy(buf, save, lens[4]);
+        buf[FLAGS_AT + 1] = 0xFF;
+        Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.remote[0].act == 0xFF, "(every value of it is meaningful: none is refused)"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = NET_REM_AUDIENCE;
         Check(NetProto_Decode(buf, lens[4], &o) && (o.u.snap.remote[0].flags & NET_REM_AUDIENCE), "and one in the audience"); memcpy(buf, save, lens[4]);
         buf[3 + 4 + 1 + 1 + 80 + 1 + 2] = 3;                                          // the owner's status byte: 0 standing, 1 downed, 2 audience

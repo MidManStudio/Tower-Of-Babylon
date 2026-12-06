@@ -167,6 +167,7 @@ static bool BuildWeapons(const MdixDoc *d, const ProjectileConfig *proj, int pro
             x->adsSecs        = RFloat(&r, "weapons", i, "ads_secs", 0.02f, 2.0f);
             x->adsMoveMul     = RFloat(&r, "weapons", i, "ads_move", 0.1f, 1.0f);
             x->adsSpreadMul   = RFloat(&r, "weapons", i, "ads_spread", 0.05f, 1.0f);
+            x->knockback      = RFloat(&r, "weapons", i, "knockback", 0.0f, 50.0f);     // the small push a creature takes from a shot that hurts it, in a session
         } else {
             x->durability = RInt(&r, "weapons", i, "durability", 0, 100000);
             x->windup    = RFloat(&r, "weapons", i, "windup", 0.0f, 60.0f);

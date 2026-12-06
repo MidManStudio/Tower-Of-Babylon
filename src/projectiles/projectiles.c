@@ -22,13 +22,14 @@ typedef struct {
     Vector3  pos, normal;
     Vector3  spark[IMPACT_SPARKS];
     unsigned color;
+    float    scale;                         // 1 for a wall's spark; a burst where something soft was hit is bigger and brighter
 } Impact;
 static Impact g_impacts[MAX_IMPACTS];
 static uint32_t g_fxRng = 0x2545f491u;
 
 static Vector3 V(float x, float y, float z) { return (Vector3){ x, y, z }; }
 
-static void Impact_Add(Vector3 pos, Vector3 normal, unsigned color)
+static void Impact_AddScaled(Vector3 pos, Vector3 normal, unsigned color, float scale)
 {
     int slot = 0;
     for (int i = 0; i < MAX_IMPACTS; ++i) {
@@ -41,11 +42,29 @@ static void Impact_Add(Vector3 pos, Vector3 normal, unsigned color)
     im->pos = V(pos.x + normal.x * 0.02f, pos.y + normal.y * 0.02f, pos.z + normal.z * 0.02f);   // just off the surface, so it is not inside it
     im->normal = normal;
     im->color = color;
+    im->scale = scale;
     for (int k = 0; k < IMPACT_SPARKS; ++k) {
         Vector3 v = V(Rng01(&g_fxRng) * 2.0f - 1.0f, Rng01(&g_fxRng) * 2.0f - 1.0f, Rng01(&g_fxRng) * 2.0f - 1.0f);
         v = V(v.x + normal.x * 0.9f, v.y + normal.y * 0.9f, v.z + normal.z * 0.9f);
         const float l = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
         im->spark[k] = l > 1e-5f ? V(v.x / l, v.y / l, v.z / l) : normal;
+    }
+}
+
+static void Impact_Add(Vector3 pos, Vector3 normal, unsigned color) { Impact_AddScaled(pos, normal, color, 1.0f); }
+
+void Impacts_Burst(Vector3 pos, Vector3 normal, unsigned color, float strength)
+{
+    if (strength < 0.5f) strength = 0.5f;
+    if (strength > 4.0f) strength = 4.0f;
+    const float l = sqrtf(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+    const Vector3 n = l > 1e-5f ? V(normal.x / l, normal.y / l, normal.z / l) : V(0.0f, 1.0f, 0.0f);
+    for (int k = 0; k < 3; ++k) {                                                  // three overlapping sprays, each leaning a different way, so it reads as a burst and not as one spark
+        const Vector3 lean = V(Rng01(&g_fxRng) * 0.9f - 0.45f, Rng01(&g_fxRng) * 0.9f - 0.45f, Rng01(&g_fxRng) * 0.9f - 0.45f);
+        Vector3 d = V(n.x + lean.x, n.y + lean.y, n.z + lean.z);
+        const float dl = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        d = dl > 1e-5f ? V(d.x / dl, d.y / dl, d.z / dl) : n;
+        Impact_AddScaled(pos, d, color, strength);
     }
 }
 
@@ -210,15 +229,15 @@ void DrawProjectilesSystem(Vector3 viewer)
         const float u = im->age / IMPACT_SECS, fade = 1.0f - u;
         const int alpha = (int)(255.0f * fade);
         for (int k = 0; k < IMPACT_SPARKS; ++k) {
-            const float out = 0.5f * u * (2.0f - u);                      // flies out fast, then slows
+            const float out = 0.5f * im->scale * u * (2.0f - u);          // flies out fast, then slows
             const Vector3 s0 = V(im->pos.x + im->spark[k].x * out, im->pos.y + im->spark[k].y * out, im->pos.z + im->spark[k].z * out);
-            const float tl = 0.10f * fade;
+            const float tl = 0.10f * im->scale * fade;
             const Vector3 s1 = V(s0.x - im->spark[k].x * tl, s0.y - im->spark[k].y * tl, s0.z - im->spark[k].z * tl);
-            Ribbon(s0, s1, viewer, 0.018f, Col(im->color, alpha), Col(im->color, 0));
+            Ribbon(s0, s1, viewer, 0.018f * sqrtf(im->scale), Col(im->color, alpha), Col(im->color, 0));
         }
         // A short flash straight out of the wall.
-        Ribbon(im->pos, V(im->pos.x + im->normal.x * 0.22f * fade, im->pos.y + im->normal.y * 0.22f * fade, im->pos.z + im->normal.z * 0.22f * fade),
-               viewer, 0.10f * fade, Col(0xFFFFFF, alpha), Col(im->color, 0));
+        Ribbon(im->pos, V(im->pos.x + im->normal.x * 0.22f * im->scale * fade, im->pos.y + im->normal.y * 0.22f * im->scale * fade, im->pos.z + im->normal.z * 0.22f * im->scale * fade),
+               viewer, 0.10f * im->scale * fade, Col(0xFFFFFF, alpha), Col(im->color, 0));
     }
 
     rlDrawRenderBatchActive();

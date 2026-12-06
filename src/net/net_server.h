@@ -93,6 +93,8 @@ int NetServer_MeleeTargets(const NetServer *s, uint8_t viewLag, Vector3 eye, flo
 // to NET_REWIND_MAX; a creature with no frame kept for that tick is where it is now), with the size it is drawn and hit with. Writes up to `max` and returns how
 // many. 0 in a build without TOWER_GVEX. It judges and changes nothing.
 int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max);
+// What a player's hands are doing, as the others' screens are told (NetRemote.act): 0 at rest, else which fist and how far along a punch or swing is, or a gun's kick.
+uint8_t NetServer_Act(const Arsenal *a);
 // How far a player can be heard by the creatures now: their steps and breathing, or for a moment after a shot, the shot (the gun's noise_metres / noise_secs).
 float NetServer_Noise(const NetServerClient *cl);
 

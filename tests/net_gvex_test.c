@@ -228,6 +228,41 @@ static DuelResult Duel(float latency, float seconds)
     return r;
 }
 
+// How far along the line from the shooter a creature has been moved 200 ms after a pistol shot that hurt it, with the pistol's knockback set to `knock`: the creature walks
+// toward the shooter either way, so the difference between two values of `knock` is what the knockback did.
+static float AfterShot(float knock, int *hurt)
+{
+    WeaponDef defs[WEAPON_COUNT];
+    for (int i = 0; i < WEAPON_COUNT; ++i) defs[i] = *Weapon_Def((WeaponId)i);
+    defs[WEAPON_PISTOL].knockback = knock;
+    Weapons_SetDefs(defs);
+    World(30.0f, 0.0f, 0.0f);
+    Run(600.0);
+    int id = -1; float dx = 0.0f, dz = 0.0f;
+    FindSideTo(5.0f, &id, &dx, &dz, -1);
+    GvexRecord rec[GVEX_MAX_CREATURES];
+    const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+    for (int i = 0; i < nrec; ++i) if (rec[i].id != id) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
+    GvexRecord c; RecOf(id, &c);
+    g_srv.c[1].player.position = (Vector3){ c.x + 80.0f, c.y, c.z };
+    Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+    g_srv.c[0].bag[AMMO_PISTOL] = 30;
+    Stand(0, &c, dx, dz, 4.0f, 1);
+    Run(500.0);
+    RecOf(id, &c);
+    const Vector3 me = g_srv.c[0].player.position;
+    const float ux = (c.x - me.x), uz = (c.z - me.z), ul = hypotf(ux, uz);
+    const unsigned hits0 = g_srv.c[0].shotsHit;
+    g_fire[0] = 1;                                                            // the shot: one pull, and look the moment it has landed (the creature walks back to where it stands a moment later)
+    for (int ms = 0; ms < 600 && g_srv.c[0].shotsHit == hits0; ++ms) Run(1.0);
+    g_fire[0] = 0;
+    GvexRecord after; RecOf(id, &after);
+    *hurt = g_srv.c[0].shotsHit == hits0 + 1;
+    const float along = ((after.x - me.x) * ux + (after.z - me.z) * uz) / ul;        // how far it is from the shooter, along the line to where it was
+    Finish();
+    return along;
+}
+
 int main(void)
 {
     GameConfig_LoadBaked();                      // the hands' numbers, as the server program installs them
@@ -252,7 +287,7 @@ int main(void)
         NetMsg none; memset(&none, 0, sizeof none); none.kind = NET_MSG_SNAPSHOT;
         const size_t n0 = NetProto_Encode(&none, buf, sizeof buf);
         Check(n0 > 0, "(an empty snapshot encodes)");
-        Check(n - n0 == 3u * 18u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 18");
+        Check(n - n0 == 3u * 19u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 19 (with what their hands are doing)");
 
         NetMsg bad = m;
         bad.u.snap.nMonster = 1; bad.u.snap.monster[0].kind = NET_MON_KINDS;
@@ -817,7 +852,7 @@ int main(void)
         const Vector3 base = g_srv.c[0].player.position;
         g_srv.c[1].player.position = (Vector3){ base.x + 40.0f, base.y, base.z };
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
-        Check(hv.alive && !hv.useShown && hv.weaponsOwned == 0 && !hv.reloadShown, "empty-handed with nothing near: no USE, no SWAP, no RELOAD");
+        Check(hv.alive && !hv.useShown && hv.weaponsOwned == 0 && !hv.reloadShown && !hv.dropShown, "empty-handed with nothing near: no USE, no SWAP, no RELOAD, no DROP (there is nothing to put down)");
         g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
         g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHOTGUN, .count = 1, .pos = { base.x + 12.0f, 0.0f, base.z } };
         Run(400.0);
@@ -832,6 +867,7 @@ int main(void)
         g_press[0] = NET_BTN_USE; Run(300.0);
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
         Check(g_srv.c[0].arsenal.current == WEAPON_PISTOL && hv.weaponsOwned == 1 && !hv.useShown, "after picking it up: one weapon held (no SWAP yet) and nothing left to use");
+        Check(hv.dropShown, "with a weapon in hand the DROP button is shown");
         Check(!hv.reloadShown, "a loaded pistol with no rounds in the bag: no RELOAD");
         g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 20;
         Run(300.0);
@@ -869,7 +905,79 @@ int main(void)
         g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = VitalsConfig_Get()->bleedSecs;
         Run(500.0);
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
-        Check(!hv.alive && !hv.useShown && !hv.reloadShown, "a player who is down themselves has no USE and no RELOAD");
+        Check(!hv.alive && !hv.useShown && !hv.reloadShown && !hv.dropShown, "a player who is down themselves has no USE, no RELOAD and no DROP");
+        Finish();
+    }
+
+    printf("a creature that a shot hurts is pushed back a little (weapons.mdix: knockback of a gun)\n");
+    {
+        WeaponDef keep[WEAPON_COUNT];
+        for (int i = 0; i < WEAPON_COUNT; ++i) keep[i] = *Weapon_Def((WeaponId)i);
+        int hurtA = 0, hurtB = 0, hurtC = 0;
+        const float plain = AfterShot(0.0f, &hurtA), pushed = AfterShot(keep[WEAPON_PISTOL].knockback, &hurtB), hard = AfterShot(0.60f, &hurtC);
+        Weapons_SetDefs(keep);
+        Check(hurtA && hurtB && hurtC, "(set up: the shot hurt the creature in all three runs)");
+        Check(keep[WEAPON_PISTOL].knockback > 0.05f && keep[WEAPON_SHOTGUN].knockback > keep[WEAPON_PISTOL].knockback && keep[WEAPON_RIFLE].knockback > 0.0f && keep[WEAPON_RIFLE].knockback < keep[WEAPON_PISTOL].knockback, "the guns have a push in their rows: the shotgun's the hardest, the rifle's a nudge per round");
+        Check(fabsf((pushed - plain) - keep[WEAPON_PISTOL].knockback) < 0.06f, "a pistol hit moves the creature back by about the pistol's knockback (against the same shot with none), the moment it lands");
+        Check(fabsf((hard - plain) - 0.60f) < 0.08f, "and it is the number in the row that decides: a push of 0.6 moves it 0.6");
+    }
+
+    printf("what the other screens see of a player's hands: punches, swings and a gun's kick (NetRemote.act)\n");
+    {
+        Arsenal a; Arsenal_Init(&a);
+        Check(NetServer_Act(&a) == 0, "hands at rest: nothing");
+        a.attackT = 0.0f;
+        Check(NET_ACT_PHASE(NetServer_Act(&a)) == 1, "the first instant of a punch is phase 1, not nothing");
+        const WeaponDef *hands = Weapon_Def(WEAPON_HANDS), *pipe = Weapon_Def(WEAPON_PIPE);
+        a.attackT = hands->duration * 0.5f; a.lastPunchHand = 0;
+        Check(abs(NET_ACT_PHASE(NetServer_Act(&a)) - 64) <= 1 && !(NetServer_Act(&a) & NET_ACT_LEFT), "half way through a punch with the right fist: about 64 of 127, not the left");
+        a.lastPunchHand = 1;
+        Check((NetServer_Act(&a) & NET_ACT_LEFT) && abs(NET_ACT_PHASE(NetServer_Act(&a)) - 64) <= 1, "and with the left");
+        a.attackT = hands->duration * 5.0f;
+        Check(NET_ACT_PHASE(NetServer_Act(&a)) == 127, "a time past the end is held at the end");
+        a.attackT = -1.0f;
+        Check(NetServer_Act(&a) == 0, "attack time -1 is at rest again");
+        Arsenal_Give(&a, WEAPON_PIPE);
+        a.attackT = pipe->duration * 0.25f; a.lastPunchHand = 1;
+        Check(abs(NET_ACT_PHASE(NetServer_Act(&a)) - 32) <= 1 && !(NetServer_Act(&a) & NET_ACT_LEFT), "a pipe's swing a quarter of the way: about 32, and a pipe has no left fist");
+        Arsenal_Give(&a, WEAPON_PISTOL);
+        a.attackT = -1.0f; a.recoil = 1.0f;
+        Check(NET_ACT_PHASE(NetServer_Act(&a)) == 127, "a gun on the shot (recoil 1): 127");
+        a.recoil = 0.5f;
+        Check(abs(NET_ACT_PHASE(NetServer_Act(&a)) - 64) <= 1, "its kick fading: about half");
+        a.recoil = 0.0f;
+        Check(NetServer_Act(&a) == 0, "and at rest: nothing");
+
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        {
+            GvexRecord rec[GVEX_MAX_CREATURES];
+            const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+            for (int i = 0; i < nrec; ++i) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
+        }
+        const uint8_t me = g_srv.c[0].id;
+        int maxPhase = 0, sawLeft = 0, sawRight = 0, afterRest = 0;
+        g_fire[0] = 1;
+        for (int ms = 0; ms < 2000; ++ms) {
+            Run(1.0);
+            const uint8_t act = NetClient_RemoteAct(&g_cl[1], me);
+            if (NET_ACT_PHASE(act) > maxPhase) maxPhase = NET_ACT_PHASE(act);
+            if (act & NET_ACT_LEFT) sawLeft = 1; else if (act) sawRight = 1;
+        }
+        g_fire[0] = 0;
+        Run(800.0);
+        afterRest = NetClient_RemoteAct(&g_cl[1], me);
+        Check(maxPhase >= 100 && sawLeft && sawRight, "the other screen is told of a player's punches: they reach well along the blow, and both fists are used");
+        Check(afterRest == 0, "and when the player stops the hands are at rest again");
+        Check(NetClient_RemoteAct(&g_cl[1], 7) == 0, "(nobody there: nothing)");
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
+        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        Run(500.0);
+        maxPhase = 0;
+        g_fire[0] = 1; Run(60.0); g_fire[0] = 0;
+        for (int ms = 0; ms < 400; ++ms) { Run(1.0); const int ph = NET_ACT_PHASE(NetClient_RemoteAct(&g_cl[1], me)); if (ph > maxPhase) maxPhase = ph; }
+        Run(600.0);
+        Check(maxPhase >= 90 && NetClient_RemoteAct(&g_cl[1], me) == 0, "a pistol shot is a kick the other screen sees, which then dies away");
         Finish();
     }
 
@@ -1300,9 +1408,9 @@ int main(void)
         static NetClient cx;
         memset(&cx, 0, sizeof cx);
         cx.id = 0; cx.snapCount = 1; cx.snaps[0].n = 3;
-        cx.snaps[0].r[0] = (NetRemote){ 1, 0, 0, 0, 0, 0, NET_REM_DOWNED };
-        cx.snaps[0].r[1] = (NetRemote){ 2, 0, 0, 0, 0, 0, NET_REM_GROUNDED };
-        cx.snaps[0].r[2] = (NetRemote){ 3, 0, 0, 0, 0, 0, NET_REM_AUDIENCE };
+        cx.snaps[0].r[0] = (NetRemote){ 1, 0, 0, 0, 0, 0, NET_REM_DOWNED, 0 };
+        cx.snaps[0].r[1] = (NetRemote){ 2, 0, 0, 0, 0, 0, NET_REM_GROUNDED, 0 };
+        cx.snaps[0].r[2] = (NetRemote){ 3, 0, 0, 0, 0, 0, NET_REM_AUDIENCE, 0 };
         Check(NetClient_NextSpectatable(&cx, -1) == 2, "of a downed player, a standing one and one in the audience, the standing one is watched first");
         Check(NetClient_NextSpectatable(&cx, 2) == 2, "and after it, with nobody else standing, it comes round to the same one (never the downed, never the audience, never oneself)");
         Check(NetClient_CanSpectate(&cx, 1) && NetClient_CanSpectate(&cx, 2) && !NetClient_CanSpectate(&cx, 3) && !NetClient_CanSpectate(&cx, 0) && !NetClient_CanSpectate(&cx, -1) && !NetClient_CanSpectate(&cx, 9), "the downed can be watched, the audience, oneself, and ids that do not exist cannot");

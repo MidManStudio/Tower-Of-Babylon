@@ -40,6 +40,9 @@ void Projectiles_SetRenderLag(float seconds);
 int Projectiles_Active(void);
 const Projectile *Projectiles_Get(int index);     // 0 .. MAX_PROJECTILES - 1; may be dead
 int Impacts_Active(void);
+// A burst of sparks and a flash where something soft was hit (a creature on a session's screen): three sprays leaning different ways, bigger and brighter than a wall's with
+// `strength` above 1 (clamped to 0.5 to 4). `color` is 0xRRGGBB, the sparks' colour; the flash is white. `normal` is the way it sprays (towards whoever should see it).
+void Impacts_Burst(Vector3 pos, Vector3 normal, unsigned color, float strength);
 
 void UnloadProjectilesSystem(void);
 

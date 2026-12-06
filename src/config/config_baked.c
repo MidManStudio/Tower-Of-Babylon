@@ -4,7 +4,7 @@
 // See docs/config.md.
 #include "mdix_doc.h"
 
-// weapons.mdix   FNV-1a 0x84f1e185
+// weapons.mdix   FNV-1a 0x58a93fe0
 static const MdixBakedEntry k_weapons[] = {
     { "weapons[0].arc_deg", 'f', "50" },
     { "weapons[0].cooldown", 'f', "0.45" },
@@ -44,6 +44,7 @@ static const MdixBakedEntry k_weapons[] = {
     { "weapons[2].id", 's', "pistol" },
     { "weapons[2].kick", 'f', "1" },
     { "weapons[2].kind", 'i', "2" },
+    { "weapons[2].knockback", 'f', "0.15" },
     { "weapons[2].mag_size", 'i', "12" },
     { "weapons[2].name", 's', "PISTOL" },
     { "weapons[2].noise_metres", 'f', "28" },
@@ -72,6 +73,7 @@ static const MdixBakedEntry k_weapons[] = {
     { "weapons[3].id", 's', "shotgun" },
     { "weapons[3].kick", 'f', "2.2" },
     { "weapons[3].kind", 'i', "2" },
+    { "weapons[3].knockback", 'f', "0.6" },
     { "weapons[3].mag_size", 'i', "6" },
     { "weapons[3].name", 's', "SHOTGUN" },
     { "weapons[3].noise_metres", 'f', "40" },
@@ -100,6 +102,7 @@ static const MdixBakedEntry k_weapons[] = {
     { "weapons[4].id", 's', "rifle" },
     { "weapons[4].kick", 'f', "0.55" },
     { "weapons[4].kind", 'i', "2" },
+    { "weapons[4].knockback", 'f', "0.08" },
     { "weapons[4].mag_size", 'i', "30" },
     { "weapons[4].name", 's', "RIFLE" },
     { "weapons[4].noise_metres", 'f', "34" },
@@ -114,7 +117,7 @@ static const MdixBakedEntry k_weapons[] = {
     { "weapons[4].spread_max_deg", 'f', "5" },
     { "weapons[]", 'i', "5" },
 };
-const MdixBaked g_bakedWeapons = { "weapons.mdix", 0x84f1e185u, k_weapons, (int)(sizeof k_weapons / sizeof k_weapons[0]) };
+const MdixBaked g_bakedWeapons = { "weapons.mdix", 0x58a93fe0u, k_weapons, (int)(sizeof k_weapons / sizeof k_weapons[0]) };
 
 // projectiles.mdix   FNV-1a 0xb1c65ff6
 static const MdixBakedEntry k_projectiles[] = {

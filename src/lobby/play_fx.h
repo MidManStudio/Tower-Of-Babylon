@@ -21,8 +21,14 @@
 
 void PlayFx_Reset(void);
 
-// The creatures as the screen is drawing them this frame (NetClient_MonsterViews), with the bodies EnemyLook gives them, for tracers to end on.
-void PlayFx_SetBodies(const NetMonsterView *views, int n, uint32_t mapSeed);
+// The creatures as the screen is drawing them this frame (NetClient_MonsterViews), with the bodies EnemyLook gives them, for tracers to end on; `viewer` is the camera.
+// It also watches their health: a creature whose health fell since the last frame has been hit (by anyone), and gets a burst of sparks and a flash on the side facing the viewer
+// and a hurt strength (PlayFx_Hurt) the drawing uses; one that is gone after being hurt has died, and bursts hard where it stood.
+void PlayFx_SetBodies(const NetMonsterView *views, int n, uint32_t mapSeed, Vector3 viewer);
+// 0 to 1: 1 the frame a creature was hit, fading in about a fifth of a second (0 for an id that is not there). The drawing makes it white-hot, then red, with a glow and a lean.
+float   PlayFx_Hurt(int monsterId);
+// How far, as a horizontal vector, to draw a hurt creature pushed back this frame (away from the viewer; about 20 cm at the first instant, eased out): the flinch.
+Vector3 PlayFx_HurtShift(int monsterId);
 // A ProjectileHitFn: true when the sphere is inside one of those bodies (it adds nothing: no damage is done on a screen).
 bool PlayFx_BodyHit(Vector3 pos, float radius, float damage);
 

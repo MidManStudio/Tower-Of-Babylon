@@ -17,6 +17,9 @@
 typedef struct { Vector3 pos; float radius, height; } FxBody;
 static FxBody   g_body[NET_MAX_MONSTERS];
 static int      g_nBody;
+static float    g_lastHp[NET_MAX_MONSTERS], g_hurt[NET_MAX_MONSTERS], g_lastHeight[NET_MAX_MONSTERS], g_lastRadius[NET_MAX_MONSTERS];
+static Vector3  g_lastPos[NET_MAX_MONSTERS], g_away[NET_MAX_MONSTERS];
+static bool     g_was[NET_MAX_MONSTERS];
 static float    g_hit, g_kill;
 static uint8_t  g_lastHits, g_lastKills;
 static bool     g_haveCounts;
@@ -26,16 +29,49 @@ void PlayFx_Reset(void)
 {
     Projectiles_Clear();
     g_nBody = 0; g_hit = g_kill = 0.0f; g_haveCounts = false;
+    for (int i = 0; i < NET_MAX_MONSTERS; ++i) { g_was[i] = false; g_hurt[i] = 0.0f; g_lastHp[i] = 1.0f; }
 }
 
-void PlayFx_SetBodies(const NetMonsterView *views, int n, uint32_t mapSeed)
+void PlayFx_SetBodies(const NetMonsterView *views, int n, uint32_t mapSeed, Vector3 viewer)
 {
+    bool present[NET_MAX_MONSTERS] = { false };
     g_nBody = 0;
     for (int i = 0; i < n && g_nBody < NET_MAX_MONSTERS; ++i) {
         float height, radius; Color tint;
         EnemyLook(EnemyHash32(mapSeed + (uint32_t)views[i].id * 0x9e3779b1U), &height, &radius, &tint);
         g_body[g_nBody++] = (FxBody){ views[i].pos, radius, height };
+        const int id = views[i].id;
+        if (id < 0 || id >= NET_MAX_MONSTERS) continue;
+        present[id] = true;
+        float ax = views[i].pos.x - viewer.x, az = views[i].pos.z - viewer.z;
+        const float al = sqrtf(ax * ax + az * az);
+        if (al > 1e-4f) { ax /= al; az /= al; } else { ax = 0.0f; az = 1.0f; }
+        g_away[id] = (Vector3){ ax, 0.0f, az };
+        if (g_was[id] && views[i].health > 0.0f && views[i].health < g_lastHp[id] - 0.004f) {            // it has been hit: a burst on the side the viewer sees, and the flinch
+            g_hurt[id] = 1.0f;
+            const Vector3 at = { views[i].pos.x - ax * radius * 0.9f, views[i].pos.y + height * 0.62f, views[i].pos.z - az * radius * 0.9f };
+            Impacts_Burst(at, (Vector3){ -ax * 0.9f, 0.35f, -az * 0.9f }, 0xFF7A3A, 1.9f);
+        }
+        g_lastHp[id] = views[i].health; g_lastPos[id] = views[i].pos; g_lastHeight[id] = height; g_lastRadius[id] = radius; g_was[id] = true;
     }
+    for (int id = 0; id < NET_MAX_MONSTERS; ++id) {                                                         // one that was hurt and is gone has died: it bursts where it stood
+        if (!g_was[id] || present[id]) continue;
+        g_was[id] = false; g_hurt[id] = 0.0f;
+        if (g_lastHp[id] >= 0.999f) continue;                                                              // (one never hurt that vanishes left the game, or the floor: no burst)
+        const Vector3 p = g_lastPos[id];
+        const float dx = p.x - viewer.x, dz = p.z - viewer.z;
+        if (dx * dx + dz * dz > 60.0f * 60.0f) continue;
+        Impacts_Burst((Vector3){ p.x, p.y + g_lastHeight[id] * 0.55f, p.z }, (Vector3){ 0.0f, 1.0f, 0.0f }, 0xFF3A20, 3.2f);
+    }
+}
+
+float PlayFx_Hurt(int id) { return id >= 0 && id < NET_MAX_MONSTERS ? g_hurt[id] : 0.0f; }
+
+Vector3 PlayFx_HurtShift(int id)
+{
+    if (id < 0 || id >= NET_MAX_MONSTERS) return (Vector3){ 0, 0, 0 };
+    const float h = g_hurt[id], k = 0.22f * h * h;
+    return (Vector3){ g_away[id].x * k, 0.0f, g_away[id].z * k };
 }
 
 bool PlayFx_BodyHit(Vector3 pos, float radius, float damage)
@@ -76,6 +112,7 @@ void PlayFx_Step(float dt, const FloorMap *map)
 {
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.1f) dt = 0.1f;                                           // a long frame (the tab was away) is not a long flight
+    for (int i = 0; i < NET_MAX_MONSTERS; ++i) { g_hurt[i] -= dt * 5.5f; if (g_hurt[i] < 0.0f) g_hurt[i] = 0.0f; }
     UpdateProjectilesSystem(dt);
     ResolveProjectileHits(map, PlayFx_BodyHit);
     Projectiles_SetRenderLag(0.0f);                                     // drawn where the last step left them: there is no fixed step on this screen

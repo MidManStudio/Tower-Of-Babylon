@@ -26,7 +26,8 @@
   //   cooldown        seconds from one attack to the next
   //   windup          melee: seconds into the swing at which it connects
   //   duration        seconds the attack animation runs
-  //   reach, arc_deg, knockback   melee only: metres from the eye, half-angle either side of straight ahead, push in metres
+  //   reach, arc_deg, knockback   melee: metres from the eye, half-angle either side of straight ahead, push in metres. A gun has only knockback: the small push, in metres,
+  //                               a creature takes from a shot that hurts it in a session (once per body per shot, whatever the pellets; single play does not use it)
   //   durability      melee only (and hands, as 0): swings that connect before it breaks and is gone. 0 = never wears
   // Guns only:
   //   fire_mode       SEMI one shot per press, AUTO repeats while held, PUMP one shot per press and a pump before the next
@@ -94,6 +95,7 @@
       heat_per_shot = 0.40f,
       heat_recover  = 1.0f,
       kick          = 1.0f,
+      knockback     = 0.15f,
       noise_metres  = 28.0f,
       noise_secs    = 1.5f,
       pickup_ammo   = 12,
@@ -124,6 +126,7 @@
       heat_per_shot = 0.0f,
       heat_recover  = 1.0f,
       kick          = 2.2f,
+      knockback     = 0.60f,
       noise_metres  = 40.0f,
       noise_secs    = 2.2f,
       pickup_ammo   = 6,
@@ -154,6 +157,7 @@
       heat_per_shot = 0.12f,
       heat_recover  = 0.5f,
       kick          = 0.55f,
+      knockback     = 0.08f,
       noise_metres  = 34.0f,
       noise_secs    = 1.2f,
       pickup_ammo   = 30,

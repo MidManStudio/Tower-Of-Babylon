@@ -54,7 +54,7 @@ typedef struct {
     float    aimDeadzone, aimFullAt;        // TC_AIM_JOYSTICK: 0.10 of the pad's radius is dead (a plain tap does not drift), 0.85 is full turn rate
     float    aimCurve;                      // 1.6: the response between them is t^1.6, so the first half of the throw is fine aim and the end is a fast turn
     float    aimRatePx;                     // 720: canvas pixels per second the camera turns at full deflection (about 3.6 rad/s, 200 degrees a second)
-    UiCircle jump, use, swap, light, slide, reload;
+    UiCircle jump, use, swap, light, slide, reload, drop;
     UiCircle dive;                          // the same place as slide: tapped in the air after a sprinting jump
 } TcLayout;
 const TcLayout *Tc_Layout(void);
@@ -73,6 +73,7 @@ typedef struct {
     bool   lightAvailable;    // a flashlight is carried: the LIGHT button exists
     bool   slideAvailable;    // the player is sprinting or sliding: the SLIDE button exists
     bool   reloadAvailable;   // the gun in hand has room in its magazine and rounds in the bag: the RELOAD button exists
+    bool   dropAvailable;     // a weapon is in hand (not the hands): the DROP button exists (a session; single play has its own inventory)
     bool   diveAvailable;     // airborne after a sprinting jump: the DIVE button exists (in SLIDE's place)
     UiRect blocked[TC_MAX_BLOCKED];    // regions that only take taps (STATS, INV, the popup, the diagnostic rows): no finger there
     int    blockedCount;               // becomes a stick, a look finger, or a press
@@ -86,7 +87,7 @@ typedef struct {
     float aimX, aimY;                       // TC_AIM_JOYSTICK: the pad's deflection after the dead zone and curve, -1..1 (0 in TC_AIM_DRAG)
     bool  sprint;                           // the stick is out at the rim, in any direction
     bool  fireHeld, jumpHeld, useHeld, swapHeld;
-    bool  lightPressed, slidePressed, reloadPressed, divePressed;   // once, on the frame the finger lands
+    bool  lightPressed, slidePressed, reloadPressed, divePressed, dropPressed;   // once, on the frame the finger lands
     // for drawing
     bool  stickActive;                      // a finger is on the stick, or the stick is still gliding back to rest after it lifted (drawn either way)
     float anchorX, anchorY, knobX, knobY;   // the knob is drawn at the smoothed value, so what you see is what moves you
@@ -97,7 +98,7 @@ typedef struct {
 } TcOut;
 
 typedef enum { TC_ROLE_NONE = 0, TC_ROLE_IGNORE, TC_ROLE_STICK, TC_ROLE_LOOK, TC_ROLE_FIRE, TC_ROLE_JUMP, TC_ROLE_USE, TC_ROLE_SWAP,
-               TC_ROLE_LIGHT, TC_ROLE_SLIDE, TC_ROLE_RELOAD, TC_ROLE_DIVE } TcRole;
+               TC_ROLE_LIGHT, TC_ROLE_SLIDE, TC_ROLE_RELOAD, TC_ROLE_DIVE, TC_ROLE_DROP } TcRole;
 typedef struct { bool used, fresh; int id, role; float lastX, lastY; } TcSlot;
 typedef struct { TcSlot slot[TC_MAX_TOUCHES]; float anchorX, anchorY; bool sprinting, prevWalkOnly; float glideX, glideY; } TcState;   // glide: the move stick's smoothed deflection, in ring radii
 

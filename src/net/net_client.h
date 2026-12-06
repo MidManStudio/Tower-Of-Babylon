@@ -99,6 +99,8 @@ Vector3 NetClient_ViewPos(const NetClient *c);
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id);
 // The weapon another player holds (a WeaponId; 0: the hands, or nobody there), from the newest snapshot that has them.
 uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id);
+// What another player's hands are doing (NetRemote.act; NET_ACT_LEFT, NET_ACT_PHASE): 0 at rest or when nobody is there.
+uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id);
 // The downed player nearest to this player, within `range` metres (as the screen shows both), and its id. False if there is none. The prompt to hold USE.
 bool    NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint8_t *id);
 // For the audience: the next player after `afterId` (wrapping round, never this player) who can be watched: not in the audience, standing ones before downed ones.

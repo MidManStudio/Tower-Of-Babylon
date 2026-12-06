@@ -9,9 +9,9 @@
 #include "../net/net_client.h"
 
 // Which of a session's round touch buttons exist right now: USE (pick up what lies in reach, or hold it beside a downed teammate to revive them), SWAP (two weapons held) and
-// RELOAD (the gun in hand has room in its magazine and rounds in the bag). ONE function, used both to draw the buttons (play_ui.c) and to decide which ones take a touch
+// RELOAD (the gun in hand has room in its magazine and rounds in the bag) and DROP (a weapon is in hand). ONE function, used both to draw the buttons (play_ui.c) and to decide which ones take a touch
 // (main.c, InputContext), so that a button that is drawn can be pressed and one that can be pressed is drawn: the first session HUD had the input side and no picture, and
-// the buttons were not there to be found. Fills only those fields of `hv` (alive, useShown, useLabel, weaponsOwned, reloadShown); the rest is the caller's. useLabel points at a
+// the buttons were not there to be found. Fills only those fields of `hv` (alive, useShown, useLabel, weaponsOwned, reloadShown, dropShown); the rest is the caller's. useLabel points at a
 // buffer that is valid until the next call. `nowMs` is the clock the client's views run on (NetClient_NearestDowned).
 void SessionTouchView_Fill(const NetClient *c, double nowMs, HudView *hv);
 

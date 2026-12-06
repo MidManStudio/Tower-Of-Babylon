@@ -93,6 +93,7 @@ void Input_Update(const InputContext *ctx, InputFrame *f)
         f->light = g_touchOut.lightPressed;
         f->slide = g_touchOut.slidePressed;
         f->reload = g_touchOut.reloadPressed;
+        f->drop = g_touchOut.dropPressed;
         f->dive = g_touchOut.divePressed;
         useHeld = g_touchOut.useHeld;
         swapHeld = g_touchOut.swapHeld;

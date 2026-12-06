@@ -23,6 +23,7 @@ void SessionTouchView_Fill(const NetClient *c, double nowMs, HudView *hv)
     else label[0] = 0;
     hv->useLabel = label; hv->useLocked = false;
     hv->weaponsOwned = (c->gear.w0 != 0) + (c->gear.w1 != 0);
+    hv->dropShown = hv->alive && c->gear.cur != WEAPON_HANDS;                       // a weapon in hand can be put down (the hands cannot)
     const WeaponDef *d = Weapon_Def(c->gear.cur <= NET_GEAR_MAX_ID ? (WeaponId)c->gear.cur : WEAPON_HANDS);
     hv->reloadShown = hv->alive && d->kind == WEAPON_KIND_GUN && d->magSize > 0 && c->gear.mag < d->magSize && c->gear.ammo > 0;
 }

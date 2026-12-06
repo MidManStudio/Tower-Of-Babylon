@@ -97,6 +97,7 @@ void HudControls_Draw(const HudView *v)
     if (v->weaponsOwned > 1) RoundButton(L->swap, DARKGRAY, "SWAP", t->swapHeld);
     if (v->diveShown) RoundButton(L->dive, v->tooTiredToDive ? ORANGE : (Color){ 40, 120, 170, 255 }, "DIVE", false);   // tap it with the stick where the dive should go
     if (v->slideShown) RoundButton(L->slide, v->sliding ? SKYBLUE : (v->tooTiredToSlide ? ORANGE : (Color){ 40, 120, 170, 255 }), v->sliding ? "SLIDING" : "SLIDE", false);
+    if (v->dropShown) RoundButton(L->drop, (Color){ 120, 62, 46, 255 }, "DROP", false);
     if (v->reloadShown) {
         // Grey while a reload can start, maroon when the magazine is empty, amber (and not pressable) while one runs, with a ring filling round it.
         const Color rc = v->reloading ? (Color){ 170, 125, 25, 255 } : (v->magEmpty ? MAROON : DARKGRAY);

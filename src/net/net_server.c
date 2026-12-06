@@ -267,6 +267,21 @@ static bool TakeCmd(NetServerClient *cl, uint32_t t, NetCmd *out)
     return true;
 }
 
+// What a player's hands are doing, for the others' screens (net_proto.h, NetRemote.act): how far along a punch or a swing is (the arsenal's attack time over the weapon's
+// duration), which fist, or a gun's kick (the arsenal's recoil: 1 right after a shot, fading). 0 at rest.
+uint8_t NetServer_Act(const Arsenal *a)
+{
+    const WeaponDef *d = Weapon_Def(a->current);
+    float u = 0.0f;
+    if (d->kind == WEAPON_KIND_GUN) u = a->recoil;
+    else if (a->attackT >= 0.0f && d->duration > 0.0f) u = a->attackT / d->duration;
+    if (u <= 0.0f && !(d->kind != WEAPON_KIND_GUN && a->attackT >= 0.0f)) return 0;
+    if (u > 1.0f) u = 1.0f;
+    int phase = 1 + (int)(u * 126.0f + 0.5f);
+    if (phase > 127) phase = 127;
+    return (uint8_t)(phase | (d->kind == WEAPON_KIND_UNARMED && a->lastPunchHand == 1 ? NET_ACT_LEFT : 0));
+}
+
 // How far the player can be heard: footsteps and breathing, and for a moment after a shot, the shot (each gun is as loud as its row in weapons.mdix says).
 float NetServer_Noise(const NetServerClient *cl)
 {
@@ -376,7 +391,10 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
     const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
     NetShootHit hits[GVEX_MAX_CREATURES];
     const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n, hits, GVEX_MAX_CREATURES);
-    for (int i = 0; i < nh; ++i) if (GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage)) *killed += 1;      // (a creature at 0 health is gone)
+    for (int i = 0; i < nh; ++i) {
+        if (GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage)) { *killed += 1; continue; }              // (a creature at 0 health is gone)
+        GvexWorld_Knock(s->gvex, hits[i].id, cl->player.position.x, cl->player.position.z, def->knockback);    // a small push away from the shooter, once per body per shot (weapons.mdix)
+    }
     return nh;
 }
 #else
@@ -526,6 +544,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             if (s->c[j].vit.status == NETV_DOWNED) r->flags |= NET_REM_DOWNED;
             else if (s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;
             r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
+            r->act = NetServer_Act(&s->c[j].arsenal);                                                // and what their hands are doing
         }
 #if TOWER_GVEX
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);

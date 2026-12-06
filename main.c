@@ -337,6 +337,7 @@ static void NetWalkFrame(void)
         ictx.useAvailable = tv.useShown;
         ictx.swapAvailable = tv.weaponsOwned > 1;
         ictx.reloadAvailable = tv.reloadShown;
+        ictx.dropAvailable = tv.dropShown;
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
@@ -397,7 +398,7 @@ static void NetWalkFrame(void)
         NetClient_HitCounts(&g_session.client, &hc, &kc);
         if (PlayFx_NoteHits(hc, kc, &killed)) AudioEvents_HitMarker(killed);                      // the server says an attack of theirs hurt a creature
         NetMonsterView views[NET_MAX_MONSTERS];
-        PlayFx_SetBodies(views, NetClient_MonsterViews(&g_session.client, nowMs, views, NET_MAX_MONSTERS), g_session.client.map.seed);
+        PlayFx_SetBodies(views, NetClient_MonsterViews(&g_session.client, nowMs, views, NET_MAX_MONSTERS), g_session.client.map.seed, cam.position);
         PlayFx_Step(dt, &g_session.client.map);
     }
     BeginDrawing();

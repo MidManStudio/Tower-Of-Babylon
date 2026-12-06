@@ -22,6 +22,7 @@
 #include "../ui/screen_fx.h"
 #include "session_ui.h"
 #include "touch_view.h"
+#include "play_fx.h"
 
 static Rectangle R(UiRect r) { return (Rectangle){ r.x, r.y, r.w, r.h }; }
 
@@ -69,35 +70,67 @@ static Vector3 Along(Vector3 o, float yaw, float fwd, float right, float up)
 {
     return (Vector3){ o.x + sinf(yaw) * fwd - cosf(yaw) * right, o.y + up, o.z + cosf(yaw) * fwd + sinf(yaw) * right };
 }
-static void DrawHeld(Vector3 feet, float yaw, int weapon)
+static void DrawHeld(Vector3 feet, float yaw, int weapon, uint8_t act)
 {
     if (weapon <= 0) return;
     const float light = Lighting_AtPoint(feet);
     const Color steel = Lit((Color){ 70, 72, 80, 255 }, light), pipe = Lit((Color){ 150, 152, 160, 255 }, light), wood = Lit((Color){ 110, 74, 44, 255 }, light);
-    const Vector3 hand = Along(feet, yaw, 0.10f, 0.17f, 0.36f);
+    const float u = (float)NET_ACT_PHASE(act) / 127.0f;                                   // how far along the blow is, or how fresh the kick
+    const bool gun = weapon == WEAPON_PISTOL || weapon == WEAPON_SHOTGUN || weapon == WEAPON_RIFLE;
+    const float kick = gun ? u : 0.0f;                                                     // a shot throws the gun back, and a flash shows at its mouth for the first moments
+    const Vector3 hand = Along(feet, yaw, 0.10f - 0.07f * kick, 0.17f, 0.36f + 0.03f * kick);
+    float tip = 0.0f;
     switch (weapon) {
-    case WEAPON_PIPE:
-        DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, 0.40f, 0, 0.14f), 0.022f, 0.022f, 8, pipe);
-        break;
+    case WEAPON_PIPE: {                                                                    // at rest it points forward and up; a swing comes over the top and down in front
+        const float a = act ? (75.0f - 115.0f * u) * 0.0174533f : 0.30f;
+        const Vector3 base = Along(hand, yaw, -0.05f, 0, 0), end = Along(base, yaw, 0.45f * cosf(a), 0, 0.45f * sinf(a));
+        DrawCylinderEx(base, end, 0.022f, 0.022f, 8, pipe);
+        break; }
     case WEAPON_PISTOL:
         DrawCylinderEx(hand, Along(hand, yaw, 0.17f, 0, 0), 0.024f, 0.022f, 8, steel);
         DrawCylinderEx(Along(hand, yaw, 0.0f, 0, 0), Along(hand, yaw, -0.02f, 0, -0.09f), 0.02f, 0.02f, 6, wood);
+        tip = 0.17f;
         break;
     case WEAPON_SHOTGUN:
         DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, 0.50f, 0, 0.03f), 0.03f, 0.028f, 8, steel);
         DrawCylinderEx(Along(hand, yaw, -0.05f, 0, 0), Along(hand, yaw, -0.24f, 0, -0.05f), 0.034f, 0.026f, 8, wood);
+        tip = 0.52f;
         break;
     case WEAPON_RIFLE:
         DrawCylinderEx(Along(hand, yaw, -0.08f, 0, 0), Along(hand, yaw, 0.58f, 0, 0.03f), 0.024f, 0.02f, 8, steel);
         DrawCylinderEx(Along(hand, yaw, -0.08f, 0, 0), Along(hand, yaw, -0.26f, 0, -0.05f), 0.032f, 0.024f, 8, wood);
         DrawCylinderEx(Along(hand, yaw, 0.10f, 0, -0.01f), Along(hand, yaw, 0.12f, 0, -0.11f), 0.022f, 0.022f, 6, steel);
+        tip = 0.60f;
         break;
     default: break;
+    }
+    if (gun && u > 0.55f) {                                                                // the muzzle flash: a hot ball and a bright core, unlit
+        const Vector3 m = Along(hand, yaw, tip, 0, 0.02f);
+        const float k = (u - 0.55f) / 0.45f;
+        DrawSphere(m, 0.05f + 0.05f * k, (Color){ 255, 190, 70, 255 });
+        DrawSphere(m, 0.03f + 0.03f * k, (Color){ 255, 255, 220, 255 });
+    }
+}
+
+// The fists, as spheres on short arms: at rest low at the sides, and in a punch the one that throws it goes out in front of the body and comes back (act: which one and how far).
+static void DrawFists(Vector3 feet, float yaw, int weapon, uint8_t act, Color skin)
+{
+    const float u = (float)NET_ACT_PHASE(act) / 127.0f, e = act ? sinf(u * 3.14159265f) : 0.0f;       // out and back
+    const bool punching = act != 0 && weapon == WEAPON_HANDS;
+    for (int side = 0; side < 2; ++side) {                                                 // 0 the right fist, 1 the left
+        if (side == 0 && weapon > 0) continue;                                              // the right hand holds the weapon
+        const float lateral = side == 0 ? 0.19f : -0.19f;
+        const bool thrown = punching && ((act & NET_ACT_LEFT) != 0) == (side == 1);
+        const float out = thrown ? e : 0.0f;
+        const Vector3 shoulder = Along(feet, yaw, 0.02f, lateral, 0.38f);
+        const Vector3 fist = Along(feet, yaw, 0.12f + 0.44f * out, lateral * (1.0f - 0.55f * out), 0.27f + 0.08f * out);
+        DrawCylinderEx(shoulder, fist, 0.034f, 0.03f, 6, skin);
+        DrawSphere(fist, thrown && out > 0.5f ? 0.062f : 0.05f, thrown ? (Color){ (unsigned char)(skin.r / 2 + 128), (unsigned char)(skin.g / 2 + 128), (unsigned char)(skin.b / 2 + 128), 255 } : skin);
     }
 }
 
 // Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
-static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon)
+static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon, uint8_t act)
 {
     Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
     if (downed) {
@@ -112,15 +145,14 @@ static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon)
     DrawSphere((Vector3){ feet.x, feet.y + 0.62f, feet.z }, 0.10f, col);
     const float fx = sinf(yaw), fz = cosf(yaw);
     DrawCube((Vector3){ feet.x + fx * 0.10f, feet.y + 0.62f, feet.z + fz * 0.10f }, 0.05f, 0.05f, 0.05f, Lit(WHITE, Lighting_AtPoint(feet)));
-    DrawHeld(feet, yaw, weapon);
+    DrawFists(feet, yaw, weapon, act, Lit((Color){ 215, 175, 140, 255 }, Lighting_AtPoint(feet)));
+    DrawHeld(feet, yaw, weapon, act);
 }
 
 // One creature of the server's world (the G.V.E.X., docs/design/10-gvex-dossier.md). Its size and colour come from the same hash the single-player game uses for its
 // cylinder enemies (enemy_plan.h: the floor map's seed and the creature's id, which both ends know), so the server only sends where it is and what it is doing.
 // Before a blow it crouches and swells and turns warm, as the single-player cylinders do.
 static float g_rear[NET_MAX_MONSTERS];      // drawing only: how far into its attack pose each creature is shown, 0 to 1, so a change of state eases instead of popping
-static float g_lastHp[NET_MAX_MONSTERS];    // drawing only: the health each creature was last drawn with (0: not seen yet), to see a blow land
-static float g_hurt[NET_MAX_MONSTERS];      // and how much of a flash it is still showing after one, 1 down to 0
 
 static void DrawCreature(const NetMonsterView *m, uint32_t mapSeed, float dt)
 {
@@ -134,24 +166,32 @@ static void DrawCreature(const NetMonsterView *m, uint32_t mapSeed, float dt)
     }
     const float light = Lighting_AtPoint(m->pos);
     Color col = Lit(tint, light);
-    if (m->id < NET_MAX_MONSTERS) {                                                // a blow that landed (on anyone's punch) flashes it red for about a sixth of a second
-        if (g_lastHp[m->id] > 0.0f && m->health < g_lastHp[m->id] - 0.004f) g_hurt[m->id] = 1.0f;
-        g_lastHp[m->id] = m->health;
-        const float flash = g_hurt[m->id];
-        if (flash > 0.0f) {
-            const Color hit = Lit((Color){ 255, 70, 60, 255 }, light);
-            col = (Color){ (unsigned char)((float)col.r + ((float)hit.r - (float)col.r) * flash), (unsigned char)((float)col.g + ((float)hit.g - (float)col.g) * flash),
-                           (unsigned char)((float)col.b + ((float)hit.b - (float)col.b) * flash), 255 };
-            g_hurt[m->id] = flash - dt * 6.0f > 0.0f ? flash - dt * 6.0f : 0.0f;
-        }
+    // A blow or a shot that landed (anyone's: the screen sees the health fall, play_fx.c) makes it flash white-hot, then red as it fades, flinch back and lean away: the hurt strength
+    // is 1 on the frame of the hit and gone in about a fifth of a second.
+    const float hurt = PlayFx_Hurt(m->id);
+    if (hurt > 0.0f) {
+        const float red = hurt * 2.0f > 1.0f ? 1.0f : hurt * 2.0f, white = (hurt - 0.40f) / 0.60f > 0.0f ? (hurt - 0.40f) / 0.60f : 0.0f;
+        const Color hit = (Color){ 255, 60, 40, 255 }, hot = (Color){ 255, 244, 214, 255 };                 // lit by nothing: a flash is its own light
+        col = (Color){ (unsigned char)((float)col.r + ((float)hit.r - (float)col.r) * red), (unsigned char)((float)col.g + ((float)hit.g - (float)col.g) * red),
+                       (unsigned char)((float)col.b + ((float)hit.b - (float)col.b) * red), 255 };
+        col = (Color){ (unsigned char)((float)col.r + ((float)hot.r - (float)col.r) * white), (unsigned char)((float)col.g + ((float)hot.g - (float)col.g) * white),
+                       (unsigned char)((float)col.b + ((float)hot.b - (float)col.b) * white), 255 };
     }
     if (rear > 0.0f) {
         const Color warm = Lit((Color){ 255, 140, 90, 255 }, light);
         col = (Color){ (unsigned char)(((int)col.r * 4 + (int)warm.r * 6) / 10), (unsigned char)(((int)col.g * 4 + (int)warm.g * 6) / 10), (unsigned char)(((int)col.b * 4 + (int)warm.b * 6) / 10), 255 };
     }
     const float r = radius * (1.0f + 0.22f * rear), h = height * (1.0f - 0.10f * rear);
-    DrawCylinder(m->pos, r, r, h, 8, col);
-    DrawCylinderWires(m->pos, r * 1.02f, r * 1.02f, h, 8, BLACK);        // a little outside, so the lines are not in the surface's depth
+    const Vector3 shift = PlayFx_HurtShift(m->id);                                          // the flinch: pushed back from the viewer, the top leaning further than the feet
+    const Vector3 foot = { m->pos.x + shift.x, m->pos.y, m->pos.z + shift.z };
+    const Vector3 top = { foot.x + shift.x * 0.6f, foot.y + h, foot.z + shift.z * 0.6f };
+    DrawCylinderEx(foot, top, r, r * 0.98f, 8, col);
+    DrawCylinderWiresEx(foot, top, r * 1.02f, r * 1.00f, 8, BLACK);                          // a little outside, so the lines are not in the surface's depth
+    if (hurt > 0.0f) {                                                                       // and a glow round it that adds to what is behind (the hit flash)
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawCylinderEx((Vector3){ foot.x, foot.y - 0.03f, foot.z }, (Vector3){ top.x, top.y + 0.03f, top.z }, r * 1.22f, r * 1.16f, 8, (Color){ 255, 150, 70, (unsigned char)(150.0f * hurt) });
+        EndBlendMode();
+    }
 }
 
 void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
@@ -173,7 +213,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
         Vector3 pos; float yaw;
         const uint8_t flags = NetClient_RemoteFlags(c, (uint8_t)id);
         if (flags & NET_REM_AUDIENCE) continue;                                                     // out of the match: not in the world any more
-        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags));
+        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags), NetClient_RemoteAct(c, (uint8_t)id));
     }
     static double lastMs = 0.0;                                          // the screen's frame time, for easing the attack pose
     float dt = (float)((nowMs - lastMs) / 1000.0);
