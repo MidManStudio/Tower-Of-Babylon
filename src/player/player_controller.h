@@ -105,12 +105,10 @@
 #define PLAYER_SLIDE_DROP      0.25f   // metres the camera drops (held at PLAYER_CAM_MIN_HEIGHT above the floor, so the real drop is 0.23)
 #define PLAYER_SLIDE_NOISE     14.0f   // how far a slide is heard: loud, but less than a sprint's 20
 
-// Stim shot (placeholder numbers): for PLAYER_STIM_SECS seconds stamina gets STAMINA_STIM_RATE a second on top of whatever else is going
-// on (regeneration, the sprint's drain, the regeneration pause), so a sprint keeps filling it (net 53 a second), and exhaustion is over in
-// a second; PLAYER_STIM_HEAL health comes back, spread evenly over the time. The time is long enough to fill an empty bar while sprinting.
-#define PLAYER_STIM_SECS       4.0f
-#define STAMINA_STIM_RATE      70.0f
-#define PLAYER_STIM_HEAL       15.0f
+// Stim shot: for `secs` seconds stamina gets `staminaRate` a second on top of whatever else is going on (regeneration, the sprint's drain, the
+// regeneration pause), and `heal` health comes back, spread evenly over the time. The numbers are the stim shot's row of assets/config/items.mdix
+// (Item_EffectSecs, Item_StaminaRate, Item_HealAmount of ITEM_STIM), passed in by whoever uses the item, so the controller has none of its own: it
+// links with no config. With the file's 4 s and 70 a second a sprint keeps filling the bar (net 53 a second) and the time fills an empty one.
 
 void InitPlayerController(PlayerController *player, float startX, float startZ);
 // The game runs the rules on fixed steps but turns the camera every frame, so the aim never waits for a step:
@@ -143,7 +141,7 @@ bool PlayerDiveAvailable(const PlayerController *player);
 // as for PlayerStep (x right, y negative forward); with the stick centred it is straight ahead. Returns whether it started.
 bool PlayerTryDive(PlayerController *player, Vector2 moveDelta);
 // Starts a stim shot: false (and nothing happens) when dead or when one is still running. The caller takes the item.
-bool PlayerTryStim(PlayerController *player);
+bool PlayerTryStim(PlayerController *player, float secs, float staminaRate, float heal);
 // Top speed in a direction, as a share of the forward speed: forward and right are the unit direction in the player's own frame
 // (forward 1, right 0 is straight ahead). 1 ahead, PLAYER_STRAFE_MUL to the side, PLAYER_BACKPEDAL_MUL backwards, smoothly between.
 float PlayerDirectionMul(float forward, float right);

@@ -7,7 +7,7 @@
 // buttons map to taps. Inside a macro so mray's build, which compiles every .c file, does not pick
 // up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DINVENTORY_HEADLESS_TEST -Isrc -Iraylib/src tests/inventory_headless.c src/inventory/item_types.c src/inventory/inventory.c src/inventory/inventory_ui.c src/weapons/weapons.c -lm -o inventory_headless
+//   cc -O2 -std=c99 -DINVENTORY_HEADLESS_TEST -Isrc -Iraylib/src tests/inventory_headless.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/inventory/inventory_ui.c src/weapons/weapons.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c -lm -o inventory_headless
 // Run:
 //   ./inventory_headless
 #ifdef INVENTORY_HEADLESS_TEST
@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config/game_config.h"
 #include "inventory/inventory.h"
 #include "inventory/inventory_ui.h"
 
@@ -48,6 +49,10 @@ static int CountEvents(Inventory *inv, InvEventKind k)
 int main(void)
 {
     Inventory inv;
+
+    Items_Register();                 // the words and numbers of every item are items.mdix: load them the way the game does
+    GameConfig_LoadBaked();
+    if (!ItemData_Loaded()) { printf("items.mdix did not load\n"); return 1; }
 
     printf("Kinds inherit from kinds\n");
     Check(Item_IsA(ITEM_PIPE, KIND_MELEE) && Item_IsA(ITEM_PIPE, KIND_WEAPON) && Item_IsA(ITEM_PIPE, KIND_ITEM), "a pipe is melee, a weapon and an item");
@@ -216,8 +221,8 @@ int main(void)
     Check(Item_Usable(ITEM_FLASHLIGHT) && Item_Usable(ITEM_BATTERY) && !Item_Equippable(ITEM_FLASHLIGHT) && !Item_Equippable(ITEM_BATTERY) && Item_Droppable(ITEM_FLASHLIGHT) && Item_Droppable(ITEM_BATTERY), "both are used (not equipped) and both can be dropped");
     Check(Item_HealAmount(ITEM_BATTERY) == 0.0f && Item_AmmoType(ITEM_BATTERY) == AMMO_NONE && Item_Weapon(ITEM_FLASHLIGHT) == WEAPON_HANDS, "a battery does not heal, spend as ammo or name a weapon");
     Check(Item_IsA(ITEM_STIM, KIND_CONSUMABLE) && Item_StackMax(ITEM_STIM) == 5 && Item_Usable(ITEM_STIM) && !Item_Equippable(ITEM_STIM) && Item_Droppable(ITEM_STIM), "the stim shot is a consumable: stacks to five, used (not equipped), can be dropped");
-    Check(Item_HealAmount(ITEM_STIM) == 0.0f && Item_AmmoType(ITEM_STIM) == AMMO_NONE && Item_Weapon(ITEM_STIM) == WEAPON_HANDS && strcmp(Item_Name(ITEM_STIM), "STIM SHOT") == 0,
-          "it carries no heal number in its row (the player's stim numbers do the healing over time, so the medkit's use-at-once path must not take it), no ammo type and no weapon");
+    Check(Item_HealAmount(ITEM_STIM) > 0.0f && Item_EffectSecs(ITEM_STIM) > 0.0f && Item_EffectSecs(ITEM_MEDKIT) == 0.0f && Item_AmmoType(ITEM_STIM) == AMMO_NONE && Item_Weapon(ITEM_STIM) == WEAPON_HANDS && strcmp(Item_Name(ITEM_STIM), "STIM SHOT") == 0,
+          "its heal is given over time (the row has seconds, which a medkit's does not: that is what sends it to the timed path and not the at-once one), and it has no ammo type and no weapon");
     Check(ITEM_COUNT == 12, "twelve item ids: none, pipe, pistol, pistol ammo, medkit, shotgun, rifle, shells, rifle ammo, flashlight, battery, stim shot (a new item needs an icon in inventory_ui.c too)");
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

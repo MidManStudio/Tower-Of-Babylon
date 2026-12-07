@@ -77,6 +77,13 @@ const VITALS_FIELDS = {
   bleed_secs: ["float"], revive_secs: ["float"], revive_health: ["float"], revive_range: ["float"],
 };
 
+// The rows of items.mdix, in the order of ItemId from ITEM_PIPE on (src/inventory/item_types.h): the ids are what the file is checked against.
+const ITEM_IDS = ["pipe", "pistol", "pistol_ammo", "medkit", "shotgun", "rifle", "shells", "rifle_ammo", "flashlight", "battery", "stim"];
+const ITEM_FIELDS = {
+  id: ["string"], name: ["string"], desc: ["string"], stack_max: ["int"], heal: ["float"], effect_secs: ["float"], stamina_rate: ["float"],
+};
+const ITEM_DESC_TOKENS = ["{heal}", "{secs}", "{stack}"];      // what a description may have written out of the row's own numbers (item_types.c)
+
 const CHARACTER_FIELDS = Object.fromEntries(["id", "name", "call", "role", "overview", "backstory", "passive", "activatable", "special"].map((k) => [k, ["string"]]));
 
 const SOUND_IDS = ["footstep", "jump", "land", "slide", "pipe_swing", "pipe_hit", "pistol", "shotgun", "shotgun_pump", "rifle", "dry_fire",
@@ -93,6 +100,7 @@ const FILES = [
   { file: "characters.mdix", array: "characters", symbol: "g_bakedCharacters", shape: "array" },
   { file: "swarm.mdix", array: "swarm", symbol: "g_bakedSwarm", shape: "object" },
   { file: "vitals.mdix", array: "vitals", symbol: "g_bakedVitals", shape: "object" },
+  { file: "items.mdix", array: "items", symbol: "g_bakedItems", shape: "array" },
 ];
 
 // ---- helpers -----------------------------------------------------------------------------------------------
@@ -245,6 +253,26 @@ if (dbs.swarm) {
 if (dbs.vitals) {
   // The ranges are checked by the C loader (src/net/net_vitals_load.c), which tests/vitals_headless.c runs on this very table.
   checkFields(dbs.vitals, "vitals", VITALS_FIELDS);
+}
+
+if (dbs.items) {
+  // The fields, their types, the ids in the order of ItemId and the words allowed in a description here; the ranges and the lengths are checked by the C
+  // loader (src/inventory/item_load.c), which tests/items_headless.c runs on this very table.
+  const d = dbs.items;
+  const n = d.getArrayLength("items");
+  if (n !== ITEM_IDS.length) bad(`items: ${n} rows, the game has ${ITEM_IDS.length} items (${ITEM_IDS.join(", ")})`);
+  for (let i = 0; i < n; ++i) {
+    const p = `items[${i}]`;
+    checkFields(d, p, ITEM_FIELDS);
+    if (d.exists(`${p}.id`) && d.getValueType(`${p}.id`) === "string" && i < ITEM_IDS.length && d.getString(`${p}.id`) !== ITEM_IDS[i]) {
+      bad(`${p}: the id is "${d.getString(`${p}.id`)}" but row ${i} must be "${ITEM_IDS[i]}" (the order of ItemId)`);
+    }
+    if (d.exists(`${p}.desc`) && d.getValueType(`${p}.desc`) === "string") {
+      let rest = d.getString(`${p}.desc`);
+      for (const t of ITEM_DESC_TOKENS) rest = rest.split(t).join("");
+      if (/[{}]/.test(rest)) bad(`${p}.desc: a { or } that is not one of ${ITEM_DESC_TOKENS.join(" ")}`);
+    }
+  }
 }
 
 if (dbs.characters) {

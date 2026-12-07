@@ -76,6 +76,9 @@ typedef struct {
 
     // Stim shot: a short time during which stamina fills quickly (even while sprinting) and a little health comes back.
     float stimLeft;           // seconds of the stim that remain; 0 = none
+    float stimTotal;          // how long the one that is working lasts (the HUD shows stimLeft / stimTotal)
+    float stimStaminaRate;    // stamina a second it adds while it works
+    float stimHealRate;       // health a second it gives back while it works
 
     // Camera state
     float yaw;

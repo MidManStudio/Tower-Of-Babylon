@@ -283,7 +283,7 @@ void InitPlayerController(PlayerController *player, float startX, float startZ) 
     player->diveBlend = 0.0f;
     player->lying = false;
     player->lieStick = (Vector2){ 0.0f, 0.0f };
-    player->stimLeft = 0.0f;
+    player->stimLeft = player->stimTotal = player->stimStaminaRate = player->stimHealRate = 0.0f;
     player->shakeClock = 0.0f;       // the camera's shake is sinf(shakeClock * 48): a struct that has not been zeroed gave NaN here and a NaN up vector
 }
 
@@ -401,10 +401,13 @@ bool PlayerTryDive(PlayerController *player, Vector2 moveDelta)
     return true;
 }
 
-bool PlayerTryStim(PlayerController *player)
+bool PlayerTryStim(PlayerController *player, float secs, float staminaRate, float heal)
 {
     if (!player->health.isAlive || player->stimLeft > 0.0f) return false;
-    player->stimLeft = PLAYER_STIM_SECS;
+    if (!(secs > 0.0f)) return false;                              // a stim that lasts no time does nothing: do not use one up
+    player->stimLeft = player->stimTotal = secs;
+    player->stimStaminaRate = staminaRate > 0.0f ? staminaRate : 0.0f;
+    player->stimHealRate = heal > 0.0f ? heal / secs : 0.0f;
     return true;
 }
 
@@ -472,7 +475,7 @@ void TeleportPlayer(PlayerController *player, Vector3 pos, float yaw) {
     player->diving = player->rolling = player->jumpedSprinting = false;
     player->lying = false;
     player->lieStick = (Vector2){ 0.0f, 0.0f };
-    player->stimLeft = 0.0f;
+    player->stimLeft = player->stimTotal = player->stimStaminaRate = player->stimHealRate = 0.0f;
     player->diveBlend = 0.0f;
     player->aimBlend = 0.0f;
     player->leanBlend = 0.0f;
@@ -543,8 +546,8 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
     if (player->stimLeft > 0.0f) {
         const float used = fminf(dt, player->stimLeft);
         player->stimLeft -= used;
-        player->stamina += STAMINA_STIM_RATE * used;
-        HealPlayer(player, PLAYER_STIM_HEAL / PLAYER_STIM_SECS * used);
+        player->stamina += player->stimStaminaRate * used;
+        HealPlayer(player, player->stimHealRate * used);
     }
     if (player->sprinting && player->sliding) {
         player->staminaDelay = STAMINA_REGEN_DELAY;                    // the slide was paid for when it started: no drain, no regeneration

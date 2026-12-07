@@ -657,7 +657,7 @@ static void Frame(void)
             hv.alive = g_sim.player.health.isAlive; hv.sprinting = g_sim.player.sprinting; hv.sliding = g_sim.player.sliding; hv.exhausted = g_sim.player.exhausted;
             hv.hp = g_sim.player.health.hp; hv.maxHp = g_sim.player.health.maxHp;
             hv.stamina01 = g_sim.player.stamina / PLAYER_STAMINA_MAX;
-            hv.stim01 = g_sim.player.stimLeft / PLAYER_STIM_SECS;
+            hv.stim01 = g_sim.player.stimTotal > 0.0f ? g_sim.player.stimLeft / g_sim.player.stimTotal : 0.0f;
             hv.exhaustRecover01 = STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX;
             hv.tooTiredToSlide = g_sim.player.stamina < STAMINA_SLIDE_COST;
             const WeaponDef *held = Weapon_Def(g_sim.arsenal.current);
@@ -737,6 +737,7 @@ int main(void)
     Characters_Register();            // and characters.mdix, the roster
     Swarm_Register();                 // and swarm.mdix, the worm swarm
     Vitals_Register();                // and vitals.mdix, how much a player in a session can take and how they come back
+    Items_Register();                 // and items.mdix, every item's name, text and numbers
     GameConfig_Init();                // weapon and projectile numbers: the baked copy now, the .mdix files once the wasm is up
     CharSelect_Init(&g_charSel, Characters_Count());
     Lobby_Init(&g_lobby);                          // the game starts on the lobby

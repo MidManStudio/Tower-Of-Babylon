@@ -2,7 +2,7 @@
 // as events), the stair clock and the doors through the whole simulation, death and coming back, the same result at any frame rate, the same
 // result on every run, and a scan that the simulation never reaches for a window, a clock, a sound card or the screen. Run from the
 // project root:
-//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
+//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
 #ifdef GAME_SIM_HEADLESS_TEST
 
 #include <math.h>
@@ -190,6 +190,7 @@ int main(void)
     printf("game_sim_headless: the simulation with no window\n");
     FloorGame_Register();
     Swarm_Register();
+    Items_Register();
     GameConfig_Init();
 
     printf("\n-- the event queue\n");
@@ -588,18 +589,18 @@ int main(void)
         TallyClear();
         GameSim_UseSlot(&sim, slot);
         Drain();
-        Check(sim.player.stimLeft > PLAYER_STIM_SECS - 0.1f && Inventory_Count(&sim.inv, ITEM_STIM) == 1, "using a stim shot starts it and takes one from the bag");
+        Check(sim.player.stimLeft > Item_EffectSecs(ITEM_STIM) - 0.1f && Inventory_Count(&sim.inv, ITEM_STIM) == 1, "using a stim shot starts it and takes one from the bag");
         Check(T.snd[SIMSND_USEITEM] == 1 && Said("USED STIM SHOT"), "and says what was used, with the sound");
         Check(T.kind[SIMEV_HEAL_FLASH] == 0, "without the medkit's green flash (it heals a little, over time)");
         TallyClear();
         GameSim_UseSlot(&sim, slot);
         Drain();
-        Check(Said("STIM IS STILL WORKING") && Inventory_Count(&sim.inv, ITEM_STIM) == 1, "a second one while it works is refused, and not used up");
+        Check(Said("STIM SHOT IS STILL WORKING") && Inventory_Count(&sim.inv, ITEM_STIM) == 1, "a second one while it works is refused, and not used up");
         for (int i = 0; i < 30; ++i) Stp(None());                                  // one second
-        Check(sim.player.stamina > 20.0f + 0.8f * STAMINA_STIM_RATE && sim.player.health.hp > hp0 + 2.0f, "a second later stamina is well up and health is coming back");
+        Check(sim.player.stamina > 20.0f + 0.8f * Item_StaminaRate(ITEM_STIM) && sim.player.health.hp > hp0 + 2.0f, "a second later stamina is well up and health is coming back");
         for (int i = 0; i < 120; ++i) Stp(None());                                 // five seconds in all
         Check(sim.player.stimLeft == 0.0f && sim.player.stamina >= PLAYER_STAMINA_MAX - 0.01f, "when its time is up the bar is full");
-        Check(sim.player.health.hp > hp0 + PLAYER_STIM_HEAL - 1.0f, "and the health it gives is back");
+        Check(sim.player.health.hp > hp0 + Item_HealAmount(ITEM_STIM) - 1.0f, "and the health it gives is back");
         TallyClear();
         GameSim_UseSlot(&sim, slot);
         Drain();
@@ -617,6 +618,50 @@ int main(void)
         int dropped = 0;
         for (int k = 0; k < MAX_PICKUPS; ++k) if (Pickups_Get(k)->active && Pickups_Get(k)->kind == PICKUP_STIM) { ++after; if (Pickups_Get(k)->count == 3) dropped = 1; }
         Check(after == before + 1 && dropped && !Inventory_Has(&sim.inv, ITEM_STIM), "a dropped stack of stim shots lies on the floor as a stim shot pickup holding the three");
+
+        // The data decides what works over time, not the item's id: give a medkit seconds and it becomes a timed one (the shipped rows go back after).
+        {
+            static ItemData shipped[ITEM_COUNT], timed[ITEM_COUNT];
+            memset(shipped, 0, sizeof shipped);
+            for (int i = ITEM_NONE + 1; i < ITEM_COUNT; ++i) {
+                snprintf(shipped[i].name, sizeof shipped[i].name, "%s", Item_Name((ItemId)i));
+                snprintf(shipped[i].desc, sizeof shipped[i].desc, "%s", Item_Description((ItemId)i));      // already written out: no { in it
+                shipped[i].stackMax = Item_StackMax((ItemId)i); shipped[i].heal = Item_HealAmount((ItemId)i);
+                shipped[i].effectSecs = Item_EffectSecs((ItemId)i); shipped[i].staminaRate = Item_StaminaRate((ItemId)i);
+            }
+            memcpy(timed, shipped, sizeof timed);
+            timed[ITEM_MEDKIT].effectSecs = 2.0f; timed[ITEM_MEDKIT].heal = 20.0f;
+            Check(ItemData_Set(timed), "a medkit row with seconds is accepted");
+            Boot(1);
+            Inventory_Add(&sim.inv, ITEM_MEDKIT, 2);
+            DamagePlayer(&sim.player, 30.0f, sim.player.position);
+            sim.player.health.invulnerabilityTimer = 0.0f;
+            const float hpT = sim.player.health.hp;
+            int ms = -1;
+            for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_MEDKIT) ms = i;
+            TallyClear();
+            GameSim_UseSlot(&sim, ms);
+            Drain();
+            Check(sim.player.stimLeft > 1.9f && sim.player.health.hp == hpT && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && T.kind[SIMEV_HEAL_FLASH] == 0, "it works over time: nothing healed at once, no green flash, one used");
+            TallyClear();
+            GameSim_UseSlot(&sim, ms);
+            Drain();
+            Check(Said("MEDKIT IS STILL WORKING") && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a second one while it works is refused, by the item's own name, and not used up");
+            for (int i = 0; i < 90; ++i) Stp(None());
+            Check(sim.player.stimLeft == 0.0f && fabsf(sim.player.health.hp - (hpT + 20.0f)) < 0.5f, "and in its time it gave exactly its heal");
+            Check(ItemData_Set(shipped) && Item_EffectSecs(ITEM_MEDKIT) == 0.0f && Item_HealAmount(ITEM_MEDKIT) == 40.0f, "the shipped rows go back in");
+            Boot(1);
+            Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
+            DamagePlayer(&sim.player, 60.0f, sim.player.position);                  // down to 40, so a heal of 40 is not cut off at the top
+            sim.player.health.invulnerabilityTimer = 0.0f;
+            const float hpM = sim.player.health.hp;
+            ms = -1;
+            for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_MEDKIT) ms = i;
+            TallyClear();
+            GameSim_UseSlot(&sim, ms);
+            Drain();
+            Check(sim.player.health.hp == hpM + 40.0f && sim.player.stimLeft == 0.0f && T.kind[SIMEV_HEAL_FLASH] == 1, "and a medkit heals 40 at once with the green flash again");
+        }
     }
 
     printf("\n-- picking a gun up loads it, dropping it gives the rounds back\n");

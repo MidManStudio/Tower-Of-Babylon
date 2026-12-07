@@ -1,0 +1,125 @@
+// Brought to u by MidManStudio
+// Every item the player can carry, in the order of ItemId (src/inventory/item_types.h): what the player reads and the numbers of what it does.
+// What an item IS (a weapon, a consumable, ammunition) stays in the code, because a kind is behaviour (what has a USE button, what is equipped, what can
+// be dropped); every word and every number is here, so the Android build, which runs on the baked copy of this file, carries exactly what it says. Notes on writing this file are in docs/config.md; what
+// the items do is in docs/inventory.md.
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+@DATA(
+  config_version<int> = 1
+
+  // Every item (plain ASCII only):
+  //   id, name        the id is what the game looks the row up by (row 0 is the pipe: the order of ItemId, nothing before it); the name is what the player reads
+  //   desc            the text on the item's card. {heal}, {secs} and {stack} are written out from the row's own numbers, so a number is written once
+  //                   and the card never disagrees with the game. Write no other number in it: the flashlight's numbers are in flashlight.mdix, the guns'
+  //                   in weapons.mdix
+  //   stack_max       the most one slot holds (1 = it does not stack)
+  //   heal            health it gives: all at once when effect_secs is 0 (a medkit), otherwise spread evenly over effect_secs (a stim shot)
+  //   effect_secs     how long it keeps working after it is used; 0 = it is over at once. Above 0 a consumable is a timed one: only one can work at a time
+  //                   (a second is refused and not used up), and the player's stamina and health follow stamina_rate and heal while it does
+  //   stamina_rate    stamina a second it adds while it works (on top of what regenerates); 0 = none. Needs effect_secs above 0
+  items::
+    {
+      id = "pipe",
+      name = "PIPE",
+      desc = "A steel pipe, taped at the grip. Hits hard. Slashes down.",
+      stack_max = 1,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "pistol",
+      name = "PISTOL",
+      desc = "Fires while the trigger is held. Needs pistol ammo.",
+      stack_max = 1,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "pistol_ammo",
+      name = "PISTOL AMMO",
+      desc = "Rounds for the pistol. Stacks to {stack}.",
+      stack_max = 99,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "medkit",
+      name = "MEDKIT",
+      desc = "Heals {heal} health. Stacks to {stack}.",
+      stack_max = 5,
+      heal = 40.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "shotgun",
+      name = "SHOTGUN",
+      desc = "Pump action. Eight pellets a blast, deadly up close. Needs shells.",
+      stack_max = 1,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "rifle",
+      name = "RIFLE",
+      desc = "Automatic. Climbs off target when held down. Needs rifle ammo.",
+      stack_max = 1,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "shells",
+      name = "SHELLS",
+      desc = "Shells for the shotgun. Stacks to {stack}.",
+      stack_max = 99,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "rifle_ammo",
+      name = "RIFLE AMMO",
+      desc = "Rounds for the rifle. Stacks to {stack}.",
+      stack_max = 99,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "flashlight",
+      name = "FLASHLIGHT",
+      desc = "Use it to switch it on and off. Runs on batteries. Dies in the dark.",
+      stack_max = 1,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "battery",
+      name = "BATTERY",
+      desc = "Loads into the flashlight for more light. Stacks to {stack}.",
+      stack_max = 6,
+      heal = 0.0f,
+      effect_secs = 0.0f,
+      stamina_rate = 0.0f
+    },
+    {
+      id = "stim",
+      name = "STIM SHOT",
+      desc = "Stamina fills fast for {secs} seconds, even while sprinting. Heals {heal} health. Stacks to {stack}.",
+      stack_max = 5,
+      heal = 15.0f,
+      effect_secs = 4.0f,
+      stamina_rate = 70.0f
+    }
+)

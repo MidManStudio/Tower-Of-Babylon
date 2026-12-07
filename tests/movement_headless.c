@@ -1116,24 +1116,26 @@ int main(void)
 
     printf("Stim shot\n");
     {
+        // The controller has no stim numbers of its own: the item's row of items.mdix gives them (the values here are that row's at the time of writing).
+        const float STIM_SECS = 4.0f, STIM_RATE = 70.0f, STIM_HEAL = 15.0f;
         // Standing still, empty and exhausted: the bar is full by the time it ends, the exhaustion is over in about a second, a little health is back.
         PlayerController a = Place(40.0f, 20.0f, 0.0f);
         a.stamina = 0.0f; a.exhausted = true; a.staminaDelay = STAMINA_REGEN_DELAY; a.health.hp = 50.0f;
-        Check(PlayerTryStim(&a) && a.stimLeft == PLAYER_STIM_SECS, "a stim shot starts");
-        Check(!PlayerTryStim(&a), "a second one is refused while the first is working");
+        Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL) && a.stimLeft == STIM_SECS, "a stim shot starts");
+        Check(!PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "a second one is refused while the first is working");
         Run(&a, (Vector2){ 0, 0 }, false, 1.2f);
         Check(!a.exhausted && a.stamina > STAMINA_EXHAUST_RECOVER, "within about a second the exhaustion is over (stamina is past the recovery mark)");
-        Run(&a, (Vector2){ 0, 0 }, false, PLAYER_STIM_SECS - 1.2f + 0.05f);
+        Run(&a, (Vector2){ 0, 0 }, false, STIM_SECS - 1.2f + 0.05f);
         Check(a.stimLeft == 0.0f && a.stamina >= PLAYER_STAMINA_MAX - 0.01f, "when it ends the bar is full, and it never went past the top");
-        Check(fabsf(a.health.hp - (50.0f + PLAYER_STIM_HEAL)) < 0.2f, "and PLAYER_STIM_HEAL health has come back, no more");
-        Check(PlayerTryStim(&a), "once it is over another can be used");
+        Check(fabsf(a.health.hp - (50.0f + STIM_HEAL)) < 0.2f, "and STIM_HEAL health has come back, no more");
+        Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "once it is over another can be used");
 
         // Sprinting nearly empty: the stim fills it faster than the sprint drains it, and the sprint is never interrupted.
         PlayerController b = Place(40.0f, 20.0f, 0.0f);
         Run(&b, FWD, true, 0.8f);
         b.stamina = 1.0f;
         PlayerController ctl = b;                                          // the same sprint without a stim, to compare
-        PlayerTryStim(&b);
+        PlayerTryStim(&b, STIM_SECS, STIM_RATE, STIM_HEAL);
         bool neverStopped = true;
         for (int i = 0; i < 60; ++i) { Run(&b, FWD, true, DT); Run(&ctl, FWD, true, DT); if (!b.sprinting) neverStopped = false; }
         Check(neverStopped && b.stamina > 40.0f && !ctl.sprinting && ctl.exhausted, "sprinting on empty: the stim keeps it going and filling (a second in, over 40) while the same sprint without one is out of breath");
@@ -1145,7 +1147,7 @@ int main(void)
         // At a full bar a sprint stays full the whole time.
         PlayerController f = Place(40.0f, 20.0f, 0.0f);
         Run(&f, FWD, true, 0.5f);
-        PlayerTryStim(&f);
+        PlayerTryStim(&f, STIM_SECS, STIM_RATE, STIM_HEAL);
         float lowestF = 999.0f;
         for (int i = 0; i < 120; ++i) { Run(&f, FWD, true, DT); if (f.stamina < lowestF) lowestF = f.stamina; }
         Check(lowestF > PLAYER_STAMINA_MAX - 15.0f && f.sprinting, "at a nearly full bar, a sprint under a stim stays at the top");
@@ -1153,7 +1155,34 @@ int main(void)
         // Dead players do not take it; a teleport (a new floor) does not carry it over.
         PlayerController dd = Place(40.0f, 20.0f, 0.0f);
         dd.health.isAlive = false;
-        Check(!PlayerTryStim(&dd) && dd.stimLeft == 0.0f, "a dead player cannot use one");
+        Check(!PlayerTryStim(&dd, STIM_SECS, STIM_RATE, STIM_HEAL) && dd.stimLeft == 0.0f, "a dead player cannot use one");
+
+        // The controller takes whatever numbers it is given (they are an item's row of items.mdix, not the controller's own).
+        PlayerController z = Place(40.0f, 20.0f, 0.0f);
+        Check(!PlayerTryStim(&z, 0.0f, 100.0f, 10.0f) && z.stimLeft == 0.0f && !PlayerTryStim(&z, -1.0f, 100.0f, 10.0f), "a stim that lasts no time is refused, so it is not used up for nothing");
+        PlayerController o = Place(40.0f, 20.0f, 0.0f);
+        PlayerController ctl2 = o;
+        o.stamina = 0.0f; ctl2.stamina = 0.0f; o.health.hp = 40.0f; ctl2.health.hp = 40.0f;
+        Check(PlayerTryStim(&o, 2.0f, 30.0f, 10.0f) && o.stimLeft == 2.0f && o.stimTotal == 2.0f, "another row's numbers start, and its time is the total the HUD divides by");
+        Run(&o, (Vector2){ 0, 0 }, false, 1.0f);
+        Run(&ctl2, (Vector2){ 0, 0 }, false, 1.0f);
+        Check(fabsf((o.stamina - ctl2.stamina) - 30.0f) < 1.5f, "stamina gets exactly its own rate a second on top of what regenerates");
+        Check(fabsf(o.health.hp - 45.0f) < 0.3f, "and half its health after half its time");
+        Run(&o, (Vector2){ 0, 0 }, false, 1.5f);
+        Check(o.stimLeft == 0.0f && fabsf(o.health.hp - 50.0f) < 0.3f, "after its time it has given exactly its heal");
+        // Negative numbers (the loader refuses them, but the controller is not to trust that) give nothing and take nothing.
+        PlayerController ng = Place(40.0f, 20.0f, 0.0f), ngc = ng;
+        ng.stamina = ngc.stamina = 60.0f; ng.health.hp = ngc.health.hp = 40.0f;
+        PlayerTryStim(&ng, 2.0f, -50.0f, -10.0f);
+        Run(&ng, (Vector2){ 0, 0 }, false, 1.0f);
+        Run(&ngc, (Vector2){ 0, 0 }, false, 1.0f);
+        Check(fabsf(ng.stamina - ngc.stamina) < 0.01f, "a negative stamina rate takes none away");
+        Check(fabsf(ng.health.hp - 40.0f) < 0.01f, "a negative heal takes no health away");
+        PlayerController nh = Place(40.0f, 20.0f, 0.0f);
+        nh.health.hp = 40.0f;
+        PlayerTryStim(&nh, 2.0f, 30.0f, 0.0f);
+        Run(&nh, (Vector2){ 0, 0 }, false, 2.5f);
+        Check(fabsf(nh.health.hp - 40.0f) < 0.01f, "a stim with no heal gives none");
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

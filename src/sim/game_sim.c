@@ -263,13 +263,14 @@ static void ToggleTorch(GameSim *s)
     Snd(s, SIMSND_FLASHLIGHT, s->torch.on);
 }
 
-// A stim shot: stamina fills fast for a few seconds and a little health comes back (the player's own numbers, PLAYER_STIM_*). One at a
+// A consumable that works over time (the stim shot: stamina fills fast for a few seconds and a little health comes back). Which one it is is the data's
+// to say: any consumable whose row in assets/config/items.mdix has effect_secs above 0 comes here, with its own seconds, stamina rate and heal. One at a
 // time: a second one is refused while the first is working, so a stray tap does not waste it.
-static void UseStim(GameSim *s, int slot)
+static void UseTimed(GameSim *s, int slot, ItemId item)
 {
-    if (!PlayerTryStim(&s->player)) { Say(s, "STIM IS STILL WORKING"); return; }
+    if (!PlayerTryStim(&s->player, Item_EffectSecs(item), Item_StaminaRate(item), Item_HealAmount(item))) { SayF(s, "%s IS STILL WORKING", Item_Name(item)); return; }
     Inventory_RemoveAt(&s->inv, slot, 1);
-    Inventory_Post(&s->inv, INV_EV_USED, ITEM_STIM, 1);
+    Inventory_Post(&s->inv, INV_EV_USED, item, 1);
 }
 
 static void UseSlotImpl(GameSim *s, int slot)
@@ -277,7 +278,7 @@ static void UseSlotImpl(GameSim *s, int slot)
     const ItemId item = s->inv.slots[slot].item;
     if (item == ITEM_FLASHLIGHT) { ToggleTorch(s); return; }
     if (item == ITEM_BATTERY) { LoadBattery(s); return; }
-    if (item == ITEM_STIM) { UseStim(s, slot); return; }
+    if (Item_EffectSecs(item) > 0.0f) { UseTimed(s, slot, item); return; }
     if (Item_HealAmount(item) > 0.0f) {
         if (HealPlayer(&s->player, Item_HealAmount(item))) {
             Inventory_RemoveAt(&s->inv, slot, 1);
