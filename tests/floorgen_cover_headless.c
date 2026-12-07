@@ -220,9 +220,11 @@ int main(void)
                         if (!IsCover(f, x, z)) continue;
                         ++coverCount;
                         const MapCell *c = &f->grid[z][x];
-                        if (c->variant != WALL_COVER || c->cover > COVER_MID || (c->flags & (CELL_RESERVED | CELL_PORTAL | CELL_SOCKET))) ++badKeep;
+                        if (c->variant != WALL_COVER || c->cover > COVER_MID || (c->flags & (CELL_RESERVED | CELL_PORTAL))) ++badKeep;
                         const int zi = ZoneOf(f, x, z);
-                        if (zi < 0 || f->zones[zi].fill == ZONE_FILL_HALL) { ++badZone; continue; }
+                        const bool inRoom = (c->flags & CELL_SOCKET) != 0;                       // a room's own cover (round R3): not part of what is checked here
+                        if (zi < 0 || (f->zones[zi].fill == ZONE_FILL_HALL && !inRoom)) { ++badZone; continue; }
+                        if (inRoom) continue;
                         // three tiles clear of every full wall, the border, a start room: nothing but cover within 3 tiles in any direction
                         for (int dz = -MIN_CORRIDOR_TILES; dz <= MIN_CORRIDOR_TILES; ++dz)
                             for (int dx = -MIN_CORRIDOR_TILES; dx <= MIN_CORRIDOR_TILES; ++dx)

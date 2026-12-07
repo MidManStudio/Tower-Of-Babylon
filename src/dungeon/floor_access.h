@@ -80,6 +80,52 @@ static inline float Floor_WallTopY(const FloorMap *f, int level, int x, int z)
     }
 }
 
+// ---- the safe zone, the sockets and the markers (round R3) ---------------------------------------------------------------------
+// Inside the safe zone or its gates: nothing fights here (the simulation's rule; it reads this).
+static inline bool Floor_Safe(const FloorMap *f, int level, int x, int z)
+{
+    (void)level;
+    return Floor_InBounds(f, x, z) && (f->grid[z][x].flags & CELL_SAFE) != 0;
+}
+// Where no monster is placed: the safe zone, its gates, and a margin outside the gates.
+static inline bool Floor_NoSpawn(const FloorMap *f, int x, int z)
+{
+    return Floor_InBounds(f, x, z) && (f->grid[z][x].flags & (CELL_SAFE | CELL_NOSPAWN)) != 0;
+}
+// The safe zone's index, or -1 when the floor has none.
+static inline int Floor_SafeZone(const FloorMap *f)
+{
+    return f->safeZone > 0 && f->safeZone <= f->zoneCount ? f->safeZone - 1 : -1;
+}
+// How many sockets of a kind the floor has, and the i-th of them (false when there is none).
+static inline int Floor_SocketCount(const FloorMap *f, int kind)
+{
+    int n = 0;
+    for (int i = 0; i < f->socketCount; ++i) if (f->sockets[i].kind == kind) ++n;
+    return n;
+}
+static inline bool Floor_Socket(const FloorMap *f, int kind, int index, Socket *out)
+{
+    int n = 0;
+    for (int i = 0; i < f->socketCount; ++i)
+        if (f->sockets[i].kind == kind) { if (n++ == index) { *out = f->sockets[i]; return true; } }
+    return false;
+}
+// The markers of a kind (a sentinel spot, the shop, loot, a monster spot, the boss spot): how many, and the world position of the i-th.
+static inline int Floor_MarkerCount(const FloorMap *f, int kind)
+{
+    int n = 0;
+    for (int i = 0; i < f->markerCount; ++i) if (f->markers[i].kind == kind) ++n;
+    return n;
+}
+static inline bool Floor_Marker(const FloorMap *f, int kind, int index, float *x, float *z)
+{
+    int n = 0;
+    for (int i = 0; i < f->markerCount; ++i)
+        if (f->markers[i].kind == kind) { if (n++ == index) { *x = Tile_ToWorld(f->markers[i].x); *z = Tile_ToWorld(f->markers[i].z); return true; } }
+    return false;
+}
+
 // Whether light passes through the tile: open ground, and a cover wall (its top is far below the lights). Outside the floor, and a
 // full wall, stop it.
 static inline bool Floor_LightOpen(const FloorMap *f, int level, int x, int z)

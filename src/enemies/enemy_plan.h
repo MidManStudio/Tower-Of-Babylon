@@ -85,7 +85,7 @@ static inline bool EnemyWalk_LineOfSight(const FloorMap *map, Vector3 from, Vect
 
 static inline bool EnemyPlan_Candidate(const FloorMap *map, int x, int z)
 {
-    if (Floor_Reserved(map, x, z)) return false;
+    if (Floor_Reserved(map, x, z) || Floor_NoSpawn(map, x, z)) return false;      // not in a start room, nor in the safe zone or at its gates
     const TileType type = Floor_Type(map, 0, x, z);
     if (type != TILE_FLOOR && type != TILE_CORRIDOR) return false;
     const FloorShell sh = Floor_Shell(map);                                   // the arrival points of a floor of this size

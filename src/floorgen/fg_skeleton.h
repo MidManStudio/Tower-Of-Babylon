@@ -14,12 +14,15 @@
 #include <stdint.h>
 
 #include "../dungeon/dungeon_types.h"
+#include "fg_recipe.h"
 #include "fg_rng.h"
+#include "fg_template.h"
 
 #define FG_GRID_MAX 8                          // zones along one side of the grid, at most (a 128 floor has 7 by 8)
 #define FG_ZONE_MIN_INTERIOR 8                 // no zone is narrower or lower than this inside
 #define FG_FAIR_PERCENT 125                    // fairness: the farthest start may be this percent of the nearest, at most
 #define FG_EDGES_MAX 320
+#define FG_SAFE_MIN_INTERIOR 13               // a safe zone is at least this big inside: its shop room (7 by 7) and the lane all round it
 
 typedef struct {
     int cols, rows;
@@ -44,10 +47,12 @@ static inline int FgIClamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi
 // About 16 tiles to a zone: round((w - 10) / 16) columns by round((h - 2) / 16) rows west of the east strip, the boundaries of the
 // grid moved a little (at most 3 tiles), now and then two neighbouring cells merged into one zone, and the middle of the east
 // strip as a zone of its own. Fills f->zones and f->zoneCount.
-static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk)
+// With `arena` (a boss floor) the whole hall west of the strip is one zone: no grid, no merges.
+static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk, bool arena)
 {
     const int w = f->w, h = f->h;
     int cols = (w - 10 + 8) / 16, rows = (h - 2 + 8) / 16;
+    if (arena) cols = rows = 1;
     cols = FgIClamp(cols, 1, FG_GRID_MAX);
     rows = FgIClamp(rows, 1, FG_GRID_MAX);
     sk->cols = cols;
@@ -195,7 +200,57 @@ static inline void FgGraph_Side(const FgEdge *e, int n, int zones, int skipEdge,
 
 // Chooses the edges (a spanning tree, then loops, then whatever removes the bridges) and cuts a portal for each; writes
 // f->portals and fills the graph's distances. `loops` is how many extra edges beyond the tree are wanted. Returns the portal count.
-static inline int FgGraph_Build(FloorMap *f, FgPcg32 *rng, int loops, FgGraph *g)
+// Is every zone but `skip` still joined to the others by the chosen edges that do not touch `skip`?
+static inline bool FgGraph_JoinedWithout(const FgEdge *e, int n, int zones, int skip)
+{
+    uint8_t parent[ZONES_MAX];
+    for (int i = 0; i < zones; ++i) parent[i] = (uint8_t)i;
+    for (int i = 0; i < n; ++i)
+        if (e[i].chosen && e[i].a != skip && e[i].b != skip) parent[FgUfFind(parent, e[i].a)] = (uint8_t)FgUfFind(parent, e[i].b);
+    int root = -1;
+    for (int i = 0; i < zones; ++i) {
+        if (i == skip) continue;
+        const int r = FgUfFind(parent, i);
+        if (root < 0) root = r; else if (r != root) return false;
+    }
+    return true;
+}
+
+// The safe zone (round R3): a normal zone at least FG_SAFE_MIN_INTERIOR inside each way, with two or more chosen edges, that is not a cut
+// vertex (the rest of the floor stays joined without it), cut down to exactly two of them, its two gates, in a way that makes no new
+// bridge. The zones are tried in a shuffled order from `rng`. Returns the zone, or -1 when none will do; the edges are cut in place.
+static inline int FgGraph_PickSafe(const FloorMap *f, FgEdge *e, int n, FgPcg32 *rng)
+{
+    const int Z = f->zoneCount;
+    int order[ZONES_MAX], oc = 0;
+    for (int i = 0; i < Z; ++i) {
+        const Zone *q = &f->zones[i];
+        if (q->kind != ZONE_NORMAL || q->x1 - q->x0 + 1 < FG_SAFE_MIN_INTERIOR || q->z1 - q->z0 + 1 < FG_SAFE_MIN_INTERIOR) continue;
+        int chosen = 0;
+        for (int k = 0; k < n; ++k) if (e[k].chosen && (e[k].a == i || e[k].b == i)) ++chosen;
+        if (chosen >= 2) order[oc++] = i;
+    }
+    for (int i = oc - 1; i > 0; --i) { const int j = FgRng_Int(rng, 0, i); const int t = order[i]; order[i] = order[j]; order[j] = t; }
+    int before[FG_EDGES_MAX];
+    const int bridgesBefore = FgGraph_Bridges(e, n, Z, before);
+    for (int oi = 0; oi < oc; ++oi) {
+        const int s = order[oi];
+        if (!FgGraph_JoinedWithout(e, n, Z, s)) continue;
+        bool backup[FG_EDGES_MAX];
+        int inc[FG_EDGES_MAX], ic = 0;
+        for (int k = 0; k < n; ++k) { backup[k] = e[k].chosen; if (e[k].chosen && (e[k].a == s || e[k].b == s)) inc[ic++] = k; }
+        const int keepA = FgRng_Int(rng, 0, ic - 1);
+        int keepB = FgRng_Int(rng, 0, ic - 2);
+        if (keepB >= keepA) ++keepB;
+        for (int k = 0; k < ic; ++k) if (k != keepA && k != keepB) e[inc[k]].chosen = false;
+        int after[FG_EDGES_MAX];
+        if (FgGraph_Bridges(e, n, Z, after) <= bridgesBefore) return s;
+        for (int k = 0; k < n; ++k) e[k].chosen = backup[k];
+    }
+    return -1;
+}
+
+static inline int FgGraph_Build(FloorMap *f, FgPcg32 *rng, int loops, FgGraph *g, FgPcg32 *safeRng)
 {
     FgEdge e[FG_EDGES_MAX];
     const int Z = f->zoneCount;
@@ -267,12 +322,18 @@ static inline int FgGraph_Build(FloorMap *f, FgPcg32 *rng, int loops, FgGraph *g
         if (!fixed) break;
     }
 
-    // The portals: three to five tiles wide, at least two tiles from the ends of the border where it is long enough, two on a long one.
+    // The safe zone, when the recipe asked for one (safeRng is not NULL): cut down to its two gates.
+    int safe = -1;
+    f->safeZone = 0;
+    if (safeRng) { safe = FgGraph_PickSafe(f, e, n, safeRng); if (safe >= 0) f->safeZone = safe + 1; }
+
+    // The portals: three to five tiles wide, at least two tiles from the ends of the border where it is long enough, two on a long one
+    // (one only at the safe zone, which has exactly two gates).
     int pc = 0;
     for (int i = 0; i < n && pc < PORTALS_MAX - 1; ++i) {
         if (!e[i].chosen) continue;
         const int lo = e[i].lo, hi = e[i].hi, L = hi - lo + 1;
-        const int count = (L >= 14 && pc < PORTALS_MAX - 2) ? 2 : 1;
+        const int count = (L >= 14 && pc < PORTALS_MAX - 2 && e[i].a != safe && e[i].b != safe) ? 2 : 1;
         int segLo = lo + 2, segHi = hi - 2;
         if (segHi - segLo + 1 < 3) { segLo = lo; segHi = hi; }
         for (int k = 0; k < count; ++k) {
@@ -330,7 +391,71 @@ static inline void FgAddSocket(FloorMap *f, int kind, int zone, int x0, int z0, 
 // teams are apart), and the console is the zone, of those that keep every start within the same ratio of each other, that is as far
 // from the starts as it can be. fairPercent is FG_FAIR_PERCENT, or something huge to take any choice (the fallback floor). Returns false when there is no such choice for as many starts as teams (two or more), in which case
 // the caller tries again with the next stream; a single team always succeeds. Clears and fills f->sockets, f->startCount, f->consoleSet.
-static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g, int teams, int fairPercent)
+// Start rooms round a boss arena (round R3): all in the one zone, one per team up to 4, on the west edge, the north edge twice and the south
+// edge, apart. There is no fairness to choose: every room looks at the same arena. Returns how many fit.
+static inline int FgArena_Starts(FloorMap *f, FgPcg32 *rng, int teams, int zone)
+{
+    const Zone *q = &f->zones[zone];
+    const int h = f->h, zw = q->x1 - q->x0 + 1;
+    const int R = (q->x1 - START_ROOM_TILES) - (q->x0 + 1) + 1;            // the room's top-left x can be this many different tiles
+    int placed = 0;
+    for (int s = 0; s < FgIMin(teams, 4); ++s) {
+        if (s == 0) {                                                       // west, near the middle of the wall
+            const int lo = FgIClamp(h / 2 - 8, q->z0 + 1, q->z1 - START_ROOM_TILES), hi = FgIClamp(h / 2 - 1, lo, q->z1 - START_ROOM_TILES);
+            const int zr = FgRng_Int(rng, lo, hi);
+            FgAddSocket(f, SOCKET_START, zone, 0, zr, START_ROOM_TILES - 1, zr + START_ROOM_TILES - 1, s, DIR_EAST);
+        } else {
+            if (zw < 2 * START_ROOM_TILES + 8 || R < 20) break;
+            const bool north = s == 1, left = s != 3;                       // slot 1 north-left, slot 2 south-left, slot 3 south-right
+            const int a = left ? q->x0 + 1 : q->x0 + 1 + R / 2 + 5, b = left ? q->x0 + 1 + R / 2 - 5 : q->x1 - START_ROOM_TILES;
+            if (b < a) break;
+            const int xr = FgRng_Int(rng, a, b);
+            if (north) FgAddSocket(f, SOCKET_START, zone, xr, 0, xr + START_ROOM_TILES - 1, START_ROOM_TILES - 1, s, DIR_SOUTH);
+            else       FgAddSocket(f, SOCKET_START, zone, xr, h - START_ROOM_TILES, xr + START_ROOM_TILES - 1, h - 1, s, DIR_NORTH);
+        }
+        ++placed;
+    }
+    return placed;
+}
+
+// The sockets of rooms (round R3): the safe zone, then mission sites (large, medium, small) and special rooms as the recipe asks. Each goes
+// to the zone, of those with room for one of its templates and no other room, that is farthest from the console, the starts and the rooms
+// already given out. The footprint is left empty: the generator stamps a template in the zone and fills it in. Fewer than asked is fine.
+static inline void FgSockets_Rooms(FloorMap *f, const FgGraph *g, const FgRecipe *rec, const FgTemplateSet *tpls, const int *startZone, int starts)
+{
+    if (f->safeZone > 0) {
+        const Zone *q = &f->zones[f->safeZone - 1];
+        FgAddSocket(f, SOCKET_SAFE, f->safeZone - 1, q->x0, q->z0, q->x1, q->z1, 255, 0);
+    }
+    const int kinds[4] = { SOCKET_MISSION_L, SOCKET_MISSION_M, SOCKET_MISSION_S, SOCKET_SPECIAL };
+    const int counts[4] = { rec->missionL, rec->missionM, rec->missionS, rec->special };
+    for (int ki = 0; ki < 4; ++ki)
+        for (int c = 0; c < counts[ki]; ++c) {
+            int best = -1, bestScore = -1;
+            for (int i = 0; i < f->zoneCount; ++i) {
+                const Zone *q = &f->zones[i];
+                if (q->kind != ZONE_NORMAL || i == f->safeZone - 1) continue;
+                const int zw = q->x1 - q->x0 + 1, zh = q->z1 - q->z0 + 1;
+                if (!FgTemplates_Any(tpls, kinds[ki] - 3, f->floorNumber, zw, zh)) continue;
+                bool busy = false;
+                int score = 1 << 30;
+                for (int k = 0; k < f->socketCount; ++k) {
+                    const Socket *sk = &f->sockets[k];
+                    if (sk->kind == SOCKET_ELEVATOR) continue;
+                    if (sk->zone == i) { busy = true; break; }
+                    if (g->dist[i][sk->zone] < score) score = g->dist[i][sk->zone];
+                }
+                for (int s = 0; s < starts; ++s) if (startZone[s] == i) busy = true;
+                if (busy) continue;
+                if (score == (1 << 30)) score = 0;
+                if (score > bestScore) { bestScore = score; best = i; }
+            }
+            if (best < 0) break;
+            FgAddSocket(f, kinds[ki], best, 0, 0, 0, 0, 255, 0);
+        }
+}
+
+static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g, int teams, int fairPercent, const FgRecipe *rec, const FgTemplateSet *tpls)
 {
     const int w = f->w, h = f->h;
     const FloorShell sh = FloorShell_Make(w, h);
@@ -339,12 +464,21 @@ static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g,
 
     int startZone[4];
     int starts = 0, wanted = 0;
-    if (f->floorNumber == 1 && teams >= 1) {
+    const int safeZone = f->safeZone - 1;
+    if (rec->kind == FLOOR_KIND_BOSS && teams >= 1) {
+        int az = -1;
+        for (int i = 0; i < f->zoneCount; ++i) if (f->zones[i].kind == ZONE_NORMAL) { az = i; break; }
+        if (az >= 0) {
+            starts = FgArena_Starts(f, rng, teams, az);
+            for (int s = 0; s < starts; ++s) startZone[s] = az;
+            f->startCount = starts;
+        }
+    } else if (f->floorNumber == 1 && teams >= 1) {
         // Edge zones away from the stairs that are big enough for a 9 by 9 room and a lane in front of its door.
         int cand[ZONES_MAX], cn = 0;
         for (int i = 0; i < f->zoneCount; ++i) {
             const Zone *q = &f->zones[i];
-            if (q->kind != ZONE_NORMAL || q->x1 == w - 10) continue;
+            if (q->kind != ZONE_NORMAL || q->x1 == w - 10 || i == safeZone) continue;
             if (!(q->x0 == 1 || q->z0 == 1 || q->z1 == h - 2)) continue;
             if (q->x1 - q->x0 + 1 < START_ROOM_TILES + 2 || q->z1 - q->z0 + 1 < START_ROOM_TILES + 2) continue;
             cand[cn++] = i;
@@ -394,10 +528,10 @@ static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g,
         for (int pass = 0; pass < 2 && best < 0; ++pass)
             for (int i = 0; i < f->zoneCount; ++i) {
                 const Zone *q = &f->zones[i];
-                if (q->kind != ZONE_NORMAL || i == zUp || i == zDown) continue;
+                if (q->kind != ZONE_NORMAL || i == zUp || i == zDown || i == safeZone) continue;
                 int isStart = 0;
                 for (int s = 0; s < starts; ++s) if (startZone[s] == i) isStart = 1;
-                if (isStart) continue;
+                if (isStart && rec->kind != FLOOR_KIND_BOSS) continue;          // on a boss floor the one zone is both
                 if (pass == 0 && g->degree[i] < 3) continue;
                 if (q->x1 - q->x0 + 1 < 5 || q->z1 - q->z0 + 1 < 5) continue;
                 int score;
@@ -425,6 +559,7 @@ static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g,
             FgAddSocket(f, SOCKET_ELEVATOR, i, cx - 1, cz - 1, cx + 1, cz + 1, 0, 0);
             break;
         }
+    FgSockets_Rooms(f, g, rec, tpls, startZone, starts);
     return true;
 }
 

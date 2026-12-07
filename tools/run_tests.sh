@@ -48,6 +48,7 @@ if bash tests/android_script_check.sh >/tmp/android_script_out.txt 2>&1; then ec
 if command -v node >/dev/null 2>&1; then
   if node tests/mdix_bridge_test.mjs 2>&1 | grep -v "^\[mdix\]" | tail -1 | grep -q "all passed"; then echo "PASS  tests/mdix_bridge_test.mjs"; else echo "FAIL  tests/mdix_bridge_test.mjs"; fail=1; fi
   if node tools/mdix_bake.mjs --check >/dev/null 2>&1; then echo "PASS  tools/mdix_bake.mjs --check (the baked config is up to date)"; else echo "FAIL  tools/mdix_bake.mjs --check: run node tools/mdix_bake.mjs"; fail=1; fi
+  if node tools/floorgen_bake.mjs --check >/dev/null 2>&1; then echo "PASS  tools/floorgen_bake.mjs --check (the floor generator's baked data is up to date)"; else echo "FAIL  tools/floorgen_bake.mjs --check: run node tools/floorgen_bake.mjs"; fail=1; fi
 else echo "SKIP  node tests (node is not installed)"; fi
 if command -v python3 >/dev/null 2>&1 && python3 -c "import numpy" >/dev/null 2>&1; then
   out=$(python3 tests/shader_gles_test.py 2>&1); rc=$?

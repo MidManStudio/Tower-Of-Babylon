@@ -1,0 +1,69 @@
+// Brought to u by MidManStudio
+// Hand-made rooms for the sockets of a floor (docs/design/08, section 9; docs/floorgen.md, "Round R3"). The generator reserves a place
+// and stamps one of these in it, picked from the socket's own random stream, turned and mirrored at random. To add a room: add a row,
+// run node tools/floorgen_bake.mjs (it checks the room and writes src/floorgen/fg_data_baked.h), and commit both. No C code changes.
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+// A row:
+//   id          lowercase letters, digits and _ ; unique
+//   kind        safe (a room in the safe zone), mission_small, mission_medium, mission_large, special
+//   weight      1 to 100: the chance of this room among those of its kind
+//   first_floor the first floor it can appear on
+//   grid        the room, rows separated by / and all the same length. The outer ring is wall (#) with at least one door (D, which is
+//               open ground); inside, anything. Every open cell has to be reachable from a door. Cells:
+//                 #  a full wall          .  open ground
+//                 l  a low cover wall     m  a mid cover wall   (0.45 m and 0.85 m: you shoot over a low one, a mid one hides you)
+//                 D  a door               S  a sentinel spot    $  the shop spot    L  a loot spot    M  a monster spot    B  the boss spot
+//               Sizes: 3 to 9 on a side for safe, mission_small and special, up to 13 by 11 for mission_medium, up to 17 by 13 for
+//               mission_large. A room needs its size + 6 in the zone it is put in (a lane of 3 tiles all round).
+@DATA(
+  config_version<int> = 1
+
+  templates::
+    {
+      id          = "shop_counter",
+      kind        = "safe",
+      weight      = 10,
+      first_floor = 1,
+      grid        = "###D###/#.....#/#.mmm.#/D.m$..D/#.mmm.#/#.....#/###D###"
+    },
+    {
+      id          = "store_room",
+      kind        = "mission_small",
+      weight      = 10,
+      first_floor = 1,
+      grid        = "#######/#.....#/#.....#/D..L..D/#.....#/#.....#/#######"
+    },
+    {
+      id          = "supply_closet",
+      kind        = "mission_small",
+      weight      = 6,
+      first_floor = 1,
+      grid        = "#####/#...#/D.L.D/#...#/#####"
+    },
+    {
+      id          = "conference_room",
+      kind        = "mission_medium",
+      weight      = 10,
+      first_floor = 1,
+      grid        = "#####D#####/#.........#/#.mm...mm.#/#.........#/D....L....D/#.........#/#.mm...mm.#/#.........#/#####D#####"
+    },
+    {
+      id          = "open_plan_hall",
+      kind        = "mission_large",
+      weight      = 10,
+      first_floor = 1,
+      grid        = "#######D#######/#.............#/#.##.......##.#/#.#.........#.#/#.............#/D......M......D/#.............#/#.#.........#.#/#.##.......##.#/#.............#/#######D#######"
+    },
+    {
+      id          = "archive_vault",
+      kind        = "special",
+      weight      = 10,
+      first_floor = 1,
+      grid        = "#####/#...#/D.L.#/#...#/#####"
+    }
+)

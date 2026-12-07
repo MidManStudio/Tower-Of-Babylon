@@ -8,6 +8,8 @@
 #include <stddef.h>
 
 #include "dungeon_types.h"
+#include "../floorgen/fg_recipe.h"
+#include "../floorgen/fg_template.h"
 
 // Seed for one floor, derived from the tower seed. Deterministic.
 uint32_t DungeonFloorSeed(uint32_t towerSeed, int floorNum);
@@ -24,6 +26,15 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
 // room (1 to 4; one room each, as many as fit and can be made fair; other floors have none).
 typedef struct { int w, h, teams; } GenParams;
 void GenerateFloorMapEx(FloorMap *outFloor, int floorNum, uint32_t baseSeed, const GenParams *params);
+
+// The data a floor is built from besides its seed (round R3): the recipe numbers and the room templates, baked from assets/config/floorgen.mdix and
+// templates.mdix into src/floorgen/fg_data_baked.h. A test can put its own and take them back with NULL; nothing in the game does.
+void GenerateUseTemplates(const FgTemplateSet *set);
+void GenerateUseRecipe(const FgRecipeData *data);
+const FgTemplateSet *GenerateTemplates(void);
+const FgRecipeData *GenerateRecipeData(void);
+uint32_t GenerateDataHash(void);                                        // FgData_Hash of the two; every floor carries it in dataHash
+void GenerateRecipeFor(int floorNum, uint32_t baseSeed, FgRecipe *out); // what the generator asks of this floor (safe zone? boss floor? how many rooms?)
 
 // Checks the rules every floor must satisfy. On failure writes a short reason
 // into why (when why is not NULL) and returns false.

@@ -131,7 +131,7 @@ bool Swarm_Spawn(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, uint32_t
     const FloorShell sh = Floor_Shell(map);
     for (int z = 1; z < map->h - 1; ++z)
         for (int x = 1; x < map->w - 1; ++x) {
-            if (Floor_Reserved(map, x, z)) continue;
+            if (Floor_Reserved(map, x, z) || Floor_NoSpawn(map, x, z)) continue;
             const TileType type = Floor_Type(map, 0, x, z);
             if (type != TILE_FLOOR && type != TILE_CORRIDOR) continue;
             if (x >= sh.wallX && (z <= sh.upAlcoveZ1 || z >= sh.downAlcoveZ0)) continue;     // the alcoves (the stairs stand in them)

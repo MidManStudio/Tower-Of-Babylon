@@ -131,7 +131,9 @@ typedef enum {
 // MapCell.flags
 #define CELL_RESERVED 0x01   // the shell, zone borders and start rooms: the layout passes leave them alone
 #define CELL_PORTAL   0x02   // a tile of an opening cut through a zone border
-#define CELL_SOCKET   0x04   // inside the footprint of a socket (start room, console, elevator)
+#define CELL_SOCKET   0x04   // inside the footprint of a socket (start room, console, elevator, a mission or special room)
+#define CELL_SAFE     0x08   // inside the safe zone (and its two gates): the simulation does not let anything fight here (round R3)
+#define CELL_NOSPAWN  0x10   // the margin outside the safe zone's gates: no monster is placed here
 
 // ---- the zone skeleton (docs/design/08, sections 5.2 to 5.4) ----------------------------------------------------------------
 // The floor west of the east strip is a grid of rectangular zones separated by one-tile walls; two zones that share a border are
@@ -140,16 +142,24 @@ typedef enum {
 #define ZONES_MAX   96
 #define PORTALS_MAX 192
 #define SOCKETS_MAX 64
+#define MARKERS_MAX 128
 #define START_ROOM_TILES 9     // a start room is 9 by 9 tiles with 7 by 7 inside and a door 3 tiles wide
 
 enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
-enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2 };   // what a zone is filled with (round R2): the hall is the old partitions and pillars
-enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3 };
+// What a zone is filled with: the hall is the old partitions and pillars (round R2 added the farm and the lounge, round R3 the rest).
+enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6 };
+// SOCKET_SAFE is the whole safe zone (its slot is the index of the shop room stamped in it, or 255); the mission and special sockets are
+// the footprints of rooms stamped from the templates (their slot is the template's index).
+enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3, SOCKET_SAFE = 4, SOCKET_MISSION_S = 5, SOCKET_MISSION_M = 6, SOCKET_MISSION_L = 7, SOCKET_SPECIAL = 8 };
+// A marker is a cell of a template or a place the generator picked, for the simulation to read: where a sentinel stands, the shop, a loot spot.
+enum { MARKER_SENTINEL = 1, MARKER_SHOP = 2, MARKER_LOOT = 3, MARKER_MONSTER = 4, MARKER_BOSS = 5 };
+enum { FLOOR_KIND_NORMAL = 0, FLOOR_KIND_BOSS = 1 };
 enum { DIR_EAST = 0, DIR_WEST = 1, DIR_SOUTH = 2, DIR_NORTH = 3 };   // the way a start room's door faces
 
 typedef struct { uint8_t x0, z0, x1, z1, kind, fill; } Zone;     // fill: ZONE_FILL_*
 typedef struct { uint8_t a, b, x0, z0, x1, z1, vertical, pad; } Portal;   // a, b: the zones; vertical 1 = in a wall that runs along z
 typedef struct { uint8_t kind, zone, x0, z0, x1, z1, slot, dir; } Socket;  // the footprint; slot: team slot of a start room
+typedef struct { uint8_t kind, socket, x, z; } Marker;                     // socket: the index of the socket whose room it is in
 
 // The stages of one generation, for the timings in the report (FloorMap.stageMicros).
 typedef enum {
@@ -193,6 +203,11 @@ typedef struct {
     Zone   zones[ZONES_MAX];
     Portal portals[PORTALS_MAX];
     Socket sockets[SOCKETS_MAX];
+    int    floorKind;                   // FLOOR_KIND_NORMAL or FLOOR_KIND_BOSS (round R3)
+    int    safeZone;                    // the safe zone's index + 1, or 0 for none (so a floor built by hand has none); read it with Floor_SafeZone
+    int    markerCount;
+    Marker markers[MARKERS_MAX];        // what the templates and the generator marked for the simulation
+    uint32_t dataHash;                  // FgData_Hash of the recipe and the room templates the generator used
 
     // Generation report
     int   attempts;
@@ -200,7 +215,7 @@ typedef struct {
     int   partitions;
     int   pillars;
     int   coverTiles;                   // cover walls on the floor, and how many zones are cubicle farms and lounges (round R2)
-    int   cubicleZones, loungeZones;
+    int   cubicleZones, loungeZones, officeZones, storageZones;
     int   pathLength;                   // steps from arrival-below to the up pad
     int   openTiles;                    // tiles that are not walls, on the whole grid. The layout targets compare this
     float walkableFraction;             // openTiles over the hall area, for display. The layout never reads it

@@ -65,6 +65,15 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
         h = FgHashByte(h, q->kind); h = FgHashByte(h, q->zone); h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0);
         h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1); h = FgHashByte(h, q->slot); h = FgHashByte(h, q->dir);
     }
+    // Round R3: what kind of floor it is, its safe zone, the markers, and the data (recipe and room templates) it was built from.
+    h = FgHashByte(h, (uint32_t)f->floorKind);
+    h = FgHashByte(h, (uint32_t)f->safeZone);
+    h = FgHashByte(h, (uint32_t)f->markerCount);
+    for (int i = 0; i < f->markerCount; ++i) {
+        const Marker *m = &f->markers[i];
+        h = FgHashByte(h, m->kind); h = FgHashByte(h, m->socket); h = FgHashByte(h, m->x); h = FgHashByte(h, m->z);
+    }
+    h = FgHashU32(h, f->dataHash);
     return h;
 }
 

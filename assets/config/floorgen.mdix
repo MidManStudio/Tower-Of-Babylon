@@ -1,0 +1,29 @@
+// Brought to u by MidManStudio
+// The recipe numbers of the floor generator: which floors are boss floors, which have a safe zone, how many mission sites and special rooms
+// a floor asks for. Read by tools/floorgen_bake.mjs, which writes src/floorgen/fg_data_baked.h; the generator never reads this file at run
+// time, so every client and the server build the same floors (docs/floorgen.md, "Round R3"). After a change run: node tools/floorgen_bake.mjs
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+@DATA(
+  config_version<int> = 1
+
+  // boss_every          a floor whose number is a multiple of this is a boss floor: one arena zone, cover clusters, start rooms around it
+  // safe_first_floor    the first floor that can have a safe zone (a zone with two gates and two sentinel spots, no fighting inside)
+  // safe_one_in         about one floor in this many (from safe_first_floor, not a boss floor) has one; the floor seed decides which
+  // mission_first_floor the first floor that asks for mission sites and special rooms (they are sockets: the generator only reserves the room)
+  // mission_*_max       a floor asks for 0 to this many sites of each size, rolled from the floor seed; fewer are placed when no zone fits
+  // special_max         the same for special rooms
+  floorgen:
+    boss_every          = 10,
+    safe_first_floor    = 3,
+    safe_one_in         = 5,
+    mission_first_floor = 2,
+    mission_small_max   = 2,
+    mission_medium_max  = 1,
+    mission_large_max   = 1,
+    special_max         = 1
+)

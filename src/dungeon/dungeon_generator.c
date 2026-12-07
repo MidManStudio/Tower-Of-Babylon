@@ -12,9 +12,11 @@
 #include "../floorgen/fg_bitrow.h"
 #include "../floorgen/fg_clock.h"
 #include "../floorgen/fg_cover.h"
+#include "../floorgen/fg_zones.h"
 #include "../floorgen/fg_fixed.h"
 #include "../floorgen/fg_probe.h"
 #include "../floorgen/fg_skeleton.h"
+#include "../floorgen/fg_data_baked.h"
 #include "../floorgen/fg_rng.h"
 #include "../platform/platform.h"
 
@@ -102,9 +104,17 @@ typedef struct {
     bool         hall[MAP_MAX][MAP_MAX];          // kept open of partitions, filled with pillars
     int          hallX[MAX_HALLS], hallZ[MAX_HALLS], hallCount;
     bool         trackProbes;                     // while set, SetWall keeps the probe field in step (the partition pass)
-    int          teams;                           // start rooms wanted on floor 1
+    int          teams;                           // start rooms wanted on floor 1 and in a boss arena
+    FgRecipe     rec;                             // what this floor is and asks for (round R3): the recipe
+    FgRecipe     recUse;                          // the same, or with nothing asked for in the fallback attempt
     FgSkeleton   sk;                              // the grid the zones were cut from
 } Ctx;
+
+// The active data (round R3): the baked set unless a test put its own (GenerateUseTemplates, GenerateUseRecipe).
+static const FgTemplateSet g_bakedSet = { FG_TEMPLATES_BAKED, FG_TEMPLATES_BAKED_COUNT };
+static const FgTemplateSet *g_tplSet = &g_bakedSet;
+static const FgRecipeData *g_recipeData = &FG_RECIPE_BAKED;
+
 
 static FgGraph g_graph;                           // the zone graph's distances, for the fairness choice (36 KB, static: not for the stack)
 
@@ -261,7 +271,7 @@ static void StampSockets(Ctx *c)
                 }
                 OpenCell(f, x, z, CELL_RESERVED | CELL_SOCKET);
             }
-        } else {
+        } else if (s->kind == SOCKET_CONSOLE || s->kind == SOCKET_ELEVATOR) {
             for (int z = s->z0; z <= s->z1; ++z)
                 for (int x = s->x0; x <= s->x1; ++x) f->grid[z][x].flags |= CELL_SOCKET;
         }
@@ -269,7 +279,7 @@ static void StampSockets(Ctx *c)
     for (int i = 0; i < f->socketCount; ++i) {
         const Socket *s = &f->sockets[i];
         const int cx = (s->x0 + s->x1) / 2, cz = (s->z0 + s->z1) / 2;
-        if (s->kind == SOCKET_START && s->slot == 0) { f->startX = Tile_ToWorld(cx); f->startZ = Tile_ToWorld(cz); }
+        if (s->kind == SOCKET_START && s->slot == 0 && f->floorNumber == 1) { f->startX = Tile_ToWorld(cx); f->startZ = Tile_ToWorld(cz); }   // a boss arena's rooms are sockets only: the spawn stays at the stairs
         else if (s->kind == SOCKET_CONSOLE) { f->consoleX = Tile_ToWorld(cx); f->consoleZ = Tile_ToWorld(cz); }
         else if (s->kind == SOCKET_ELEVATOR) { f->elevatorX = Tile_ToWorld(cx); f->elevatorZ = Tile_ToWorld(cz); }
     }
@@ -282,17 +292,20 @@ static bool BuildSkeleton(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallba
     FloorMap *f = c->f;
     FgPcg32 rng;
     f->zoneCount = f->portalCount = f->socketCount = f->startCount = 0;
+    f->safeZone = 0;
     f->consoleSet = false;
     f->consoleX = f->consoleZ = f->elevatorX = f->elevatorZ = Tile_ToWorld(0);
     FgStream(&rng, seed64, FG_STREAM_SKELETON, 0, attempt);
-    FgSkeleton_Build(f, &rng, &c->sk);
+    FgSkeleton_Build(f, &rng, &c->sk, c->rec.kind == FLOOR_KIND_BOSS);
     FgStream(&rng, seed64, FG_STREAM_GRAPH, 0, attempt);
-    FgGraph_Build(f, &rng, (f->zoneCount + 2) / 3, &g_graph);
+    FgPcg32 safeRng;
+    FgStream(&safeRng, seed64, FG_STREAM_GRAPH, 1, attempt);
+    FgGraph_Build(f, &rng, (f->zoneCount + 2) / 3, &g_graph, c->recUse.safe ? &safeRng : NULL);
     const int fairPercent = fallback ? 100000 : FG_FAIR_PERCENT;
     bool ok = false;
     for (int t = 0; t < 16 && !ok; ++t) {
         FgStream(&rng, seed64, FG_STREAM_SOCKETS, (uint32_t)t, attempt);
-        ok = FgSockets_Assign(f, &rng, &g_graph, c->teams, fairPercent);
+        ok = FgSockets_Assign(f, &rng, &g_graph, c->teams, fairPercent, &c->recUse, g_tplSet);
     }
     if (!ok) return false;
     StampZones(c);
@@ -327,7 +340,8 @@ static void BuildProtectMask(Ctx *c)
     for (int i = 0; i < f->portalCount; ++i) MarkProt(c, f->portals[i].x0 - 2, f->portals[i].z0 - 2, f->portals[i].x1 + 2, f->portals[i].z1 + 2);
     for (int i = 0; i < f->socketCount; ++i) {
         const Socket *s = &f->sockets[i];
-        if (s->kind != SOCKET_START) { MarkProt(c, s->x0 - 1, s->z0 - 1, s->x1 + 1, s->z1 + 1); continue; }
+        if (s->kind == SOCKET_CONSOLE || s->kind == SOCKET_ELEVATOR) { MarkProt(c, s->x0 - 1, s->z0 - 1, s->x1 + 1, s->z1 + 1); continue; }
+        if (s->kind != SOCKET_START) continue;                   // a room's place is not chosen yet (fill stage)
         switch (s->dir) {
             case DIR_EAST:  MarkProt(c, s->x1 + 1, s->z0 + 2, s->x1 + 3, s->z0 + 6); break;
             case DIR_WEST:  MarkProt(c, s->x0 - 3, s->z0 + 2, s->x0 - 1, s->z0 + 6); break;
@@ -337,36 +351,48 @@ static void BuildProtectMask(Ctx *c)
     }
 }
 
-// ---- zone types and cover (round R2) ----------------------------------------------------------------------------------------------
-// A zone is filled with the old partitions and pillars (ZONE_FILL_HALL) or with cover: a cubicle farm (rows of cubicles across 3-tile
-// aisles) or a lounge (a few clusters of low and mid walls). Cover tiles are walls like any other (the player is stopped by them), but low:
-// shots, sight and light go over them (docs/design/08, section 8). Every cover tile keeps FG_LANE_TILES open tiles from every other wall,
-// stays out of the protect mask, and a zone is accepted only when its portals and sockets are still connected inside it.
+// ---- zone types, rooms and cover (rounds R2 and R3) -----------------------------------------------------------------------------------
+// A zone is filled with the old partitions and pillars (ZONE_FILL_HALL) or with one of: a cubicle farm, a lounge, an office block, a storage
+// hall (round R3), the safe zone, the boss arena. Cover tiles are walls like any other (the player is stopped by them), but low: shots,
+// sight and light go over them (docs/design/08, section 8). Every tile a fill puts down has to be open ground, outside the protect mask,
+// and keep FG_LANE_TILES open tiles from every other wall; a zone is accepted only when its portals and sockets are still connected inside
+// it. Rooms (round R3) are stamped first, into the zones whose sockets ask for one, and the fill goes round them.
 #define LOUNGE_MIN_INTERIOR 9            // a lounge fits a 3 by 3 cluster and the lanes round it
-#define FILL_CUBICLE_PCT    25
-#define FILL_LOUNGE_PCT     30           // on top of the cubicle share
+#define FILL_CUBICLE_PCT    20           // the share of the normal zones that get each type; the rest are halls
+#define FILL_LOUNGE_PCT     25
+#define FILL_OFFICE_PCT     15
+#define FILL_STORAGE_PCT    10
 #define FILL_RETRIES        3
-#define COVER_PLACED_MAX    4096
+#define ROOM_TRIES          48
+#define ARENA_CLUSTERS_MAX  24
 
-static int g_coverPlaced[COVER_PLACED_MAX];     // the tiles of the zone being filled (z * MAP_MAX + x), to take back when the zone is refused
-static int g_coverPlacedN;
+static int g_coverPlaced[TILES_MAX];            // the tiles of the zone being filled (z * MAP_MAX + x), to take back when the zone is refused
+static int g_coverPlacedN, g_coverOnlyN;        // how many tiles, and how many of them are cover
 
 static void SetCover(Ctx *c, int x, int z, uint8_t cls)
 {
     StampWall(c->f, x, z, WALL_COVER);
     c->f->grid[z][x].cover = cls;
     FgBitGrid_Set(&c->solid, x, z, true);
-    if (g_coverPlacedN < COVER_PLACED_MAX) g_coverPlaced[g_coverPlacedN++] = z * MAP_MAX + x;
+    if (g_coverPlacedN < TILES_MAX) g_coverPlaced[g_coverPlacedN++] = z * MAP_MAX + x;
+    ++g_coverOnlyN;
+}
+
+static void SetPartition(Ctx *c, int x, int z)
+{
+    StampWall(c->f, x, z, WALL_PARTITION);
+    FgBitGrid_Set(&c->solid, x, z, true);
+    if (g_coverPlacedN < TILES_MAX) g_coverPlaced[g_coverPlacedN++] = z * MAP_MAX + x;
 }
 
 static void TakeCoverBack(Ctx *c)
 {
     for (int i = 0; i < g_coverPlacedN; ++i) SetOpen(c, g_coverPlaced[i] % MAP_MAX, g_coverPlaced[i] / MAP_MAX);
-    g_coverPlacedN = 0;
+    g_coverPlacedN = g_coverOnlyN = 0;
 }
 
-// Can a cover wall stand on (x, z)? Open ground, outside the protect mask, and no wall of any kind (the border, a start room, another
-// cover wall) within FG_LANE_TILES of it. The tiles of the cluster being placed are not on the map yet, so they do not count.
+// Can a wall stand on (x, z)? Open ground, outside the protect mask, and no wall of any kind (the border, a start room, a room, another
+// cluster) within FG_LANE_TILES of it. The tiles of what is being placed are not on the map yet, so they do not count.
 static bool CoverTileOk(const Ctx *c, int x, int z)
 {
     if (!InB(c, x, z) || c->prot[z][x] || c->f->grid[z][x].type != TILE_FLOOR) return false;
@@ -376,11 +402,17 @@ static bool CoverTileOk(const Ctx *c, int x, int z)
     return true;
 }
 
-static int FillLounge(Ctx *c, const Zone *q, FgPcg32 *rng)
+static void AddMarker(FloorMap *f, int kind, int socket, int x, int z)
+{
+    if (f->markerCount >= MARKERS_MAX) return;
+    Marker *m = &f->markers[f->markerCount++];
+    m->kind = (uint8_t)kind; m->socket = (uint8_t)socket; m->x = (uint8_t)x; m->z = (uint8_t)z;
+}
+
+static int FillLounge(Ctx *c, const Zone *q, FgPcg32 *rng, int want)
 {
     const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
-    int want = 1 + w * h / 60, placed = 0;
-    if (want > 8) want = 8;
+    int placed = 0;
     for (int tries = 0; tries < 60 + 20 * want && placed < want; ++tries) {
         FgCluster cl;
         FgCluster_Roll(rng, &cl);
@@ -394,6 +426,8 @@ static int FillLounge(Ctx *c, const Zone *q, FgPcg32 *rng)
     }
     return placed;
 }
+
+static int LoungeWant(const Zone *q) { const int n = 1 + (q->x1 - q->x0 + 1) * (q->z1 - q->z0 + 1) / 60; return n > 8 ? 8 : n; }
 
 static int FillCubicles(Ctx *c, const Zone *q, FgPcg32 *rng)
 {
@@ -414,8 +448,38 @@ static int FillCubicles(Ctx *c, const Zone *q, FgPcg32 *rng)
     return placed;
 }
 
-// Does every portal and every socket of zone `zi` still reach the others over open ground inside the zone? (The border ring is
-// included, since a portal is a gap in it.) A zone with fewer than two of them is trivially fine.
+// Shelf rows of mid cover (round R3).
+static int FillStorage(Ctx *c, const Zone *q)
+{
+    FgStorage p;
+    if (!FgStorage_Plan(q->x0, q->z0, q->x1 - q->x0 + 1, q->z1 - q->z0 + 1, &p)) return 0;
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgStorage_At(&p, x, z) && !CoverTileOk(c, x, z)) return 0;
+    int placed = 0;
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgStorage_At(&p, x, z)) { SetCover(c, x, z, COVER_MID); ++placed; }
+    return placed;
+}
+
+// An office block of full walls with door gaps (round R3).
+static int FillOffices(Ctx *c, const Zone *q, FgPcg32 *rng)
+{
+    FgOffices p;
+    if (!FgOffices_Plan(q->x0, q->z0, q->x1 - q->x0 + 1, q->z1 - q->z0 + 1, FgRng_Chance(rng, 500), &p)) return 0;
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgOffices_At(&p, x, z) && !CoverTileOk(c, x, z)) return 0;
+    int placed = 0;
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgOffices_At(&p, x, z)) { SetPartition(c, x, z); ++placed; }
+    return placed;
+}
+
+// Does every portal and every start room, console and elevator of zone `zi` still reach the others over open ground inside the zone? (The
+// border ring is included, since a portal is a gap in it.) A zone with fewer than two of them is trivially fine.
 static bool ZoneStillConnected(const Ctx *c, int zi)
 {
     static int queue[TILES_MAX];
@@ -423,24 +487,22 @@ static bool ZoneStillConnected(const Ctx *c, int zi)
     const FloorMap *f = c->f;
     const Zone *q = &f->zones[zi];
     const int x0 = q->x0 - 1, z0 = q->z0 - 1, x1 = q->x1 + 1, z1 = q->z1 + 1;
-    int sx = -1, sz = -1, want[PORTALS_MAX + SOCKETS_MAX][2], wantN = 0;
+    int want[PORTALS_MAX + SOCKETS_MAX][2], wantN = 0;
     for (int i = 0; i < f->portalCount; ++i) {
         const Portal *p = &f->portals[i];
         if (p->a != zi && p->b != zi) continue;
-        const int px = (p->x0 + p->x1) / 2, pz = (p->z0 + p->z1) / 2;
-        want[wantN][0] = px; want[wantN][1] = pz; ++wantN;
+        want[wantN][0] = (p->x0 + p->x1) / 2; want[wantN][1] = (p->z0 + p->z1) / 2; ++wantN;
     }
     for (int i = 0; i < f->socketCount; ++i) {
         const Socket *k = &f->sockets[i];
-        if (k->zone != zi) continue;
+        if (k->zone != zi || k->kind == 0 || k->kind > SOCKET_ELEVATOR) continue;
         want[wantN][0] = (k->x0 + k->x1) / 2; want[wantN][1] = (k->z0 + k->z1) / 2; ++wantN;
     }
     if (wantN < 2) return true;
-    sx = want[0][0]; sz = want[0][1];
     for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) seen[z][x] = 0;
     int head = 0, tail = 0;
-    queue[tail++] = sz * MAP_MAX + sx;
-    seen[sz][sx] = 1;
+    queue[tail++] = want[0][1] * MAP_MAX + want[0][0];
+    seen[want[0][1]][want[0][0]] = 1;
     static const int ox[4] = { 1, -1, 0, 0 }, oz[4] = { 0, 0, 1, -1 };
     while (head < tail) {
         const int cur = queue[head++], cx = cur % MAP_MAX, cz = cur / MAP_MAX;
@@ -455,41 +517,193 @@ static bool ZoneStillConnected(const Ctx *c, int zi)
     return true;
 }
 
-// Stage "fill": rolls a type for every normal zone from its own stream, fills it, and keeps the type only when the zone is still
-// connected (up to FILL_RETRIES fills from other sub-streams; then it stays a hall, which cannot fail). A typed zone is then closed to
-// the halls, partitions and pillars of the later passes. The fallback attempt has no cover.
+// ---- rooms from templates (round R3) -----------------------------------------------------------------------------------------------
+// Stamps a template for socket `si` into its zone: one picked by weight that fits, turned and mirrored at random, put somewhere that keeps a
+// lane of FG_LANE_TILES round it (every tile of it passes CoverTileOk). Walls and cover are stamped, doors and spots stay open ground, every
+// cell is marked CELL_SOCKET, the spots become markers, and the footprint is kept out of the later passes. The footprint of a mission or
+// special socket is filled in; the safe zone's socket keeps the whole zone as its footprint and only gets the template's index in its slot.
+// False when nothing fits (the caller drops the socket).
+static bool StampRoom(Ctx *c, int si, FgPcg32 *rng)
+{
+    FloorMap *f = c->f;
+    Socket *s = &f->sockets[si];
+    const Zone *q = &f->zones[s->zone];
+    const int zw = q->x1 - q->x0 + 1, zh = q->z1 - q->z0 + 1;
+    const int ti = FgTemplates_Pick(g_tplSet, s->kind - 3, f->floorNumber, zw, zh, rng);
+    if (ti < 0) return false;
+    const FgTemplate *t = &g_tplSet->t[ti];
+    for (int tries = 0; tries < ROOM_TRIES; ++tries) {
+        const int o = FgRng_Int(rng, 0, 7);
+        if (!FgTemplate_FitsZone(t, o, zw, zh)) continue;
+        const int tw = FgTemplate_W(t, o), th = FgTemplate_H(t, o);
+        const int px = q->x0 + FgRng_Int(rng, 0, zw - tw), pz = q->z0 + FgRng_Int(rng, 0, zh - th);
+        bool ok = true;
+        for (int z = pz; z < pz + th && ok; ++z) for (int x = px; x < px + tw && ok; ++x) ok = CoverTileOk(c, x, z);
+        if (!ok) continue;
+        for (int z = 0; z < th; ++z)
+            for (int x = 0; x < tw; ++x) {
+                const int gx = px + x, gz = pz + z;
+                const char ch = FgTemplate_At(t, o, x, z);
+                if (ch == '#') { StampWall(f, gx, gz, WALL_PARTITION); FgBitGrid_Set(&c->solid, gx, gz, true); }
+                else if (ch == 'l' || ch == 'm') { SetCover(c, gx, gz, ch == 'l' ? COVER_LOW : COVER_MID); }
+                else if (ch == 'S') AddMarker(f, MARKER_SENTINEL, si, gx, gz);
+                else if (ch == '$') AddMarker(f, MARKER_SHOP, si, gx, gz);
+                else if (ch == 'L') AddMarker(f, MARKER_LOOT, si, gx, gz);
+                else if (ch == 'M') AddMarker(f, MARKER_MONSTER, si, gx, gz);
+                else if (ch == 'B') AddMarker(f, MARKER_BOSS, si, gx, gz);
+                f->grid[gz][gx].flags |= CELL_SOCKET;
+            }
+        f->coverTiles += g_coverOnlyN;
+        g_coverPlacedN = g_coverOnlyN = 0;                     // a room is not taken back
+        MarkProt(c, px, pz, px + tw - 1, pz + th - 1);
+        if (s->kind != SOCKET_SAFE) { s->x0 = (uint8_t)px; s->z0 = (uint8_t)pz; s->x1 = (uint8_t)(px + tw - 1); s->z1 = (uint8_t)(pz + th - 1); }
+        s->slot = (uint8_t)ti;
+        return true;
+    }
+    return false;
+}
+
+// The safe zone's marks: every tile of it and of its two gates is CELL_SAFE, a margin of FG_LANE_TILES outside the gates is CELL_NOSPAWN,
+// and a sentinel marker stands inside each gate.
+static void StampSafe(Ctx *c, int safeSock)
+{
+    FloorMap *f = c->f;
+    const int zi = f->sockets[safeSock].zone;
+    const Zone *q = &f->zones[zi];
+    for (int z = q->z0; z <= q->z1; ++z) for (int x = q->x0; x <= q->x1; ++x) f->grid[z][x].flags |= CELL_SAFE;
+    for (int i = 0; i < f->portalCount; ++i) {
+        const Portal *p = &f->portals[i];
+        if (p->a != zi && p->b != zi) continue;
+        for (int z = p->z0; z <= p->z1; ++z) for (int x = p->x0; x <= p->x1; ++x) f->grid[z][x].flags |= CELL_SAFE;
+        for (int z = p->z0 - FG_LANE_TILES; z <= p->z1 + FG_LANE_TILES; ++z)
+            for (int x = p->x0 - FG_LANE_TILES; x <= p->x1 + FG_LANE_TILES; ++x)
+                if (InB(c, x, z) && !(f->grid[z][x].flags & CELL_SAFE)) f->grid[z][x].flags |= CELL_NOSPAWN;
+        const int mx = (p->x0 + p->x1) / 2, mz = (p->z0 + p->z1) / 2;
+        if (p->vertical) AddMarker(f, MARKER_SENTINEL, safeSock, q->x1 + 1 == p->x0 ? p->x0 - 1 : p->x0 + 1, mz);
+        else             AddMarker(f, MARKER_SENTINEL, safeSock, mx, q->z1 + 1 == p->z0 ? p->z0 - 1 : p->z0 + 1);
+    }
+}
+
+// Removes the sockets whose room did not fit (kind 0) and renumbers the markers that point at the others.
+static void CompactSockets(FloorMap *f)
+{
+    int map[SOCKETS_MAX], n = 0;
+    for (int k = 0; k < f->socketCount; ++k) {
+        map[k] = -1;
+        if (f->sockets[k].kind == 0) continue;
+        map[k] = n;
+        f->sockets[n++] = f->sockets[k];
+    }
+    f->socketCount = n;
+    for (int i = 0; i < f->markerCount; ++i)
+        if (f->markers[i].socket != 255) f->markers[i].socket = (uint8_t)(map[f->markers[i].socket] < 0 ? 255 : map[f->markers[i].socket]);
+}
+
+static bool PlanFits(int want, const Zone *q)
+{
+    const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
+    FgCubicle pc; FgOffices po; FgStorage ps;
+    switch (want) {
+        case ZONE_FILL_CUBICLES: return FgCubicle_Plan(q->x0, q->z0, w, h, &pc);
+        case ZONE_FILL_OFFICES:  return FgOffices_Plan(q->x0, q->z0, w, h, false, &po);
+        case ZONE_FILL_STORAGE:  return FgStorage_Plan(q->x0, q->z0, w, h, &ps);
+        case ZONE_FILL_LOUNGE:   return w >= LOUNGE_MIN_INTERIOR && h >= LOUNGE_MIN_INTERIOR;
+        default:                 return true;
+    }
+}
+
+// Fills one zone with `want`, with up to FILL_RETRIES tries from their own sub-streams. True when a fill was kept (the zone stays a hall otherwise).
+static bool FillOne(Ctx *c, int zi, int want, int lounges, uint64_t seed64, uint32_t attempt)
+{
+    FloorMap *f = c->f;
+    const Zone *q = &f->zones[zi];
+    for (int retry = 0; retry < FILL_RETRIES; ++retry) {
+        FgPcg32 rng;
+        FgStream(&rng, seed64, FG_STREAM_COVER, ((uint32_t)zi << 4) | (uint32_t)(1 + retry), attempt);
+        g_coverPlacedN = g_coverOnlyN = 0;
+        int placed;
+        switch (want) {
+            case ZONE_FILL_CUBICLES: placed = FillCubicles(c, q, &rng); break;
+            case ZONE_FILL_OFFICES:  placed = FillOffices(c, q, &rng); break;
+            case ZONE_FILL_STORAGE:  placed = FillStorage(c, q); break;
+            default:                 placed = FillLounge(c, q, &rng, lounges); break;
+        }
+        if (placed > 0 && ZoneStillConnected(c, zi)) { f->coverTiles += g_coverOnlyN; g_coverPlacedN = g_coverOnlyN = 0; return true; }
+        TakeCoverBack(c);
+    }
+    return false;
+}
+
+// Stage "fill": the safe zone and the boss arena, then every normal zone: a room from its socket when it has one, then a type rolled from the
+// zone's own stream (a hall cannot fail). A zone with a fill or a room is closed to the halls, partitions and pillars of the later passes.
+// The fallback attempt has neither fills nor rooms.
 static void FillZones(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
 {
     FloorMap *f = c->f;
-    f->coverTiles = 0; f->cubicleZones = 0; f->loungeZones = 0;
+    f->coverTiles = 0; f->cubicleZones = f->loungeZones = f->officeZones = f->storageZones = 0; f->markerCount = 0;
+    g_coverPlacedN = g_coverOnlyN = 0;
+    for (int i = 0; i < f->zoneCount; ++i) f->zones[i].fill = ZONE_FILL_HALL;
+    if (fallback) return;
+    const int safeIdx = f->safeZone - 1;
     for (int i = 0; i < f->zoneCount; ++i) {
         Zone *q = &f->zones[i];
-        q->fill = ZONE_FILL_HALL;
-        if (fallback || q->kind != ZONE_NORMAL) continue;
+        if (q->kind != ZONE_NORMAL) continue;
         FgPcg32 rng;
-        FgStream(&rng, seed64, FG_STREAM_COVER, (uint32_t)i << 4, attempt);
-        const int roll = FgRng_Int(&rng, 0, 99);
-        const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
-        int want = roll < FILL_CUBICLE_PCT ? ZONE_FILL_CUBICLES : (roll < FILL_CUBICLE_PCT + FILL_LOUNGE_PCT ? ZONE_FILL_LOUNGE : ZONE_FILL_HALL);
-        FgCubicle plan;
-        if (want == ZONE_FILL_CUBICLES && !FgCubicle_Plan(q->x0, q->z0, w, h, &plan)) want = ZONE_FILL_LOUNGE;   // too small for a farm
-        if (want == ZONE_FILL_LOUNGE && (w < LOUNGE_MIN_INTERIOR || h < LOUNGE_MIN_INTERIOR)) want = ZONE_FILL_HALL;
-        if (want == ZONE_FILL_HALL) continue;
-        for (int retry = 0; retry < FILL_RETRIES; ++retry) {
-            FgStream(&rng, seed64, FG_STREAM_COVER, ((uint32_t)i << 4) | (uint32_t)(1 + retry), attempt);
-            g_coverPlacedN = 0;
-            const int placed = want == ZONE_FILL_CUBICLES ? FillCubicles(c, q, &rng) : FillLounge(c, q, &rng);
-            if (placed > 0 && ZoneStillConnected(c, i)) {
-                q->fill = (uint8_t)want;
-                f->coverTiles += g_coverPlacedN;
-                if (want == ZONE_FILL_CUBICLES) ++f->cubicleZones; else ++f->loungeZones;
-                MarkProt(c, q->x0, q->z0, q->x1, q->z1);          // the later passes leave a typed zone alone
+        int safeSock = -1, roomSock = -1;
+        for (int k = 0; k < f->socketCount; ++k) {
+            if (f->sockets[k].zone != i) continue;
+            if (f->sockets[k].kind == SOCKET_SAFE) safeSock = k;
+            else if (f->sockets[k].kind >= SOCKET_MISSION_S) roomSock = k;
+        }
+        if (f->floorKind == FLOOR_KIND_BOSS) {                      // the arena: a boss spot in the middle, then a lot of cover round it
+            q->fill = ZONE_FILL_ARENA;
+            static const int off[6][2] = { { 6, 0 }, { -6, 0 }, { 0, 6 }, { 0, -6 }, { 9, 0 }, { -9, 0 } };
+            for (int k = 0; k < 6; ++k) {
+                const int bx = FgZoneCx(q) + off[k][0], bz = FgZoneCz(q) + off[k][1];
+                if (!InB(c, bx, bz) || c->prot[bz][bx] || f->grid[bz][bx].type != TILE_FLOOR) continue;
+                AddMarker(f, MARKER_BOSS, 255, bx, bz);
+                MarkProt(c, bx - 2, bz - 2, bx + 2, bz + 2);
                 break;
             }
-            TakeCoverBack(c);
+            int want = 3 + (q->x1 - q->x0 + 1) * (q->z1 - q->z0 + 1) / 45;
+            if (want > ARENA_CLUSTERS_MAX) want = ARENA_CLUSTERS_MAX;
+            FillOne(c, i, ZONE_FILL_LOUNGE, want, seed64, attempt);
+            MarkProt(c, q->x0, q->z0, q->x1, q->z1);
+            continue;
         }
+        if (i == safeIdx && safeSock >= 0) {                        // the safe zone: marks, a shop room, a few clusters
+            StampSafe(c, safeSock);
+            q->fill = ZONE_FILL_SAFE;
+            FgStream(&rng, seed64, FG_STREAM_COVER, ((uint32_t)i << 4) | 4u, attempt);
+            if (!StampRoom(c, safeSock, &rng)) f->sockets[safeSock].slot = 255;
+            FillOne(c, i, ZONE_FILL_LOUNGE, LoungeWant(q) / 2 + 1, seed64, attempt);
+            MarkProt(c, q->x0, q->z0, q->x1, q->z1);
+            continue;
+        }
+        if (roomSock >= 0) {                                        // a mission site or a special room
+            FgStream(&rng, seed64, FG_STREAM_COVER, ((uint32_t)i << 4) | 4u, attempt);
+            if (!StampRoom(c, roomSock, &rng)) { f->sockets[roomSock].kind = 0; roomSock = -1; }
+        }
+        FgStream(&rng, seed64, FG_STREAM_COVER, (uint32_t)i << 4, attempt);
+        const int roll = FgRng_Int(&rng, 0, 99);
+        int want = ZONE_FILL_HALL, edge = 0;
+        if      (roll < (edge += FILL_CUBICLE_PCT)) want = ZONE_FILL_CUBICLES;
+        else if (roll < (edge += FILL_LOUNGE_PCT))  want = ZONE_FILL_LOUNGE;
+        else if (roll < (edge += FILL_OFFICE_PCT))  want = ZONE_FILL_OFFICES;
+        else if (roll < (edge += FILL_STORAGE_PCT)) want = ZONE_FILL_STORAGE;
+        if (want != ZONE_FILL_HALL && want != ZONE_FILL_LOUNGE && (roomSock >= 0 || !PlanFits(want, q))) want = ZONE_FILL_LOUNGE;   // a room leaves no space for a farm
+        if (want == ZONE_FILL_LOUNGE && !PlanFits(want, q)) want = ZONE_FILL_HALL;
+        if (want != ZONE_FILL_HALL && FillOne(c, i, want, LoungeWant(q), seed64, attempt)) {
+            q->fill = (uint8_t)want;
+            if (want == ZONE_FILL_CUBICLES) ++f->cubicleZones;
+            else if (want == ZONE_FILL_LOUNGE) ++f->loungeZones;
+            else if (want == ZONE_FILL_OFFICES) ++f->officeZones;
+            else ++f->storageZones;
+        }
+        if (q->fill != ZONE_FILL_HALL || roomSock >= 0) MarkProt(c, q->x0, q->z0, q->x1, q->z1);   // the later passes leave it alone
     }
-    g_coverPlacedN = 0;
+    CompactSockets(f);
+    g_coverPlacedN = g_coverOnlyN = 0;
 }
 
 // Squared distance from a tile to the nearer of the two approach points.
@@ -971,7 +1185,7 @@ static const char *SkeletonError(const FloorMap *f)
                 if (f->grid[z][x].type != TILE_WALL) ++doors;
             }
             if (doors != 3) return "a start room has not exactly one door of three tiles";
-        } else {
+        } else if (s->kind == SOCKET_CONSOLE || s->kind == SOCKET_ELEVATOR) {
             for (int z = s->z0; z <= s->z1; ++z)
                 for (int x = s->x0; x <= s->x1; ++x)
                     if (f->grid[z][x].type == TILE_WALL || !(f->grid[z][x].flags & CELL_SOCKET)) return "a socket is not open ground";
@@ -983,6 +1197,16 @@ static const char *SkeletonError(const FloorMap *f)
 
 // Cover (round R2): the cover byte means what it says, a cover wall is a WALL_COVER wall, none stands on a tile the layout reserved, and only a
 // normal zone has a fill. NULL when it is sound or the floor has no cover (one built by hand).
+// Is (x, z) inside the footprint of a safe, mission or special socket?
+static bool InRoom(const FloorMap *f, int x, int z)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind >= SOCKET_SAFE && x >= s->x0 && x <= s->x1 && z >= s->z0 && z <= s->z1) return true;
+    }
+    return false;
+}
+
 static const char *CoverError(const FloorMap *f)
 {
     for (int z = 0; z < f->h; ++z)
@@ -991,11 +1215,55 @@ static const char *CoverError(const FloorMap *f)
             if (c->type != TILE_WALL) { if (c->cover) return "a cover byte on a tile that is not a wall"; continue; }
             if (c->cover > COVER_MID) return "a cover byte out of range";
             if ((c->cover != 0) != (c->variant == WALL_COVER)) return "a cover wall without its variant, or the variant without cover";
-            if (c->cover && (c->flags & (CELL_RESERVED | CELL_PORTAL | CELL_SOCKET))) return "a cover wall on a reserved, portal or socket tile";
+            if (c->cover && (c->flags & (CELL_RESERVED | CELL_PORTAL))) return "a cover wall on a reserved or portal tile";
+            if (c->cover && (c->flags & CELL_SOCKET) && !InRoom(f, x, z)) return "a cover wall on a socket tile that is not in a room";
         }
     for (int i = 0; i < f->zoneCount; ++i) {
-        if (f->zones[i].fill > ZONE_FILL_LOUNGE) return "a zone with an unknown fill";
+        if (f->zones[i].fill > ZONE_FILL_ARENA) return "a zone with an unknown fill";
         if (f->zones[i].fill != ZONE_FILL_HALL && f->zones[i].kind != ZONE_NORMAL) return "a fill on a zone that is not a normal one";
+    }
+    return NULL;
+}
+
+// Rooms, markers, the safe zone and the arena (round R3). NULL when sound, or when the floor was built by hand (no zones).
+static const char *RoomError(const FloorMap *f)
+{
+    if (f->zoneCount == 0) return NULL;
+    if (f->dataHash != GenerateDataHash()) return "the map was built from other room data than the generator holds";
+    int arenas = 0, safes = 0;
+    for (int i = 0; i < f->zoneCount; ++i) { if (f->zones[i].fill == ZONE_FILL_ARENA) ++arenas; if (f->zones[i].fill == ZONE_FILL_SAFE) ++safes; }
+    if (f->floorKind == FLOOR_KIND_BOSS) {
+        if (f->zoneCount != 2 || f->zones[0].fill != ZONE_FILL_ARENA || f->safeZone != 0) return "a boss map is not one arena and the strip";
+        for (int i = 0; i < f->socketCount; ++i) if (f->sockets[i].kind > SOCKET_ELEVATOR) return "a boss map has a room socket";
+    } else if (arenas) return "an arena on a map that is not a boss map";
+    if (f->safeZone == 0) { if (safes) return "a safe zone that the map does not know of"; }
+    else {
+        const int sz = f->safeZone - 1;
+        if (sz >= f->zoneCount || safes != 1 || f->zones[sz].fill != ZONE_FILL_SAFE) return "the safe zone is not the zone filled as one";
+        int gates = 0, sentinels = 0, socket = 0;
+        for (int p = 0; p < f->portalCount; ++p) if (f->portals[p].a == sz || f->portals[p].b == sz) ++gates;
+        for (int i = 0; i < f->socketCount; ++i) if (f->sockets[i].kind == SOCKET_SAFE && f->sockets[i].zone == sz) ++socket;
+        for (int i = 0; i < f->markerCount; ++i) if (f->markers[i].kind == MARKER_SENTINEL && f->markers[i].socket < f->socketCount && f->sockets[f->markers[i].socket].kind == SOCKET_SAFE) ++sentinels;
+        if (gates != 2) return "the safe zone has not exactly two gates";
+        if (socket != 1 || sentinels != 2) return "the safe zone has not one socket and two sentinels";
+        const Zone *q = &f->zones[sz];
+        for (int z = q->z0; z <= q->z1; ++z) for (int x = q->x0; x <= q->x1; ++x) if (!(f->grid[z][x].flags & CELL_SAFE)) return "a tile of the safe zone is not marked safe";
+    }
+    for (int i = 0; i < f->markerCount; ++i) {
+        const Marker *m = &f->markers[i];
+        if (m->kind < MARKER_SENTINEL || m->kind > MARKER_BOSS || !(m->socket == 255 || m->socket < f->socketCount)) return "a marker is malformed";
+        if (m->x >= f->w || m->z >= f->h || f->grid[m->z][m->x].type == TILE_WALL) return "a marker is not on open ground";
+    }
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind < SOCKET_SAFE) continue;
+        if (s->zone >= f->zoneCount) return "a room socket is in no zone";
+        const Zone *q = &f->zones[s->zone];
+        if (s->x0 < q->x0 || s->z0 < q->z0 || s->x1 > q->x1 || s->z1 > q->z1 || s->x0 > s->x1 || s->z0 > s->z1) return "a room is not inside its zone";
+        if (s->kind == SOCKET_SAFE) continue;
+        for (int z = s->z0; z <= s->z1; ++z)
+            for (int x = s->x0; x <= s->x1; ++x)
+                if (!(f->grid[z][x].flags & CELL_SOCKET) || (f->grid[z][x].flags & (CELL_RESERVED | CELL_PORTAL))) return "a room's cell is not marked as the room's";
     }
     return NULL;
 }
@@ -1007,6 +1275,7 @@ bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
     const char *err = MetricsError(&m);
     if (!err) err = SkeletonError(f);
     if (!err) err = CoverError(f);
+    if (!err) err = RoomError(f);
     if (err && why && whySize) snprintf(why, whySize, "%s", err);
     return err == NULL;
 }
@@ -1015,6 +1284,7 @@ bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
 // rebuilt from the next sub-stream. Whole-number comparisons: open tiles against the hall area.
 static bool MeetsTargets(const FloorMap *f)
 {
+    if (f->floorKind == FLOOR_KIND_BOSS) return true;               // an arena is meant to be open: no route or walkability target
     const int hallArea = (f->w - 2) * (f->h - 2);
     return f->pathLength >= RouteMinFor(f->h)
         && f->openTiles * 100 >= WALKABLE_MIN_PCT * hallArea
@@ -1074,6 +1344,11 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     c.probeRows = ((c.h - 1 - FG_PROBE_ORIGIN) / FG_PROBE_STRIDE) + 1;
     c.maxPartitions = ScaleByArea(MAX_PARTITIONS, c.hallArea);
     c.teams = teams;
+    FgRecipe_Make(g_recipeData, f->floorNumber, seed64, &c.rec);
+    c.recUse = c.rec;
+    if (fallback) { c.recUse.safe = false; c.recUse.missionS = c.recUse.missionM = c.recUse.missionL = c.recUse.special = 0; }   // the fallback has no rooms
+    f->floorKind = c.rec.kind;
+    f->dataHash = GenerateDataHash();
     uint32_t t = FgClockMicros();
 
     StampShell(f);
@@ -1117,6 +1392,9 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     t = FgClockMicros();
     ConnectPockets(&c);
     StageEnd(f, GEN_STAGE_POCKETS, t);
+    // The pocket pass may open a cover wall on its way: the report counts what is left.
+    f->coverTiles = 0;
+    for (int z = 0; z < f->h; ++z) for (int x = 0; x < f->w; ++x) if (f->grid[z][x].type == TILE_WALL && f->grid[z][x].cover) ++f->coverTiles;
 
     t = FgClockMicros();
     Measure(f, m);
@@ -1141,7 +1419,7 @@ void GenerateFloorMapEx(FloorMap *outFloor, int floorNum, uint32_t baseSeed, con
     Metrics m;
     for (int attempt = 0; attempt < GEN_MAX_ATTEMPTS; ++attempt) {
         BuildAttempt(outFloor, floorSeed, (uint32_t)attempt, false, teams, &m);
-        if (MetricsError(&m) == NULL && FLOOR_MEETS_TARGETS(outFloor)) {
+        if (MetricsError(&m) == NULL && (outFloor->floorKind == FLOOR_KIND_BOSS || FLOOR_MEETS_TARGETS(outFloor))) {      // an arena has no route or walkability target
             outFloor->attempts = attempt + 1;
             outFloor->usedFallback = false;
             outFloor->genMicros = FgClockMicros() - started;
@@ -1166,4 +1444,15 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
 {
     const GenParams p = { w, h, 1 };
     GenerateFloorMapEx(outFloor, floorNum, baseSeed, &p);
+}
+
+// ---- the data the generator holds (round R3) ------------------------------------------------------------------------------------
+void GenerateUseTemplates(const FgTemplateSet *set) { g_tplSet = set ? set : &g_bakedSet; }
+void GenerateUseRecipe(const FgRecipeData *data) { g_recipeData = data ? data : &FG_RECIPE_BAKED; }
+const FgTemplateSet *GenerateTemplates(void) { return g_tplSet; }
+const FgRecipeData *GenerateRecipeData(void) { return g_recipeData; }
+uint32_t GenerateDataHash(void) { return FgData_Hash(g_recipeData, g_tplSet); }
+void GenerateRecipeFor(int floorNum, uint32_t baseSeed, FgRecipe *out)
+{
+    FgRecipe_Make(g_recipeData, floorNum, FgFloorSeed64(DungeonFloorSeed(baseSeed, floorNum)), out);
 }

@@ -1,0 +1,136 @@
+{
+  "handover_for": "Next chat on Tower-Of-Babylon floor generation: FINISH round R3 (sockets and templates). R3 was delivered UNFINISHED on purpose, at the user's request ('package what you have right now and give handover json'). Multiplayer/net is another chat: src/net must not be edited here unless asked.",
+  "written": "2026-12-06 (Africa/Lagos; the sandbox clock said 2026-12-01, which is the date in docs/floorgen.md)",
+  "how_to_use": "Paste or attach at the start of the new chat. It is a summary written by the previous chat: verify anything that matters against the repo, docs/floorgen.md ('Round R3', the new module sections) and docs/design/08 (sections 5.4, 5.5, 9, 10, 15) before building on it. The previous chat's sandbox is gone: the only copy of the R3 work is r3_unfinished.tar.gz (apply it, commit, pull). Round R2 (cover) is already on main (the user applied it) and has not been phone-tested.",
+  "user": {
+    "name": "Mid (GitHub Mid-D-Man)",
+    "role": "Founder of MidManStudio, software engineer (Rust, C#, JavaScript, TypeScript; Blazor, Svelte, Leptos), writes the C game in Termux",
+    "devices": "Mobile first on a Samsung Galaxy A13 (Android) via GitHub; MacBook Pro mid-2010 (patched macOS Catalina) as the laptop",
+    "github": [
+      "https://github.com/Mid-D-Man",
+      "https://github.com/MidManStudio"
+    ],
+    "how_the_user_ships": "Receives ONE tarball, drops it into .mdix/replacements/ next to replacements.mdix (nested paths need no manifest change), commits to main, builds and tests on the phone, reports in plain words, then says 'pull in latest changes' before the next step.",
+    "how_the_user_wants_the_chat_to_work": "Wants results, not narration, and speed ('hurry up'). Gets angry when work is split into sub-rounds or the next round starts before the current one is complete: deliver a whole round as one delivery and do not invent R3a/R3b. This time the user explicitly asked for the unfinished state to be packaged, so R3 is the exception; FINISH it as one delivery. Does NOT want a handover JSON unless asked (this one was asked for). Plain language; no cursing back. ALWAYS call present_files on the tarball."
+  },
+  "project": {
+    "name": "Tower-Of-Babylon",
+    "repo": "https://github.com/MidManStudio/Tower-Of-Babylon",
+    "what": "C99 + raylib first-person dungeon game for WASM and Android, 800x450 logical screen. Fixed 30 Hz sim. Floors are built from a 32-bit seed on the server and every client.",
+    "this_chat_covers": "The tower itself, procedural floor generation (plan: docs/design/08, research: 09, module docs: docs/floorgen.md and docs/dungeon.md) and small gameplay mechanics. Multiplayer is another chat.",
+    "other_chats_edit_the_same_files": "enemy_plan.h, net/, lobby, hud, weapons, docs/testing.md AND dungeon_generator.c itself (another chat added a TOWER_GINDEMA-gated GindemaMeetsTargets / FLOOR_MEETS_TARGETS and src/dungeon/floor_quality_gate_gvm.c/.h): always git fetch, merge (stash -u, reset --hard origin/main, stash pop) and rebuild overwritten files from latest origin/main right before packaging."
+  },
+  "standing_rules_from_the_user": [
+    "Never assume Claude Code CLI is used; treat skill files as prompt instructions.",
+    "Start of a chat: clone/inspect https://github.com/Mid-D-Man/mdix-scaffold and https://github.com/Mid-D-Man/everything-claude-code.git and read relevant skills (nothing in them was specific to this C work).",
+    "Deliver ONE nested tarball (paths relative to the project root, no top folder) for the replacements workflow; never also present the files individually; never bundle .github/workflows files. ALWAYS call present_files on the tarball.",
+    "Docs are updated with every change; every source file has a NOTICE header pointing to a docs section (docs/floorgen.md for src/floorgen, tools/floorgen_bake.mjs and the floorgen tests; docs/dungeon.md for the dungeon files). The new files fg_recipe.h, fg_template.h, fg_zones.h and tools/floorgen_bake.mjs have their sections in docs/floorgen.md already.",
+    "Each headless test is one file inside a -D guard with its build line as the first '//   cc ' line of the header; tools/run_tests.sh picks up tests/*_headless.c by glob. mray's web build compiles EVERY .c file, so any .c with a main() must be inside a guard.",
+    "New rules are tested AND broken on purpose in copies to prove the test would notice (the user's style); report which were not. For R3 NOTHING was broken on purpose yet.",
+    "Rust in the AI environment cannot exceed ~1.75; do not run DixScript-Rust. Node 22 and the mdix wasm in assets/mdix work (tools/floorgen_bake.mjs uses them).",
+    "Zero assumptions: check APIs and structure first, research when needed, ask when context is missing. Measure before optimising.",
+    "Skip the 'Anti-Villain King' lore rules: they belong to another project.",
+    "The generator (src/dungeon/dungeon_generator.c and src/floorgen/*.h) is integer only: no float, no libm, and tests/floorgen_integer_headless.c rejects any code token equal to 'floor' or 'round' etc. INCLUDING INSIDE STRINGS (error messages!): write 'map' or 'ground'. A token like first_floor or floorNumber is fine.",
+    "Do not split a round into sub-rounds in what you tell the user."
+  ],
+  "decisions_from_the_user": {
+    "sizes": "solo 45 tiles per side, two teams 64, absolute maximum 128; three or four teams not confirmed.",
+    "accepted_defaults_earlier": "6 m per level; cover walls 0.45 m and 0.85 m; safe zone = a zone with two sentinel gates on random floors; team start rooms on floor 1 and boss arenas; integer-only generator; build rounds R0 to R5; templates live in assets/config/*.mdix and are baked.",
+    "tested_by_the_user": "R0 and R1a worked on the device. R1 closing and R2 (cover) were applied to main; their phone feel is NOT reported yet.",
+    "r3_choices_made_without_asking_to_confirm_or_change": [
+      "recipe numbers in assets/config/floorgen.mdix: boss_every 10, safe_first_floor 3, safe_one_in 5, mission_first_floor 2, mission_small_max 2, mission_medium_max 1, mission_large_max 1, special_max 1",
+      "zone type shares of the normal zones: cubicle farm 20, lounge 25, offices 15, storage 10, hall 30 (percent)",
+      "safe zone: normal zone >= 13x13 inside, not a cut vertex, exactly two gates, no new bridge; CELL_SAFE inside, CELL_NOSPAWN 3 tiles outside the gates, a sentinel marker inside each gate, a shop room, a few clusters",
+      "boss floor = the whole hall is one arena zone, no route/walkability target, up to 4 start rooms round it (west, north-left, south-left, south-right), boss marker near the middle; startX stays at the stairs (rooms are sockets only)",
+      "templates are baked only: the generator never reads the .mdix at run time, not even on the web; the data hash is in every floor and in the floor hash",
+      "the fallback attempt has no rooms, no safe zone and no fills",
+      "mission/special socket zone = farthest from the console, starts and rooms already given out, among zones with room (template size + 3-tile lane all round); one room per zone; sockets that do not fit are dropped"
+    ]
+  },
+  "repo_state": {
+    "base_commit": "origin/main c07ce9e (includes R2 cover and the other chat's gindema change)",
+    "delivered": "r3_unfinished.tar.gz: the R3 work in progress (about 24 files incl. this handover). Not pushed by the previous chat; the user applies it.",
+    "files_new": [
+      "assets/config/floorgen.mdix",
+      "assets/config/templates.mdix",
+      "tools/floorgen_bake.mjs",
+      "src/floorgen/fg_data_baked.h (generated)",
+      "src/floorgen/fg_recipe.h",
+      "src/floorgen/fg_template.h",
+      "src/floorgen/fg_zones.h",
+      "docs/handover/floorgen-r3-handover.json"
+    ],
+    "files_changed": [
+      "src/dungeon/dungeon_types.h (CELL_SAFE, CELL_NOSPAWN, SOCKET_SAFE..SPECIAL, MARKER_*, Marker, MARKERS_MAX, FLOOR_KIND_*, ZONE_FILL_OFFICES/STORAGE/SAFE/ARENA, FloorMap floorKind/safeZone(+1)/markers/markerCount/dataHash, officeZones/storageZones)",
+      "src/dungeon/dungeon_generator.c/.h (recipe in BuildAttempt, FillZones rewritten, StampRoom, StampSafe, CompactSockets, FillOffices/FillStorage, RoomError, boss exemption from the targets incl. the gindema path, GenerateUseTemplates/GenerateUseRecipe/GenerateTemplates/GenerateRecipeData/GenerateDataHash/GenerateRecipeFor, coverTiles recount after the pocket pass, startX only on floor 1)",
+      "src/dungeon/floor_access.h (Floor_Safe, Floor_NoSpawn, Floor_SafeZone, Floor_SocketCount, Floor_Socket, Floor_MarkerCount, Floor_Marker)",
+      "src/floorgen/fg_skeleton.h (arena mode, FgGraph_PickSafe, FgArena_Starts, FgSockets_Rooms, FgSockets_Assign takes recipe + templates)",
+      "src/floorgen/fg_hash.h (floorKind, safeZone, markers, dataHash)",
+      "src/floorgen/fg_rng.h (FG_GEN_VERSION 4)",
+      "src/enemies/enemy_plan.h, spider_ai.c, src/swarm/swarm.c (no monsters on Floor_NoSpawn tiles)",
+      "tools/run_tests.sh (floorgen_bake.mjs --check)",
+      "tests/floorgen_hash_headless.c (56 goldens re-pinned with plain scans, plain == fast == -O0; statistics re-based on normal floors, boss floors left out)",
+      "tests/floorgen_rng_headless.c (version 4 vectors from an independent Python port)",
+      "tests/floorgen_cover_headless.c (cover inside rooms allowed)",
+      "tests/renderer_headless.c (threshold: 3 cover tiles are in view on its floor)",
+      "docs/floorgen.md (module sections + 'Round R3 (IN PROGRESS)')"
+    ]
+  },
+  "r3_done": [
+    "Data pipeline: floorgen.mdix + templates.mdix (6 stub rooms: shop_counter, store_room, supply_closet, conference_room, open_plan_hall, archive_vault) -> node tools/floorgen_bake.mjs -> src/floorgen/fg_data_baked.h. The tool checks ids, kinds, weights, sizes per kind, outer ring wall/door, a door, no corner door, every open cell reachable from a door. C hash (FgData_Hash) == JS hash == 0x1cdf5f29 (checked once by hand; no test yet). The tool was never fed a bad file.",
+    "Recipe (fg_recipe.h), registry/orientations/pick/hash (fg_template.h), storage and office plans (fg_zones.h).",
+    "Generator: safe zone (graph pruning to two gates), boss arena + start rooms round it, mission/special sockets, template stamping, markers, flags, offices and storage fills, RoomError validation, version 4.",
+    "Measured by a throwaway harness over 14,400 floors (300 seeds x floors 1..12 x sizes 45, 64, 81, 128, one team): every floor passes ValidateFloorMap; fallbacks 7 of 3,600 at 45, 0 above; about 16 percent of floors at 45 have a safe zone; rooms are placed for about 60 percent of what is asked at 45 (zones are small), more above.",
+    "Existing tests adapted: goldens, RNG vectors, hash statistics, cover test (rooms), renderer test (threshold)."
+  ],
+  "r3_left": [
+    "FAILING tests/floorgen_cover_headless.c (1 check: 'every group of cover tiles in a lounge is one whole shape'): repro GenerateFloorMapSized(&f, 1, 0x2000u + 69u*7919u + 1u*104729u, 64, 64): lounge zone 5 (34,16)-(54,44) has a single stray cover tile (51,39) class 2; on that floor the coverTiles report was 101 against 96 on the map before the recount, so 5 cover tiles were opened after the fill: ConnectPockets carved through a cluster. ROOT CAUSE NOT FOUND: which pocket? (something in the new office/storage/rooms zones, or a pre-existing pocket). Options: find and fix the pocket, or make the carve avoid cover, or accept carved cover and relax the test (decide after finding out). Also check the same on floors with rooms.",
+    "FAILING tests/game_sim_headless.c (3 checks, all one scenario): the climb at size 128: BootSized(1,128), GoTo(ConsolePos()), hold USE 13 s (phase 3), wait out the clock, GoTo the up door, USE once, 4 s: the player is DEAD (health.isAlive 0) at the door from the first step of the 4 s loop, respawns in the first start room (182,8) after the death timer and the floor never changes. 45 and 64 pass. Not understood: killed during the clock wait (collapse? a monster?) on the new floor 1 of 128. Passed on main with R2. Print health/events per step to find the kill; do not just loosen the test.",
+    "FAILING tests/gvex_check.sh -> tests/gvex_test.c (1 check: '(a hidden spot at 5 to 8 m and a clear one at 9 to 12 m were found)'): FindSpotAt near creature 0 finds no hidden spot at 5 to 8 m on the new layouts (cover does not hide; the zone around creature 0 has none). The test depends on layout: make it look through the creatures for one that has both spots (it is another chat's test file: change as little as possible).",
+    "tests/android_script_check.sh fails 2 checks on CLEAN main too (not R3): the linker-log and --help midnet stage ones. Mention to the user; not ours.",
+    "NEW TESTS NOT WRITTEN: tests/floorgen_templates_headless.c (baked data valid by an independent C check of the same rules as the tool, FG_DATA_HASH == GenerateDataHash(), orientations, stamping on many floors: footprint equals the template in some orientation, doors have an open outside neighbour, markers match spot cells, 3-tile lane round every room, counts <= what the recipe asks, and a synthetic set installed with GenerateUseTemplates showing a template added by data alone is used; weights), tests/floorgen_sockets_headless.c (recipe: boss every 10, safe about 1 in 5 from floor 3, never on a boss floor, counts in range; safe zone: not a cut vertex, exactly two gates, sentinels at the gates, flags, no start/console in it, no monster placed on NoSpawn tiles; boss floors: two zones, arena fill, start rooms inside it, boss marker, cover, no fallback; mission sockets one per zone and away from console/starts), tests/floorgen_zones_headless.c (offices equal their plan with either flip, suites reachable through their doors, walls 3 tiles from the border; storage equals its plan; all lanes).",
+    "BREAK-ON-PURPOSE: none done for R3 (the user's style: break each new rule in a copy, with the generator's own RoomError switched off, and confirm the test fails).",
+    "DOCS NOT DONE: docs/dungeon.md (new types, accessors, fills, rooms, safe zone, arena), docs/enemies.md/lighting.md (Floor_NoSpawn note), docs/testing.md (rows for the three new tests, the bake check), docs/design/08 status line + R3 row, docs/design/README. docs/floorgen.md has the module sections and an in-progress R3 section only.",
+    "NOT RUN: tools/bench_floorgen (stage list now has 'fill' since R2; R3 costs unmeasured), the android build script, the wasm check was run once on the goldens (PASS 56 identical) before the last edits to the hash test only.",
+    "NOT BUILT / known gaps: storage cages; mission/special rooms are stubs (nothing reads their markers); safe zone behaviour in play (no fighting, the shop) is the simulation's; the sim does not spawn teams in boss start rooms (startX stays at the stairs); the server's world (gvex) and src/net were not touched; the room data hash is in FloorMap but nothing on the wire carries it; a mission socket's template index is in socket.slot (0..63).",
+    "Phone checks owed by the user: R1 (start rooms facing the door on 64 floors), R2 (cover look/feel, frame time at 64+), and now R3 floors (safe zone, boss floor 10, rooms) once finished."
+  ],
+  "verification": {
+    "full_suite_last_run": "tests run on a copy of the packaged tree before the renderer threshold fix: 47 PASS; FAIL: floorgen_cover_headless (1), game_sim_headless (3 checks), renderer_headless (1, fixed afterwards and passing alone), gvex_check.sh (1 check in gvex_test.c), android_script_check.sh (also fails on clean main); SKIP: the 4 cargo tests (no cargo in the sandbox).",
+    "passing_after_adaptation": "floorgen_integer, floorgen_hash, floorgen_plain, floorgen_rng, floorgen_skeleton (unchanged and passing with rooms, safe zones and arenas on the sampled floors), floor_access, floorgen_wasm_check (goldens identical native vs wasm), renderer (after the threshold fix), enemies, spider, lighting, movement.",
+    "not_verified": "the phone, the browser build, ARM, performance, the gindema-vm path (TOWER_GINDEMA off in the sandbox: only the boss exemption was added there)"
+  },
+  "findings": [
+    "Boss floors fell back to the plain layout every time until they were exempted from MeetsTargets (an open arena fails the route and open-space targets): the exemption is in two places (native MeetsTargets and the call site that also covers the gindema path).",
+    "The integer-only scan also rejects the word 'floor' inside error strings.",
+    "Zones are about 16 to 18 tiles inside at every floor size, so templates of size + 6 and offices (>= 15 by 15, 19 for two sides) only fit merged or larger zones: the large mission template rarely fits, medium sometimes; 45 by 45 floors place about 60 percent of the rooms asked.",
+    "ConnectPockets (and its carve) ignores the protect mask and can open cover walls: coverTiles is recounted after the pass, but a carved cluster leaves stray tiles (the failing cover check).",
+    "Test scenarios that search a floor for spots (gvex_test.c, renderer_headless.c's floor, game_sim's 128 climb) are fragile when the generator changes: each generator version bump will need a look at them."
+  ],
+  "sandbox_notes": [
+    "pip install ziglang wasmtime --break-system-packages makes tests/floorgen_wasm_check.sh run. No cargo/clang/emcc. Use bash -c for 'time'. Start the 5-minute suite detached on a COPY of the tree: (setsid nohup bash tools/run_tests.sh > log 2>&1 < /dev/null &) and poll; it uses fixed /tmp paths, never two at once. Do not pkill -f a pattern that matches your own command line (it kills the shell).",
+    "Re-pin recipe: cc -DFG_PLAIN_SCANS -DFLOORGEN_HASH_HEADLESS_TEST ... tests/floorgen_hash_headless.c src/dungeon/dungeon_generator.c; run with 'dump'; rewrite GOLDEN and SIZED from it; the fast and -O0 builds must give the same dump. RNG vectors: SplitMix64 + PCG32 Python port reproduced version 1, 2 and 3 exactly before computing version 4 (0x9877952e31e19a7f)."
+  ],
+  "next_steps": [
+    "Apply r3_unfinished.tar.gz (or have the user commit it), git fetch, merge.",
+    "Find the cause of the lone cover tile (repro above) and of the 128 climb death (repro above); fix the gvex_test spot search; then the full suite must be green apart from the cargo skips and android_script_check.",
+    "Write the three new test files; break every R3 rule on purpose in copies; fix what the tests find.",
+    "Update docs (list above), run bench_floorgen and the wasm check, package ONE tarball, present_files, tell the user plainly what is not verified. Do not announce sub-rounds.",
+    "After R3 is complete and applied: R4 (levels and holes) per docs/design/08 section 15, only when the user says to start."
+  ],
+  "open_items": [
+    "Size for three or four teams (81 proposed, data says 4 teams want 100, cap 128).",
+    "Whether boss start rooms should be where teams spawn (startX) in play, and what the net chat needs for rooms, markers and the data hash.",
+    "Hole edges and 6 m drops, elevator behaviour, safe floor vs safe zone, collapse on stacked floors (docs/design/08 section 17).",
+    "docs/design/README.md 'Where the game is today' is stale; left alone.",
+    "Babylon-01 doc (design/11) bands and hazards belong to the themes round."
+  ],
+  "where_to_read_more": {
+    "plan": "docs/design/08-floor-generation.md",
+    "research_and_measurements": "docs/design/09-floor-generation-research.md",
+    "module_doc_and_round_status": "docs/floorgen.md",
+    "generator_description": "docs/dungeon.md",
+    "tests": "docs/testing.md",
+    "earlier_handovers": "docs/handover/floorgen-r0-handover.json, floorgen-r1-handover.json"
+  }
+}
