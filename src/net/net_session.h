@@ -39,7 +39,8 @@ typedef struct {
 
 bool NetSession_CanHost(void);                   // this platform has UDP (a browser does not)
 // Open a game for others to join, and join it as its first player. False (state FAILED, error filled) when it cannot be done.
-bool NetSession_Host(NetSession *s, int transport, const char *lobbyName, const char *character, uint32_t floorSeed, double nowMs);
+bool NetSession_Host(NetSession *s, int transport, const char *lobbyName, const char *character, uint32_t floorSeed, double nowMs);   // in the first game mode (TEAM)
+bool NetSession_HostMode(NetSession *s, int transport, const char *lobbyName, const char *character, uint32_t floorSeed, int mode, double nowMs);   // in the game mode `mode` (an index into net_modes.h's table)
 // Join the game at address:port. Returns at once with state CONNECTING; the answer shows in later updates (PLAYING, or FAILED with a reason).
 bool NetSession_Join(NetSession *s, int transport, const char *address, uint16_t port, const char *name, const char *character, double nowMs);
 // Who gives the player's command for each tick: NetPlay_CmdFn with a NetPlay walks (net_play.h). Not set (the default after Host and Join), the

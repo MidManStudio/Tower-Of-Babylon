@@ -12,6 +12,7 @@ void VitalsConfig_Defaults(VitalsConfig *c)
     c->maxHealth = 100.0f; c->maxExtra = 50.0f; c->startExtra = 0.0f;
     c->regenDelay = 6.0f; c->regenRate = 12.0f;
     c->bleedSecs = 30.0f; c->reviveSecs = 3.0f; c->reviveHealth = 0.35f; c->reviveRange = 2.0f;
+    c->bodyRadius = 0.30f; c->bodyHeight = 0.80f;
 }
 const VitalsConfig *VitalsConfig_Get(void)
 {
@@ -41,6 +42,13 @@ bool NetVitals_Damage(NetVitals *v, const VitalsConfig *c, float amount)
     v->extra -= soak; amount -= soak;                        // the extra health takes it first
     v->hp -= amount;
     if (v->hp <= 0.0f) { v->hp = 0.0f; v->status = NETV_DOWNED; v->bleed = c->bleedSecs; v->heal = 0.0f; }
+    return true;
+}
+
+bool NetVitals_Kill(NetVitals *v)
+{
+    if (v->status == NETV_AUDIENCE) return false;
+    v->hp = 0.0f; v->status = NETV_AUDIENCE; v->bleed = 0.0f; v->heal = 0.0f;
     return true;
 }
 

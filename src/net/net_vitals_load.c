@@ -39,6 +39,8 @@ bool VitalsConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
     c.reviveSecs   = F(&r, "revive_secs", 0.1f, 60.0f);
     c.reviveHealth = F(&r, "revive_health", 0.01f, 1.0f);
     c.reviveRange  = F(&r, "revive_range", 0.5f, 10.0f);
+    c.bodyRadius   = F(&r, "body_radius", 0.05f, 2.0f);
+    c.bodyHeight   = F(&r, "body_height", 0.2f, 5.0f);
     if (!r.ok) return false;
     if (c.startExtra > c.maxExtra) {
         if (err && errCap > 0) snprintf(err, (size_t)errCap, "vitals.start_extra %g is more than vitals.max_extra %g", (double)c.startExtra, (double)c.maxExtra);

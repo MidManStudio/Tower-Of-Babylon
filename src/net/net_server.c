@@ -11,6 +11,7 @@
 #include "../enemies/enemy_plan.h"
 #include "../gvex/gvex_world.h"
 #include "net_gear.h"
+#include "net_modes.h"
 #include "net_shoot.h"
 #include "net_shot.h"
 #include "../weapons/gunfire.h"
@@ -19,6 +20,7 @@
 typedef char NetGearIdMatchesWeapons[(WEAPON_COUNT - 1 == NET_GEAR_MAX_ID) ? 1 : -1];
 typedef char NetAmmoMaxMatchesWeapons[(AMMO_MAX == NET_AMMO_MAX) ? 1 : -1];
 typedef char NetRemoteWeaponFits[(WEAPON_COUNT - 1 <= NET_GEAR_MAX_ID && NET_GEAR_MAX_ID <= 7) ? 1 : -1];     // the weapon id is three bits of a remote's flags
+typedef char NetTeamsMatchPlayers[(NET_TEAMS_MAX == NET_MAX_PLAYERS && NET_MODE_MAX <= 8) ? 1 : -1];     // a team table has a place for every possible player (net_modes.h)
 typedef char NetItemKindMatchesPickups[((int)PICKUP_STIM == NET_ITEM_KIND_MAX) ? 1 : -1];
 #include "../platform/platform.h"
 #include "net_driver.h"
@@ -140,6 +142,17 @@ int NetServer_MeleeTargets(const NetServer *s, uint8_t viewLag, Vector3 eye, flo
 #endif
 }
 
+void NetServer_SetMode(NetServer *s, int mode) { s->mode = (uint8_t)((mode >= 0 && mode < NetModes_Count()) ? mode : 0); }
+
+bool NetServer_CanHurt(const NetServer *s, int a, int b)
+{
+    if (a < 0 || a >= NET_MAX_PLAYERS || b < 0 || b >= NET_MAX_PLAYERS) return false;
+    const NetServerClient *x = &s->c[a], *y = &s->c[b];
+    if (!x->used || !x->welcomed || !x->started || !y->used || !y->welcomed || !y->started) return false;
+    if (y->vit.status == NETV_AUDIENCE) return false;                              // already out
+    return NetMode_CanHurt(x->team, y->team, a, b);
+}
+
 int NetServer_PlayerCount(const NetServer *s) { int n = 0; for (int i = 0; i < NET_MAX_PLAYERS; ++i) if (s->c[i].used && s->c[i].welcomed) ++n; return n; }
 
 int NetServer_AddClient(NetServer *s, NetTransport tp, double nowMs)
@@ -178,6 +191,12 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     memset(cl->bag, 0, sizeof cl->bag);                                                // and no rounds in the bag
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->cheat = 0;
+    {
+        uint8_t teamOf[NET_MAX_PLAYERS]; bool present[NET_MAX_PLAYERS];
+        for (int i = 0; i < NET_MAX_PLAYERS; ++i) { teamOf[i] = s->c[i].team; present[i] = s->c[i].used && s->c[i].welcomed; }
+        cl->team = (uint8_t)NetMode_Assign(NetModes_Get(s->mode), teamOf, present, cl->id);          // dealt to a team the moment they are welcomed
+        cl->outT = 0.0f;
+    }
     cl->welcomed = true;
     NetMsg m; memset(&m, 0, sizeof m);
     m.kind = NET_MSG_WELCOME;
@@ -185,6 +204,7 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     m.u.welcome.floorSeed = s->floorSeed; m.u.welcome.floorNumber = s->floorNumber; m.u.welcome.serverTick = s->tick;
     m.u.welcome.spawnX = s->map.startX; m.u.welcome.spawnZ = s->map.startZ;
     m.u.welcome.cheats = s->cheats ? 1 : 0;
+    m.u.welcome.mode = s->mode; m.u.welcome.team = cl->team;
     Send(&cl->tp, &m, true);
 }
 
@@ -362,16 +382,69 @@ int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *o
     return n;
 }
 
+// The ids of the other players in a shot's list of bodies (and in what it hit): above any creature's (a creature's id is its spawn index, a few hundred at the most).
+#define NET_PVP_ID_BASE 0xFF00u
+
+// What a blow or a shot of player `by` did to player `victim` (who NetServer_CanHurt said it can reach): the extra health takes it first, then the health; a player at 0
+// health is downed, or out at once in a mode with no downed state (net_modes.h); one hit while downed is out. A god-mode victim takes nothing. A victim who was standing is
+// shoved away from the attacker, as a creature's blow shoves them (`knockback` is the weapon's, with the fists' 0.4 as one blow of PLAYER_KNOCKBACK_SPEED).
+// Returns 0 when it did nothing, 1 when it hurt, 2 when it put the victim out (downed or out).
+static int HurtPlayer(NetServer *s, NetServerClient *by, int victim, float amount, float knockback)
+{
+    NetServerClient *v = &s->c[victim];
+    if (v->cheat & NET_CHEAT_GOD) return 0;
+    const NetVitalStatus before = (NetVitalStatus)v->vit.status;
+    if (!NetVitals_Damage(&v->vit, VitalsConfig_Get(), amount)) return 0;
+    if (!NetModes_Get(s->mode)->downed && v->vit.status == NETV_DOWNED) NetVitals_Kill(&v->vit);
+    if (before == NETV_ALIVE) {
+        const float dx = v->player.position.x - by->player.position.x, dz = v->player.position.z - by->player.position.z, len = sqrtf(dx * dx + dz * dz);
+        float k = knockback / 0.4f; if (k > 1.5f) k = 1.5f; if (k < 0.0f) k = 0.0f;
+        if (len > 0.01f && k > 0.0f) v->player.knock = (Vector3){ dx / len * PLAYER_KNOCKBACK_SPEED * k, 0.0f, dz / len * PLAYER_KNOCKBACK_SPEED * k };
+    }
+    ++by->pvpHits;
+    if (v->vit.status != NETV_ALIVE) { ++by->pvpKills; return 2; }
+    return 1;
+}
+
+// The other players a shot of `shooter` can reach, as bodies: each where the shooter's screen had them (rewound by `viewLag`, as the creatures are; where they are now when that
+// tick is not kept), a cylinder of vitals.mdix's body_radius and body_height standing on the floor. Teammates and players who are out are not in it: a shot goes through them.
+int NetServer_PlayerTargets(const NetServer *s, int shooter, uint8_t viewLag, NetShootTarget *out)
+{
+    const VitalsConfig *vc = VitalsConfig_Get();
+    int n = 0;
+    for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
+        if (!NetServer_CanHurt(s, shooter, j)) continue;
+        Vector3 pos = s->c[j].player.position; float yaw;
+        NetServer_RewoundPose(s, viewLag, j, &pos, &yaw);
+        out[n++] = (NetShootTarget){ (uint16_t)(NET_PVP_ID_BASE + (unsigned)j), pos, vc->bodyRadius, vc->bodyHeight };
+    }
+    return n;
+}
+
+int NetServer_MeleePlayers(const NetServer *s, int attacker, uint8_t viewLag, Vector3 eye, float yaw, const WeaponDef *def, uint8_t *slots, int max)
+{
+    const VitalsConfig *vc = VitalsConfig_Get();
+    const float fx = sinf(yaw), fz = cosf(yaw);
+    int n = 0;
+    for (int j = 0; j < NET_MAX_PLAYERS && n < max; ++j) {
+        if (!NetServer_CanHurt(s, attacker, j)) continue;
+        Vector3 pos = s->c[j].player.position; float py;
+        NetServer_RewoundPose(s, viewLag, j, &pos, &py);
+        if (EnemyMelee_Reaches(eye, fx, fz, def->reach, def->arcDeg, pos, vc->bodyRadius, vc->bodyHeight)) slots[n++] = (uint8_t)j;
+    }
+    return n;
+}
+
 // A gun's shot (slice S3c, docs/net_shots.md): the shot is planned from the player's eye and aim exactly as the single-player game plans it (Gunfire_Plan, from a seed
 // that both ends could work out: who, at which tick), and every pellet is a ray judged against the creatures where the shooter's screen showed them (NetMonHistory,
 // rewound by the command's viewLag, as a punch is), the first body before a wall. Each body hit takes the damage of its pellets after the distance falloff.
 // A player at the eye height of a standing one (height * 0.4); the lean and the aim-down-sights offsets of the screen are not known here (the shot still goes to the
-// crosshair's point, only its start differs by centimetres). Returns the bodies hit.
+// crosshair's point, only its start differs by centimetres). The other players are bodies in the same list (NetServer_PlayerTargets), so the nearest body wins whether it is a creature or a player. Returns the bodies hit.
 static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const WeaponDef *def, float spreadDeg, int *killed)
 {
     *killed = 0;
     const ProjectileConfig *pcfg = ProjectileConfig_Get(def->projectile);
-    if (!s->gvex || !pcfg) return 0;
+    if (!pcfg) return 0;
     const float yaw = cl->player.yaw, pitch = cl->player.pitch;
     Camera3D cam; memset(&cam, 0, sizeof cam);
     cam.position = (Vector3){ cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
@@ -387,15 +460,27 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         NetFx_SetOrigin(f, plan.origin.x, plan.origin.y, plan.origin.z);
         for (int i = 0; i < f->n; ++i) { NetFx_SetDir(f, i, plan.dir[i].x, plan.dir[i].y, plan.dir[i].z); f->sp[i] = NetShoot_SpeedByte(pcfg, plan.speed[i]); }
     }
-    NetShootTarget targets[GVEX_MAX_CREATURES];
+    NetShootTarget targets[GVEX_MAX_CREATURES + NET_MAX_PLAYERS];
     const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
-    NetShootHit hits[GVEX_MAX_CREATURES];
-    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n, hits, GVEX_MAX_CREATURES);
+    const int np = NetServer_PlayerTargets(s, cl->id, cmd->viewLag, targets + n);                                       // the creatures and the other players are judged together: the nearest body wins
+    NetShootHit hits[GVEX_MAX_CREATURES + NET_MAX_PLAYERS];
+    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n + np, hits, GVEX_MAX_CREATURES + NET_MAX_PLAYERS);
+    int landed = 0;
     for (int i = 0; i < nh; ++i) {
+        if (hits[i].id >= NET_PVP_ID_BASE) {
+            const int victim = (int)(hits[i].id - NET_PVP_ID_BASE);
+            if (victim >= NET_MAX_PLAYERS) continue;
+            const int r = HurtPlayer(s, cl, victim, hits[i].damage, def->knockback);
+            if (r > 0) ++landed;
+            if (r == 2) *killed += 1;
+            continue;
+        }
+        if (!s->gvex) continue;
+        ++landed;
         if (GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage)) { *killed += 1; continue; }              // (a creature at 0 health is gone)
         GvexWorld_Knock(s->gvex, hits[i].id, cl->player.position.x, cl->player.position.z, def->knockback);    // a small push away from the shooter, once per body per shot (weapons.mdix)
     }
-    return nh;
+    return landed;
 }
 #else
 int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max) { (void)s; (void)viewLag; (void)out; (void)max; return 0; }
@@ -434,14 +519,23 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 #endif
     } else if (cl->gunNoiseT > 0.0f) cl->gunNoiseT -= NET_TICK_SECS;
 #if TOWER_GVEX
-    if (!ev.impact || !ev.def || !s->gvex) return;
+    if (!ev.impact || !ev.def) return;
     const Vector3 eye = { cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
     uint16_t ids[NET_MAX_MONSTERS];
-    const int n = NetServer_MeleeTargets(s, cmd->viewLag, eye, cl->player.yaw, ev.def, ids, NET_MAX_MONSTERS);
-    int killed = 0;
-    for (int i = 0; i < n; ++i) {
+    const int nc = s->gvex ? NetServer_MeleeTargets(s, cmd->viewLag, eye, cl->player.yaw, ev.def, ids, NET_MAX_MONSTERS) : 0;
+    int n = nc, killed = 0;
+    for (int i = 0; i < nc; ++i) {
         if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) { ++killed; continue; }          // killed: gone
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
+    }
+    {   // and the other players it reaches (not a teammate, not one who is out)
+        uint8_t slots[NET_MAX_PLAYERS];
+        const int np = NetServer_MeleePlayers(s, cl->id, cmd->viewLag, eye, cl->player.yaw, ev.def, slots, NET_MAX_PLAYERS);
+        for (int i = 0; i < np; ++i) {
+            const int r = HurtPlayer(s, cl, slots[i], ev.def->damage, ev.def->knockback);
+            if (r > 0) ++n;
+            if (r == 2) ++killed;
+        }
     }
     if (n > 0) { ++cl->hitSeq; if (killed > 0) ++cl->killSeq; }                                  // the hit marker
     if (n > 0) NetGear_Blows(&cl->arsenal, ev.def->id, 1);                             // a swing that lands wears a melee weapon, and it breaks (single play's rule)
@@ -450,24 +544,44 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 #endif
 }
 
-// Health comes back, the downed bleed, and a teammate heals: a downed player is being healed while another player who is standing, within the revive range
-// (and a step's height), holds USE. (There are no teams yet: everyone in a session is on the one.)
+// A player who is out comes back where the mode says (net_modes.h respawnSecs): at the start, at full health, with nothing but their fists, as a player who has just
+// joined. The team stays.
+static void Respawn(NetServer *s, NetServerClient *cl)
+{
+    NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
+    Arsenal_Init(&cl->arsenal);
+    NetVitals_Init(&cl->vit, VitalsConfig_Get());
+    memset(cl->bag, 0, sizeof cl->bag);
+    cl->gunNoiseT = cl->gunNoiseM = 0.0f;
+    cl->outT = 0.0f;
+}
+
+// Health comes back, the downed bleed, and a teammate heals: a downed player is being healed while another player of THEIR TEAM who is standing, within the revive range
+// (and a step's height), holds USE. In a mode with no downed state a player at 0 health (a creature's blow can do it) is out at once; in one with a respawn, a player
+// who has been out long enough comes back.
 static void TickVitals(NetServer *s)
 {
     const VitalsConfig *vc = VitalsConfig_Get();
+    const NetMode *mode = NetModes_Get(s->mode);
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
         NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed || !cl->started) continue;
+        if (!mode->downed && cl->vit.status == NETV_DOWNED) NetVitals_Kill(&cl->vit);
         bool healed = false;
         if (cl->vit.status == NETV_DOWNED) {
             for (int j = 0; j < NET_MAX_PLAYERS && !healed; ++j) {
                 const NetServerClient *o = &s->c[j];
-                if (j == i || !o->used || !o->welcomed || !o->started || o->vit.status != NETV_ALIVE || !(o->buttons & NET_BTN_USEHELD)) continue;
+                if (j == i || !o->used || !o->welcomed || !o->started || o->team != cl->team || o->vit.status != NETV_ALIVE || !(o->buttons & NET_BTN_USEHELD)) continue;
                 const float dx = o->player.position.x - cl->player.position.x, dz = o->player.position.z - cl->player.position.z, dy = o->player.position.y - cl->player.position.y;
                 healed = dx * dx + dz * dz <= vc->reviveRange * vc->reviveRange && fabsf(dy) <= 1.5f;
             }
         }
         NetVitals_Tick(&cl->vit, vc, NET_TICK_SECS, healed);
+        if (!mode->downed && cl->vit.status == NETV_DOWNED) NetVitals_Kill(&cl->vit);
+        if (cl->vit.status == NETV_AUDIENCE && mode->respawnSecs > 0.0f) {
+            cl->outT += NET_TICK_SECS;
+            if (cl->outT >= mode->respawnSecs) Respawn(s, cl);
+        } else cl->outT = 0.0f;
     }
 }
 
@@ -526,6 +640,13 @@ void NetServer_Tick(NetServer *s, double nowMs)
             NetOwnerState *o = &m.u.snap.owner;
             o->hp = NetVitals_Hp255(&cl->vit, vc); o->extra = NetVitals_Extra255(&cl->vit, vc); o->status = cl->vit.status;
             o->bleed = NetVitals_Bleed255(&cl->vit, vc); o->heal = NetVitals_Heal255(&cl->vit, vc);
+            {   // out in a mode where a player comes back: the share of the time that is left (the bleed byte is not used by anyone who is out)
+                const NetMode *md = NetModes_Get(s->mode);
+                if (cl->vit.status == NETV_AUDIENCE) {
+                    const float left = md->respawnSecs > 0.0f ? (md->respawnSecs - cl->outT) / md->respawnSecs : 0.0f;       // a mode with no respawn: no wait to show
+                    o->bleed = left <= 0.0f ? 0 : (left >= 1.0f ? 255 : (uint8_t)lroundf(left * 255.0f));
+                }
+            }
             NetGear_Wire(&cl->arsenal, o);
             {
                 const WeaponDef *hd = Weapon_Def(cl->arsenal.current);
@@ -545,6 +666,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             else if (s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;
             r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
             r->act = NetServer_Act(&s->c[j].arsenal);                                                // and what their hands are doing
+            r->team = s->c[j].team;                                                                  // and whose side they are on
         }
 #if TOWER_GVEX
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);

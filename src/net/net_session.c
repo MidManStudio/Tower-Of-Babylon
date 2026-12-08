@@ -53,11 +53,16 @@ static bool Connect(NetSession *s, int transport, const char *address, uint16_t 
 
 bool NetSession_Host(NetSession *s, int transport, const char *lobbyName, const char *character, uint32_t floorSeed, double nowMs)
 {
+    return NetSession_HostMode(s, transport, lobbyName, character, floorSeed, 0, nowMs);
+}
+
+bool NetSession_HostMode(NetSession *s, int transport, const char *lobbyName, const char *character, uint32_t floorSeed, int mode, double nowMs)
+{
     Begin(s, true, lobbyName, nowMs);
     if (NetSession_CanHost() && !NetDriver_Available()) { Fail(s, "THIS BUILD HAS NO MULTIPLAYER LIBRARY"); return false; }
     NetHostConfig cfg;
     NetHostConfig_Default(&cfg);
-    cfg.transport = transport; cfg.seed = floorSeed; cfg.name = lobbyName;
+    cfg.transport = transport; cfg.seed = floorSeed; cfg.name = lobbyName; cfg.mode = mode;
     cfg.cheats = TOWER_CHEATS != 0;                                                     // a game hosted from a phone while it is being tested allows the cheat panel (platform.h)
     if (!NetHost_Open(&s->host, &cfg, nowMs)) { Fail(s, NetSession_CanHost() ? "COULD NOT OPEN A PORT TO HOST ON" : "A BROWSER CANNOT HOST"); return false; }
     if (!Connect(s, transport, "127.0.0.1", s->host.port, character, nowMs)) { NetHost_Close(&s->host, 0); return false; }

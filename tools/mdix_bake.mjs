@@ -75,6 +75,7 @@ const SWARM_FIELDS = {
 const VITALS_FIELDS = {
   max_health: ["float"], max_extra: ["float"], start_extra: ["float"], regen_delay: ["float"], regen_rate: ["float"],
   bleed_secs: ["float"], revive_secs: ["float"], revive_health: ["float"], revive_range: ["float"],
+  body_radius: ["float"], body_height: ["float"],
 };
 
 // The rows of items.mdix, in the order of ItemId from ITEM_PIPE on (src/inventory/item_types.h): the ids are what the file is checked against.
@@ -82,6 +83,7 @@ const ITEM_IDS = ["pipe", "pistol", "pistol_ammo", "medkit", "shotgun", "rifle",
 const ITEM_FIELDS = {
   id: ["string"], name: ["string"], desc: ["string"], stack_max: ["int"], heal: ["float"], effect_secs: ["float"], stamina_rate: ["float"],
 };
+const MODE_FIELDS = { id: ["string"], name: ["string"], teams: ["int"], downed: ["int"], respawn_secs: ["float"] };
 const ITEM_DESC_TOKENS = ["{heal}", "{secs}", "{stack}"];      // what a description may have written out of the row's own numbers (item_types.c)
 
 const CHARACTER_FIELDS = Object.fromEntries(["id", "name", "call", "role", "overview", "backstory", "passive", "activatable", "special"].map((k) => [k, ["string"]]));
@@ -101,6 +103,7 @@ const FILES = [
   { file: "swarm.mdix", array: "swarm", symbol: "g_bakedSwarm", shape: "object" },
   { file: "vitals.mdix", array: "vitals", symbol: "g_bakedVitals", shape: "object" },
   { file: "items.mdix", array: "items", symbol: "g_bakedItems", shape: "array" },
+  { file: "modes.mdix", array: "modes", symbol: "g_bakedModes", shape: "array" },
 ];
 
 // ---- helpers -----------------------------------------------------------------------------------------------
@@ -253,6 +256,25 @@ if (dbs.swarm) {
 if (dbs.vitals) {
   // The ranges are checked by the C loader (src/net/net_vitals_load.c), which tests/vitals_headless.c runs on this very table.
   checkFields(dbs.vitals, "vitals", VITALS_FIELDS);
+}
+
+if (dbs.modes) {
+  // The fields and their types, the ids being plain and not repeated; the ranges are checked by the C loader (src/net/net_modes_load.c), which
+  // tests/modes_headless.c runs on this very table.
+  const d = dbs.modes;
+  const n = d.getArrayLength("modes");
+  if (n < 1 || n > 4) bad(`modes: ${n} rows, a game has 1 to 4 modes`);
+  const seen = new Set();
+  for (let i = 0; i < n; ++i) {
+    const p = `modes[${i}]`;
+    checkFields(d, p, MODE_FIELDS);
+    if (d.exists(`${p}.id`) && d.getValueType(`${p}.id`) === "string") {
+      const id = d.getString(`${p}.id`);
+      if (!/^[a-z][a-z0-9_]*$/.test(id)) bad(`${p}.id: "${id}" must be lower case letters, digits and _, starting with a letter`);
+      if (seen.has(id)) bad(`${p}.id: "${id}" is the id of an earlier mode`);
+      seen.add(id);
+    }
+  }
 }
 
 if (dbs.items) {

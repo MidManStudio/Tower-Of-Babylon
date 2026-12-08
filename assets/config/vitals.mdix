@@ -19,6 +19,8 @@
   //   revive_secs     a teammate within revive_range who holds USE this long brings a downed player back up (it counts down while nobody is healing them)
   //   revive_health   the share of max_health a revived player comes back with
   //   revive_range    metres from the downed player a healer must be
+  //   body_radius     how wide a player is to the shot or the blow of another player: a cylinder standing on the floor, in metres
+  //   body_height     and how tall (the figure the others see is about 0.75 m, so a little more than that)
   vitals:
     max_health    = 100.0f,
     max_extra     = 50.0f,
@@ -28,5 +30,7 @@
     bleed_secs    = 30.0f,
     revive_secs   = 3.0f,
     revive_health = 0.35f,
-    revive_range  = 2.0f
+    revive_range  = 2.0f,
+    body_radius   = 0.30f,
+    body_height   = 0.80f
 )

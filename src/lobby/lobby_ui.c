@@ -10,6 +10,7 @@
 
 #include "../characters/character_select.h"     // CharSelect_Wrap: the same word wrap
 #include "../characters/characters.h"
+#include "../net/net_modes.h"
 
 static const Color COL_BG      = { 10, 8, 12, 255 };
 static const Color COL_ACCENT  = { 230, 170, 60, 255 };
@@ -112,8 +113,12 @@ static void DrawHome(const Lobby *l, bool showKeys)
     // What the player can do.
     DrawButton(Lobby_Button(LB_PLAY), "PLAY SOLO", 26, Lobby_Enabled(l, LB_PLAY) ? NULL : "CHOOSE A CHARACTER FIRST", COL_GREEN, Lobby_Enabled(l, LB_PLAY), showKeys && l->focus == LB_PLAY);
     DrawButton(Lobby_Button(LB_FIND), "FIND GAMES", 26, "ON THIS NETWORK", COL_FILL, Lobby_Enabled(l, LB_FIND), showKeys && l->focus == LB_FIND);
-    const char *hostSub = !l->canHost ? "NEEDS THE APP, NOT A BROWSER" : (Lobby_Enabled(l, LB_HOST) ? "OTHERS ON THIS NETWORK CAN JOIN" : "CHOOSE A CHARACTER FIRST");
-    DrawButton(Lobby_Button(LB_HOST), "HOST A GAME", 26, hostSub, COL_FILL, Lobby_Enabled(l, LB_HOST), showKeys && l->focus == LB_HOST);
+    const char *hostSub = !l->canHost ? "NEEDS THE APP" : (Lobby_Enabled(l, LB_HOST) ? "ON THIS NETWORK" : "CHOOSE A CHARACTER");
+    DrawButton(Lobby_Button(LB_HOST), "HOST", 26, hostSub, COL_FILL, Lobby_Enabled(l, LB_HOST), showKeys && l->focus == LB_HOST);
+    {   // the game mode the host opens: tap to change it (docs/modes.md)
+        const char *mn = NetModes_Get(l->mode)->name;
+        DrawButton(Lobby_Button(LB_MODE), mn, 14, "TAP TO CHANGE", COL_FILL, Lobby_Enabled(l, LB_MODE), showKeys && l->focus == LB_MODE);
+    }
 
     const UiRect s = Lobby_StatusBox();
     if (l->notice[0]) {

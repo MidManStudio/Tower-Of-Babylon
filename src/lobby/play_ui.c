@@ -14,6 +14,7 @@
 #include "../hud/cheat_panel.h"
 #include "../hud/hud.h"
 #include "../input/input.h"
+#include "../net/net_modes.h"
 #include "../net/net_vitals.h"
 #include "../weapons/pickups.h"
 #include "../weapons/weapons.h"
@@ -242,7 +243,8 @@ void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs)
         if (d.x * d.x + d.y * d.y + d.z * d.z > 30.0f * 30.0f) continue;     // too far to read
         const Vector2 at = GetWorldToScreen(head, *cam);
         const char *tag = TextFormat("P%d", id + 1);
-        DrawText(tag, (int)at.x - MeasureText(tag, 14) / 2, (int)at.y - 8, 14, PlayUI_PlayerColor(id));
+        const bool friendly = NetClient_IsFriend(c, (uint8_t)id);                                   // on this player's team: green; anyone else is a foe: red (docs/modes.md)
+        DrawText(tag, (int)at.x - MeasureText(tag, 14) / 2, (int)at.y - 8, 14, friendly ? (Color){ 120, 255, 140, 255 } : (Color){ 255, 90, 80, 255 });
     }
     // A creature that has been hurt shows its health over its head, so a blow or a shot that did something can be seen to have (docs/net_shots.md): a bar and the percentage.
     // Not through a wall, not behind the view, and only inside 30 m; a creature at full health shows nothing.
@@ -320,7 +322,8 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         }
     } else if (vt->status == NETV_AUDIENCE) {
         DrawRectangle(0, 0, 800, 40, Fade(BLACK, 0.55f));
-        const char *t = "YOU ARE OUT OF THE MATCH: WATCHING YOUR TEAM";
+        const NetMode *mode = NetModes_Get(c->mode);
+        const char *t = mode->respawnSecs > 0.0f ? TextFormat("YOU WERE KILLED: BACK IN %d", (int)ceilf(NetClient_RespawnLeft(c) * mode->respawnSecs)) : "YOU ARE OUT OF THE MATCH: WATCHING YOUR TEAM";
         const char *t2 = "TAP FIRE TO WATCH SOMEONE ELSE";
         DrawText(t, 400 - MeasureText(t, 16) / 2, 6, 16, Fade(WHITE, 0.9f));
         DrawText(t2, 400 - MeasureText(t2, 11) / 2, 25, 11, Fade(WHITE, 0.6f));
@@ -330,6 +333,10 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
             const char *t = TextFormat("HOLD USE TO HEAL P%d", downedId + 1);
             DrawText(t, 400 - MeasureText(t, 18) / 2, 300, 18, Fade(GREEN, 0.5f + 0.4f * sinf((float)GetTime() * 6.0f)));
         }
+    }
+    {   // the game mode, small and out of the way, so two phones can tell which game they are in
+        const char *m = NetModes_Get(c->mode)->name;
+        DrawText(m, 400 - MeasureText(m, 11) / 2, vt->status == NETV_AUDIENCE ? 44 : 4, 11, Fade(WHITE, 0.45f));
     }
     if (vt->status != NETV_AUDIENCE) HudExtra_Draw((float)vt->extra / 255.0f);
     if (vt->status == NETV_ALIVE) {                                                                 // what is in hand, and what could be picked up (docs/items.md)

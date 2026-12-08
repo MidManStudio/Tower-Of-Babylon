@@ -8,7 +8,7 @@ How much a player in a session can take, and how they come back. Slice **S2** of
 - At 0 health a player is **downed**: they crawl, can do nothing else, and bleed out in 30 s. A **teammate** within reach who holds USE for 3 s brings them back with 35% health. A player **killed while downed** (any damage), or who bleeds out, is **out of the match**: the **audience**, watching their team.
 - The creatures go for players on their feet first; a downed player is only attacked when nobody is standing.
 
-Every number is in `assets/config/vitals.mdix` and is a first guess to be tuned on the phones. There are no teams yet: everyone in a session is on the one team (the heal and the audience's view are for "anyone else").
+Every number is in `assets/config/vitals.mdix` and is a first guess to be tuned on the phones. Teams and what a player at 0 health does now depend on the game mode (`modes.md`): in TEAM everyone is on one team (the heal and the audience's view are for the team) and a player at 0 health is downed; in FREE FOR ALL everyone is alone, only a teammate heals (so nobody does), a player at 0 health is out at once and comes back after 5 s with full health and nothing in their hands. `body_radius` and `body_height` are the cylinder another player's shot or blow is judged against.
 
 ## Files
 `assets/config/vitals.mdix`, `src/net/net_vitals.h` and `.c` (the model, the numbers' defaults, the command a downed player may send), `src/net/net_vitals_load.c` (the loader and `Vitals_Register`), `tools/mdix_bake.mjs` and `src/config/config_baked.c` (the baked table `g_bakedVitals`), and the parts in `net_server.c`, `net_client.c`, `net_play.c`, `net_proto.c`, `gvex_world.c`, `play_ui.c`, `hud.c` and `main.c` described below.
@@ -49,7 +49,7 @@ A creature in its attack winds up for `GVEX_ATTACK_WINDUP` (0.45 s) and, if its 
 
 ## Not built (next small slices)
 - **Medkits and anything else that gives extra health:** slice S3b (items as replicated pickups); `NetVitals_GiveExtra` is ready.
-- **Teams:** everyone is one team for the heal and the audience; "players hurt each other but not teammates" needs the teams.
+- **Teams:** done in `modes.md` (a teammate heals, nobody hurts their own team); the audience still watches whoever is alive.
 - **Other players' blows and the creatures' real numbers** (monsters.mdix, S5); a sound for being hit; the downed figure is a placeholder shape.
 - **The audience watching with their teammate's pitch** (it looks level); a chosen target stays until it goes out.
 - **The health row of the single-player stats popup** is unchanged (a debug popup).

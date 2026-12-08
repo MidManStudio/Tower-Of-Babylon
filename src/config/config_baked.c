@@ -1326,9 +1326,11 @@ static const MdixBakedEntry k_swarm[] = {
 };
 const MdixBaked g_bakedSwarm = { "swarm.mdix", 0x3d26a0ffu, k_swarm, (int)(sizeof k_swarm / sizeof k_swarm[0]) };
 
-// vitals.mdix   FNV-1a 0xb6449810
+// vitals.mdix   FNV-1a 0xe03fa44e
 static const MdixBakedEntry k_vitals[] = {
     { "vitals.bleed_secs", 'f', "30" },
+    { "vitals.body_height", 'f', "0.8" },
+    { "vitals.body_radius", 'f', "0.3" },
     { "vitals.max_extra", 'f', "50" },
     { "vitals.max_health", 'f', "100" },
     { "vitals.regen_delay", 'f', "6" },
@@ -1338,7 +1340,7 @@ static const MdixBakedEntry k_vitals[] = {
     { "vitals.revive_secs", 'f', "3" },
     { "vitals.start_extra", 'f', "0" },
 };
-const MdixBaked g_bakedVitals = { "vitals.mdix", 0xb6449810u, k_vitals, (int)(sizeof k_vitals / sizeof k_vitals[0]) };
+const MdixBaked g_bakedVitals = { "vitals.mdix", 0xe03fa44eu, k_vitals, (int)(sizeof k_vitals / sizeof k_vitals[0]) };
 
 // items.mdix   FNV-1a 0x4cb21567
 static const MdixBakedEntry k_items[] = {
@@ -1422,3 +1424,19 @@ static const MdixBakedEntry k_items[] = {
     { "items[]", 'i', "11" },
 };
 const MdixBaked g_bakedItems = { "items.mdix", 0x4cb21567u, k_items, (int)(sizeof k_items / sizeof k_items[0]) };
+
+// modes.mdix   FNV-1a 0x993ffd8c
+static const MdixBakedEntry k_modes[] = {
+    { "modes[0].downed", 'i', "1" },
+    { "modes[0].id", 's', "team" },
+    { "modes[0].name", 's', "TEAM" },
+    { "modes[0].respawn_secs", 'f', "0" },
+    { "modes[0].teams", 'i', "1" },
+    { "modes[1].downed", 'i', "0" },
+    { "modes[1].id", 's', "ffa" },
+    { "modes[1].name", 's', "FREE FOR ALL" },
+    { "modes[1].respawn_secs", 'f', "5" },
+    { "modes[1].teams", 'i', "0" },
+    { "modes[]", 'i', "2" },
+};
+const MdixBaked g_bakedModes = { "modes.mdix", 0x993ffd8cu, k_modes, (int)(sizeof k_modes / sizeof k_modes[0]) };

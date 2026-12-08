@@ -171,6 +171,7 @@ int main(void)
         VitalsConfig d; VitalsConfig_Defaults(&d);
         Check(g->maxHealth == d.maxHealth && g->maxExtra == d.maxExtra && g->startExtra == d.startExtra && g->regenDelay == d.regenDelay && g->regenRate == d.regenRate, "the defaults are the file's health numbers (so a program that has not loaded it plays the same game)");
         Check(g->bleedSecs == d.bleedSecs && g->reviveSecs == d.reviveSecs && g->reviveHealth == d.reviveHealth && g->reviveRange == d.reviveRange, "and its downed and healing numbers");
+        Check(g->bodyRadius == d.bodyRadius && g->bodyHeight == d.bodyHeight && d.bodyRadius == 0.30f && d.bodyHeight == 0.80f, "and the body another player's shot is judged against");
 
         char err[160];
         g_n = g_bakedVitals.count; memcpy(g_e, g_bakedVitals.entries, sizeof(MdixBakedEntry) * (size_t)g_n);
@@ -183,6 +184,18 @@ int main(void)
         e = Find("vitals.revive_health"); keep = e ? e->text : NULL;
         if (e) e->text = "1.5";
         Check(e && !Load(err, sizeof err) && strstr(err, "vitals.revive_health"), "a revive health above 1 is refused");
+        if (e) e->text = keep;
+        e = Find("vitals.body_radius"); keep = e ? e->text : NULL;
+        if (e) e->text = "0.0";
+        Check(e && !Load(err, sizeof err) && strstr(err, "vitals.body_radius"), "a body of no width is refused, naming it");
+        if (e) e->text = "2.5";
+        Check(e && !Load(err, sizeof err) && strstr(err, "vitals.body_radius"), "and one wider than 2 m");
+        if (e) e->text = keep;
+        e = Find("vitals.body_height"); keep = e ? e->text : NULL;
+        if (e) e->text = "0.1";
+        Check(e && !Load(err, sizeof err) && strstr(err, "vitals.body_height"), "a body shorter than 0.2 m is refused");
+        if (e) e->text = "6.0";
+        Check(e && !Load(err, sizeof err) && strstr(err, "vitals.body_height"), "and one taller than 5 m");
         if (e) e->text = keep;
         e = Find("vitals.start_extra"); keep = e ? e->text : NULL;
         if (e) e->text = "80.0";

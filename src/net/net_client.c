@@ -9,6 +9,7 @@
 
 #include "../dungeon/dungeon_generator.h"
 #include "net_driver.h"
+#include "net_modes.h"
 #include "net_vitals.h"
 
 #define TICK_MS (1000.0 / (double)NET_TICK_RATE)
@@ -43,6 +44,7 @@ static void OnWelcome(NetClient *c, const NetWelcome *w, double nowMs)
     if (c->state != NETC_HELLO) return;
     if (w->version != NET_PROTOCOL_VERSION || w->tickRate != NET_TICK_RATE) { c->state = NETC_CLOSED; c->closedReason = NET_DISC_VERSION; return; }
     c->cheats = w->cheats != 0;
+    c->mode = w->mode; c->team = w->team;
     c->id = w->playerId; c->maxPlayers = w->maxPlayers; c->floorSeed = w->floorSeed; c->floorNumber = w->floorNumber;
     GenerateFloorMap(&c->map, w->floorNumber, w->floorSeed);
     NetSim_Spawn(&c->player, w->spawnX, w->spawnZ);
@@ -331,6 +333,19 @@ uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id)
     return 0;
 }
 
+uint8_t NetClient_RemoteTeam(const NetClient *c, uint8_t id)
+{
+    for (int i = 0; i < c->snapCount; ++i) {
+        const NetRemote *r = Find(&c->snaps[i], id);
+        if (r) return r->team;
+    }
+    return 255;
+}
+
+bool NetClient_IsFriend(const NetClient *c, uint8_t id) { return NetClient_RemoteTeam(c, id) == c->team; }
+
+float NetClient_RespawnLeft(const NetClient *c) { return (c->vit.status == NETV_AUDIENCE && NetModes_Get(c->mode)->respawnSecs > 0.0f) ? (float)c->vit.bleed / 255.0f : 0.0f; }
+
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id)
 {
     for (int i = 0; i < c->snapCount; ++i) {                                                // newest first
@@ -345,7 +360,7 @@ bool NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint
     const Vector3 me = NetClient_ViewPos(c);
     float best = range * range; bool found = false;
     for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
-        if (j == c->id || !(NetClient_RemoteFlags(c, (uint8_t)j) & NET_REM_DOWNED)) continue;
+        if (j == c->id || !(NetClient_RemoteFlags(c, (uint8_t)j) & NET_REM_DOWNED) || !NetClient_IsFriend(c, (uint8_t)j)) continue;       // only a teammate is healed (an enemy lies where they are)
         Vector3 pos; float yaw;
         if (!NetClient_RemoteView(c, (uint8_t)j, nowMs, &pos, &yaw)) continue;
         const float dx = pos.x - me.x, dz = pos.z - me.z, d2 = dx * dx + dz * dz;

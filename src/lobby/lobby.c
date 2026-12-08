@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../net/net_modes.h"
+
 bool Lobby_Enabled(const Lobby *l, LobbyButton b)
 {
     switch (b) {
@@ -14,6 +16,7 @@ bool Lobby_Enabled(const Lobby *l, LobbyButton b)
         case LB_PLAY:      return l->rosterCount == 0 || l->hasChoice;    // with no roster at all the game starts without a choice, as it always did
         case LB_FIND:      return true;
         case LB_HOST:      return l->canHost && (l->rosterCount == 0 || l->hasChoice);   // hosts as the chosen character, like PLAY
+        case LB_MODE:      return l->canHost;                                             // the game mode is the host's to choose: on wherever HOST can ever be
         default:           return false;
     }
 }
@@ -80,6 +83,7 @@ static void Activate(Lobby *l, LobbyButton b)
         case LB_CHARACTER: l->want = LOBBY_WANT_CHARACTER; break;
         case LB_PLAY:      l->want = LOBBY_WANT_PLAY; break;
         case LB_HOST:      l->want = LOBBY_WANT_HOST; break;
+        case LB_MODE:      l->mode = (l->mode + 1) % NetModes_Count(); break;                              // the next game mode, round to the first again; nothing is asked of the game
         case LB_FIND:      l->screen = LOBBY_FIND; l->focus = LOBBY_FOCUS_BACK; l->scroll = 0; break;   // the search itself starts in Lobby_Update
         default: break;
     }
@@ -242,7 +246,8 @@ UiRect Lobby_Button(LobbyButton b)
         case LB_CHARACTER: return (UiRect){ 20.0f, 306.0f, 416.0f, 48.0f };
         case LB_PLAY:      return (UiRect){ 464.0f, 66.0f, 328.0f, 70.0f };
         case LB_FIND:      return (UiRect){ 464.0f, 148.0f, 328.0f, 70.0f };
-        default:           return (UiRect){ 464.0f, 230.0f, 328.0f, 70.0f };       // HOST
+        case LB_HOST:      return (UiRect){ 464.0f, 230.0f, 208.0f, 70.0f };       // HOST, with MODE beside it
+        default:           return (UiRect){ 680.0f, 230.0f, 112.0f, 70.0f };       // MODE
     }
 }
 

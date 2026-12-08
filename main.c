@@ -257,7 +257,7 @@ static void LobbyFrame(void)
             HostedGameName(gameName, sizeof gameName);
             uint32_t seed = (uint32_t)netNow * 2654435761u;
             if (seed == 0) seed = 1;
-            if (NetSession_Host(&g_session, NET_TRANSPORT_UDP, gameName, who, seed, netNow)) { BeginNetPlay(); g_screen = SCREEN_NET; }
+            if (NetSession_HostMode(&g_session, NET_TRANSPORT_UDP, gameName, who, seed, g_lobby.mode, netNow)) { BeginNetPlay(); g_screen = SCREEN_NET; }
             else { Lobby_SetNotice(&g_lobby, g_session.error); NetSession_Leave(&g_session); }
             break;
         }
@@ -738,6 +738,7 @@ int main(void)
     Swarm_Register();                 // and swarm.mdix, the worm swarm
     Vitals_Register();                // and vitals.mdix, how much a player in a session can take and how they come back
     Items_Register();                 // and items.mdix, every item's name, text and numbers
+    Modes_Register();                 // and modes.mdix, the game modes a host can choose between
     GameConfig_Init();                // weapon and projectile numbers: the baked copy now, the .mdix files once the wasm is up
     CharSelect_Init(&g_charSel, Characters_Count());
     Lobby_Init(&g_lobby);                          // the game starts on the lobby

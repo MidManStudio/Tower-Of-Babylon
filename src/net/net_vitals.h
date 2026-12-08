@@ -19,6 +19,7 @@ typedef struct {
     float reviveSecs;                      // how long a teammate holds USE
     float reviveHealth;                    // the share of max health a revived player has
     float reviveRange;                     // metres
+    float bodyRadius, bodyHeight;          // the cylinder another player's shot or blow is judged against (metres, standing on the floor)
 } VitalsConfig;
 
 void VitalsConfig_Defaults(VitalsConfig *c);          // the numbers of vitals.mdix, so a program or test that has not loaded the file runs the same game
@@ -45,6 +46,9 @@ void NetVitals_Init(NetVitals *v, const VitalsConfig *c);       // alive, full h
 // Damage: the extra health takes it first, then the health. At 0 health a standing player is DOWNED (the bleed-out clock starts); any damage to a
 // downed player ends them (AUDIENCE). Nothing for an audience player, for no damage, or a negative one. True when it changed anything.
 bool NetVitals_Damage(NetVitals *v, const VitalsConfig *c, float amount);
+// Out at once, whatever the health: the audience (a mode with no downed state, docs/modes.md, puts a player at 0 health here instead of leaving them downed). True
+// when it changed anything (not for a player who is out already).
+bool NetVitals_Kill(NetVitals *v);
 // A medkit or the like: extra health, up to the cap. Only for a player who is alive. True when it added any.
 bool NetVitals_GiveExtra(NetVitals *v, const VitalsConfig *c, float amount);
 // One step of dt seconds. A standing player's health comes back to full after regenDelay without a hit. A downed player bleeds, and heals while

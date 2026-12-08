@@ -3,7 +3,7 @@
 // a server and up to four clients moving players with the game's own movement, client prediction, reconciliation against the server,
 // the clock lead, interpolation of other players, and what the server does with commands that are late, early, doubled, forged or
 // flooding. No window, no raylib calls, no real network. Run from the project root:
-//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
+//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
 #ifdef NET_HEADLESS_TEST
 
 #include <math.h>
@@ -176,7 +176,7 @@ int main(void)
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
-        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40) };
+        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1) };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
         int roundtrip = 1;
         size_t lens[6];
@@ -195,6 +195,23 @@ int main(void)
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.cheat == (NET_CHEAT_GOD | NET_CHEAT_FAST), "the cheats that are on come back as they went");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.nItem == 2 && back.u.snap.item[0].id == 3 && back.u.snap.item[0].kind == 1 && back.u.snap.item[0].px == 12000 && back.u.snap.item[0].pz == -5000 && back.u.snap.item[1].id == 9 && back.u.snap.item[1].kind == NET_ITEM_KIND_MAX && back.u.snap.item[1].count == 40, "and so do the items on the floor");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
+        }
+        {   // every other player's team is on the wire (protocol 12, docs/modes.md)
+            NetMsg back, a = msgs[4], b = msgs[4]; uint8_t ba[NET_MTU], bb[NET_MTU];
+            const size_t n4 = NetProto_Encode(&msgs[4], buf, sizeof buf);
+            Check(NetProto_Decode(buf, n4, &back) && back.u.snap.remote[0].team == 1 && back.u.snap.remote[1].team == 2 && back.u.snap.remote[2].team == 3, "each other player's team comes back as it went");
+            a.u.snap.remote[0].team = 0; b.u.snap.remote[0].team = 1;
+            const size_t na = NetProto_Encode(&a, ba, sizeof ba), nb = NetProto_Encode(&b, bb, sizeof bb);
+            size_t at = 0; while (at < na && ba[at] == bb[at]) ++at;                                    // the byte that is the first remote's team
+            Check(na == nb && at < na && ba[at] == 0 && bb[at] == 1, "a remote's team is one byte");
+            bb[at] = NET_TEAMS_MAX;
+            Check(!NetProto_Decode(bb, nb, &back), "a remote on a team that does not exist is refused when it arrives");
+            bb[at] = 255;
+            Check(!NetProto_Decode(bb, nb, &back), "and a stranger's 255 for a team");
+            NetMsg bt = msgs[4]; bt.u.snap.remote[1].team = NET_TEAMS_MAX;
+            Check(NetProto_Encode(&bt, ba, sizeof ba) == 0, "and is never written");
+            bb[at] = NET_TEAMS_MAX - 1;
+            Check(NetProto_Decode(bb, nb, &back) && back.u.snap.remote[0].team == NET_TEAMS_MAX - 1, "the last team is fine");
         }
         printf("    (sizes: Hello %zu, Welcome %zu, Disconnect %zu, Input %zu, Snapshot with 3 others %zu, with none %zu bytes)\n", lens[0], lens[1], lens[2], lens[3], lens[4], lens[5]);
         Check(lens[3] < 64 && lens[4] < 200 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
@@ -483,8 +500,26 @@ int main(void)
         NetMsg wm; memset(&wm, 0, sizeof wm); wm.kind = NET_MSG_WELCOME; wm.u.welcome = (NetWelcome){ NET_PROTOCOL_VERSION, 30, 0, 4, 1, 1, 0, 1.0f, 1.0f, 1 };
         uint8_t wb[128]; const size_t wn = NetProto_Encode(&wm, wb, sizeof wb);
         Check(wn > 0 && NetProto_Decode(wb, wn, &back) && back.u.welcome.cheats == 1, "a Welcome that says cheats are allowed says so");
-        wb[wn - 1] = 2;
+        wb[wn - 3] = 2;
         Check(!NetProto_Decode(wb, wn, &back), "a cheats byte that is neither 0 nor 1 is refused");
+        wb[wn - 3] = 1;
+        {   // the game mode and the team (protocol 12, docs/modes.md)
+            Check(NetProto_Decode(wb, wn, &back) && back.u.welcome.mode == 0 && back.u.welcome.team == 0, "a Welcome in the first mode, on the first team, says so");
+            wm.u.welcome.mode = 1; wm.u.welcome.team = 3;
+            const size_t wn2 = NetProto_Encode(&wm, wb, sizeof wb);
+            Check(wn2 == wn && NetProto_Decode(wb, wn2, &back) && back.u.welcome.mode == 1 && back.u.welcome.team == 3, "and one in the last mode, on the last team, says that (the Welcome is the same size either way)");
+            wb[wn - 2] = NET_MODE_MAX;
+            Check(!NetProto_Decode(wb, wn, &back), "a mode byte past the table is refused");
+            wb[wn - 2] = 1; wb[wn - 1] = NET_TEAMS_MAX;
+            Check(!NetProto_Decode(wb, wn, &back), "and a team byte past the last team");
+            wb[wn - 1] = 255;
+            Check(!NetProto_Decode(wb, wn, &back), "and a stranger's 255");
+            wm.u.welcome.mode = NET_MODE_MAX;
+            Check(NetProto_Encode(&wm, wb, sizeof wb) == 0, "and an encoder is asked for no mode that does not exist");
+            wm.u.welcome.mode = 0; wm.u.welcome.team = NET_TEAMS_MAX;
+            Check(NetProto_Encode(&wm, wb, sizeof wb) == 0, "nor a team that does not exist");
+            wm.u.welcome.team = 0;
+        }
     }
 
     printf("\nthe movement step under the cheats\n");

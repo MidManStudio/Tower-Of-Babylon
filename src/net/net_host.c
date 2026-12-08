@@ -46,6 +46,7 @@ bool NetHost_Open(NetHost *h, const NetHostConfig *cfg, double nowMs)
 
     NetServer_Init(&h->server, cfg->seed, cfg->floorNumber);
     h->server.cheats = cfg->cheats;
+    NetServer_SetMode(&h->server, cfg->mode);                                       // before anyone joins: the teams are dealt as players are welcomed
     if (!Listen(h, cfg->port)) {
         if (!(cfg->anyPortIfBusy && cfg->port != 0 && Listen(h, 0))) {
             snprintf(h->error, sizeof h->error, "cannot listen on UDP port %u (is another server using it?)", (unsigned)cfg->port);

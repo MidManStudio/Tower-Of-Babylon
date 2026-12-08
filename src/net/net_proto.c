@@ -3,6 +3,7 @@
 // live in docs/net.md, section "net_proto.h and net_proto.c"
 // ============================================================================
 #include "net_proto.h"
+#include "net_modes.h"
 
 #include <math.h>
 #include <string.h>
@@ -121,6 +122,8 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         NetW_U8(&w, 17); NetW_U8(&w, v->version); NetW_U8(&w, v->tickRate); NetW_U8(&w, v->playerId); NetW_U8(&w, v->maxPlayers);
         NetW_U32(&w, v->floorSeed); NetW_I32(&w, v->floorNumber); NetW_U32(&w, v->serverTick); NetW_F32(&w, v->spawnX); NetW_F32(&w, v->spawnZ);
         NetW_U8(&w, v->cheats);
+        if (v->mode >= NET_MODE_MAX || v->team >= NET_TEAMS_MAX) return 0;
+        NetW_U8(&w, v->mode); NetW_U8(&w, v->team);
         break; }
     case NET_MSG_CHEAT:
         if (m->u.cheat.op < 1 || m->u.cheat.op > NET_CHEAT_OPS) return 0;
@@ -154,7 +157,8 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         NetW_U8(&w, s->nRemote);
         for (int i = 0; i < s->nRemote; ++i) {
             const NetRemote *r = &s->remote[i];
-            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags); NetW_U8(&w, r->act);
+            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags); NetW_U8(&w, r->act); NetW_U8(&w, r->team);
+            if (r->team >= NET_TEAMS_MAX) return 0;
         }
         if (s->nMonster > NET_MAX_MONSTERS) return 0;
         NetW_U8(&w, s->nMonster);
@@ -197,7 +201,8 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         v->version = NetR_U8(&r); v->tickRate = NetR_U8(&r); v->playerId = NetR_U8(&r); v->maxPlayers = NetR_U8(&r);
         v->floorSeed = NetR_U32(&r); v->floorNumber = NetR_I32(&r); v->serverTick = NetR_U32(&r); v->spawnX = NetR_F32(&r); v->spawnZ = NetR_F32(&r);
         v->cheats = NetR_U8(&r);
-        if (v->cheats > 1) return false;
+        v->mode = NetR_U8(&r); v->team = NetR_U8(&r);
+        if (v->cheats > 1 || v->mode >= NET_MODE_MAX || v->team >= NET_TEAMS_MAX) return false;
         if (!isfinite(v->spawnX) || !isfinite(v->spawnZ)) return false;
         if (v->tickRate < 1 || v->maxPlayers < 1 || v->maxPlayers > NET_MAX_PLAYERS || v->playerId >= v->maxPlayers) return false;
         break; }
@@ -240,8 +245,8 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         if (s->nRemote > NET_MAX_PLAYERS - 1) return false;
         for (int i = 0; i < s->nRemote; ++i) {
             NetRemote *m = &s->remote[i];
-            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r); m->act = NetR_U8(&r);
-            if (m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE | (7 << NET_REM_WEAPON_SHIFT))) || NET_REM_WEAPON(m->flags) > NET_GEAR_MAX_ID || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
+            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r); m->act = NetR_U8(&r); m->team = NetR_U8(&r);
+            if (m->team >= NET_TEAMS_MAX || m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE | (7 << NET_REM_WEAPON_SHIFT))) || NET_REM_WEAPON(m->flags) > NET_GEAR_MAX_ID || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
         }
         s->nMonster = NetR_U8(&r);
         if (s->nMonster > NET_MAX_MONSTERS) return false;

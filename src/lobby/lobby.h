@@ -17,7 +17,7 @@
 // compiler. It does not open the character screen, start the game, host or join: it says what it wants (Lobby_TakeWant) and main.c does it.
 
 typedef enum { LOBBY_HOME = 0, LOBBY_FIND, LOBBY_CONNECTING } LobbyScreen;
-typedef enum { LB_CHARACTER = 0, LB_PLAY, LB_FIND, LB_HOST, LB_COUNT } LobbyButton;     // HOME's buttons, in the order the keyboard steps through them
+typedef enum { LB_CHARACTER = 0, LB_PLAY, LB_FIND, LB_HOST, LB_MODE, LB_COUNT } LobbyButton;     // HOME's buttons, in the order the keyboard steps through them (MODE sits beside HOST: it picks the game mode HOST opens)
 typedef enum { LOBBY_WANT_NONE = 0, LOBBY_WANT_CHARACTER, LOBBY_WANT_PLAY, LOBBY_WANT_HOST, LOBBY_WANT_JOIN, LOBBY_WANT_CANCEL } LobbyWant;
 typedef enum { LOBBY_SEARCH_OFF = 0, LOBBY_SEARCHING, LOBBY_SEARCH_UNAVAILABLE, LOBBY_SEARCH_FAILED } LobbySearch;
 
@@ -32,6 +32,7 @@ typedef struct {
     int         rosterCount;         // from the game, every frame (Lobby_SetContext): how many characters there are
     bool        hasChoice;           //   and whether one is chosen
     bool        canHost;             //   and whether this platform can host a game (a browser cannot)
+    int         mode;                // the game mode HOST opens: an index into net_modes.h's table (0, TEAM, to start); MODE steps it round
     LobbyWant   want;                // what the screen asks of the game, until Lobby_TakeWant
     LobbySearch search;
     char        noSearchWhy[LOBBY_WHY_LEN];
@@ -44,7 +45,7 @@ typedef struct {
 
 void Lobby_Init(Lobby *l);
 void Lobby_SetContext(Lobby *l, int rosterCount, bool hasChoice, bool canHost);   // every frame, before the input
-bool Lobby_Enabled(const Lobby *l, LobbyButton b);                   // HOME's buttons; HOST is on when the platform can host and the player has a character (or there is no roster), as PLAY is
+bool Lobby_Enabled(const Lobby *l, LobbyButton b);                   // HOME's buttons; HOST is on when the platform can host and the player has a character (or there is no roster), as PLAY is; MODE is on when the platform can host
 void Lobby_Move(Lobby *l, int dir);                                  // left (-1) or right (+1): the next button that is on, or the next game, wrapping round
 void Lobby_Press(Lobby *l);                                          // the confirm key
 void Lobby_Tap(Lobby *l, float x, float y);                          // a button that is on; on FIND: BACK, the arrows, a game; anywhere else nothing

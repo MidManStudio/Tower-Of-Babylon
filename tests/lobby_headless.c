@@ -2,7 +2,7 @@
 // the search lifecycle against a scripted backend (it starts when FIND opens, stops when it closes, never runs twice), the list of games with its
 // scrolling, the layout, and the real backend over the LAN discovery with a host answering on this machine. No window, no raylib calls. Run from the
 // project root:
-//   cc -O2 -std=c99 -DLOBBY_HEADLESS_TEST -Isrc -Iraylib/src tests/lobby_headless.c src/lobby/lobby.c src/lobby/lobby_net.c src/net/net_discovery.c src/net/net_wire.c src/characters/character_select.c -o lobby_headless
+//   cc -O2 -std=c99 -DLOBBY_HEADLESS_TEST -Isrc -Iraylib/src tests/lobby_headless.c src/lobby/lobby.c src/net/net_modes.c src/lobby/lobby_net.c src/net/net_discovery.c src/net/net_wire.c src/characters/character_select.c -o lobby_headless
 #ifdef LOBBY_HEADLESS_TEST
 #define _DEFAULT_SOURCE
 
@@ -306,7 +306,27 @@ int main(void)
         Lobby_Press(&l);
         Check(Lobby_TakeWant(&l) == LOBBY_WANT_HOST, "ENTER on HOST asks the game to host");
         Lobby_Move(&l, 1);
-        Check(l.focus == LB_CHARACTER, "and one more step wraps to CHARACTER");
+        Check(l.focus == LB_MODE, "and one more step goes to MODE, beside HOST");
+        Lobby_Move(&l, 1);
+        Check(l.focus == LB_CHARACTER, "and the next wraps to CHARACTER");
+        // MODE: the game mode a host opens.
+        HomeCanHost(&l, 4, true);
+        Check(l.mode == 0 && NetModes_Get(l.mode)->teams == 1, "a lobby starts on the first mode (TEAM)");
+        Check(Lobby_Enabled(&l, LB_MODE), "MODE is on where the platform can host");
+        TapRect(&l, Lobby_Button(LB_MODE));
+        Check(l.mode == 1 && l.want == LOBBY_WANT_NONE && l.focus == LB_MODE, "a tap on MODE steps to the next mode and asks nothing of the game");
+        TapRect(&l, Lobby_Button(LB_MODE));
+        Check(l.mode == 0, "and round to the first again after the last");
+        l.focus = LB_MODE; Lobby_Press(&l);
+        Check(l.mode == 1 && Lobby_TakeWant(&l) == LOBBY_WANT_NONE, "ENTER on MODE does the same");
+        TapRect(&l, Lobby_Button(LB_HOST));
+        Check(Lobby_TakeWant(&l) == LOBBY_WANT_HOST && l.mode == 1, "HOST keeps the mode that was chosen (main.c reads it when it hosts)");
+        HomeCanHost(&l, 4, false);
+        Check(Lobby_Enabled(&l, LB_MODE) && !Lobby_Enabled(&l, LB_HOST), "with nobody chosen MODE is still on (a mode can be picked before a character)");
+        Home(&l, 4, true);
+        TapRect(&l, Lobby_Button(LB_MODE));
+        Check(!Lobby_Enabled(&l, LB_MODE) && l.mode == 0, "a platform that cannot host (a browser): MODE is off and a tap on it changes nothing");
+        Check(!Lobby_Enabled(&l, LB_MODE) || l.canHost, "(it is only ever on with HOST's platform)");
 
         HomeCanHost(&l, 4, false);
         TapRect(&l, Lobby_Button(LB_HOST));
@@ -402,21 +422,21 @@ int main(void)
 
     printf("\nlayout\n");
     {
-        const UiRect all[] = { Lobby_CharacterPanel(), Lobby_Button(LB_CHARACTER), Lobby_Button(LB_PLAY), Lobby_Button(LB_FIND), Lobby_Button(LB_HOST),
+        const UiRect all[] = { Lobby_CharacterPanel(), Lobby_Button(LB_CHARACTER), Lobby_Button(LB_PLAY), Lobby_Button(LB_FIND), Lobby_Button(LB_HOST), Lobby_Button(LB_MODE),
                                Lobby_StatusBox(), Lobby_Back(), Lobby_ListPanel(), Lobby_Row(0), Lobby_Row(LOBBY_ROWS - 1), Lobby_ScrollUp(), Lobby_ScrollDown(), Lobby_Join(), Lobby_Cancel() };
         int on = 1;
         for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
             if (all[i].x < 0 || all[i].y < 0 || all[i].x + all[i].w > 800.0f || all[i].y + all[i].h > 450.0f) on = 0;
         Check(on, "every rectangle of both screens is on the 800 by 450 canvas");
 
-        const UiRect home[] = { Lobby_Button(LB_CHARACTER), Lobby_Button(LB_PLAY), Lobby_Button(LB_FIND), Lobby_Button(LB_HOST), Lobby_StatusBox() };
+        const UiRect home[] = { Lobby_Button(LB_CHARACTER), Lobby_Button(LB_PLAY), Lobby_Button(LB_FIND), Lobby_Button(LB_HOST), Lobby_Button(LB_MODE), Lobby_StatusBox() };
         int apart = 1;
-        for (int i = 0; i < 5; ++i) for (int j = i + 1; j < 5; ++j) if (UiRect_Overlaps(home[i], home[j])) apart = 0;
-        Check(apart, "on HOME the four buttons and the status box never overlap");
+        for (int i = 0; i < 6; ++i) for (int j = i + 1; j < 6; ++j) if (UiRect_Overlaps(home[i], home[j])) apart = 0;
+        Check(apart, "on HOME the five buttons and the status box never overlap");
         const UiRect panel = Lobby_CharacterPanel(), cb = Lobby_Button(LB_CHARACTER);
         Check(cb.x >= panel.x && cb.y >= panel.y && cb.x + cb.w <= panel.x + panel.w && cb.y + cb.h <= panel.y + panel.h, "CHARACTER sits inside the character's box");
-        Check(!UiRect_Overlaps(panel, Lobby_Button(LB_PLAY)) && !UiRect_Overlaps(panel, Lobby_Button(LB_FIND)) && !UiRect_Overlaps(panel, Lobby_Button(LB_HOST)) && !UiRect_Overlaps(panel, Lobby_StatusBox()), "and the right-hand column is clear of the box");
-        Check(Lobby_Button(LB_PLAY).h >= 60.0f && Lobby_Button(LB_FIND).h >= 60.0f && Lobby_Button(LB_HOST).h >= 60.0f && cb.h >= 44.0f, "the buttons are big enough for a thumb");
+        Check(!UiRect_Overlaps(panel, Lobby_Button(LB_PLAY)) && !UiRect_Overlaps(panel, Lobby_Button(LB_FIND)) && !UiRect_Overlaps(panel, Lobby_Button(LB_HOST)) && !UiRect_Overlaps(panel, Lobby_Button(LB_MODE)) && !UiRect_Overlaps(panel, Lobby_StatusBox()), "and the right-hand column is clear of the box");
+        Check(Lobby_Button(LB_PLAY).h >= 60.0f && Lobby_Button(LB_FIND).h >= 60.0f && Lobby_Button(LB_HOST).h >= 60.0f && Lobby_Button(LB_MODE).h >= 60.0f && Lobby_Button(LB_MODE).w >= 100.0f && cb.h >= 44.0f, "the buttons are big enough for a thumb");
 
         const UiRect lp = Lobby_ListPanel(), su = Lobby_ScrollUp(), sd = Lobby_ScrollDown(), bk = Lobby_Back();
         int rowsOk = 1;

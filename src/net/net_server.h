@@ -12,6 +12,7 @@
 #include "../dungeon/dungeon_types.h"
 #include "../weapons/weapons.h"
 #include "net_vitals.h"
+#include "net_modes.h"
 #include "net_cheat.h"
 #include "../weapons/pickups.h"
 #include "net_shoot.h"
@@ -34,6 +35,9 @@ typedef struct {
     double      lastHeardMs, connectedMs;
     PlayerController player;
     NetVitals   vit;                 // health, extra health, standing or downed or in the audience (net_vitals.h, docs/vitals.md); the server's alone: the clients are told it in every snapshot
+    uint8_t     team;                // the team the player was dealt to when they joined (net_modes.h): 0 to NET_TEAMS_MAX - 1; in a mode where everyone is alone, their slot
+    float       outT;                // seconds the player has been out (the audience) in a mode where a player comes back (net_modes.h respawnSecs)
+    unsigned    pvpHits, pvpKills;   // blows and shots of this player that hurt another player, and the ones that put one out (for the tests and for tuning)
     uint8_t     cheat;               // the cheats that are on for this player (NET_CHEAT_*): only ever set when the server allows cheats (docs/cheats.md)
     uint16_t    buttons;             // the buttons of the command this tick, after what a downed player may send was taken out of it (NetVitals_Allow): the heal looks at USEHELD
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
@@ -64,6 +68,7 @@ typedef struct {
     int         fxN;
     unsigned    fxSent;            // datagrams of them sent (for the tests)
     NetHistory  hist;                // where everyone was at each of the last ticks (net_history.h)
+    uint8_t     mode;                // the game mode (an index into net_modes.h's table; 0 until NetServer_SetMode): who is on whose team, whether a player is downed or out at once, whether they come back
     bool        cheats;              // this server does the cheat panel's cheats (set by whoever opens it: a game made for testing, or the server program's --cheats); off ignores every request
     unsigned    cheatsRefused;       // requests that came while cheats were off
     PickupPool  items;               // the weapons lying on the floor (docs/items.md): the server's alone; each snapshot lists the nearest few to its player
@@ -78,6 +83,11 @@ void NetServer_Drop(NetServer *s, int slot, uint8_t reason);                    
 void NetServer_Poll(NetServer *s, double nowMs);                                         // reads what has arrived; drops clients that went quiet
 void NetServer_Tick(NetServer *s, double nowMs);                                         // runs one tick for everyone and sends the snapshots
 int  NetServer_PlayerCount(const NetServer *s);
+// Chooses the game mode (docs/modes.md): an index into the modes of net_modes.h (one out of range is mode 0). Call it before anyone joins: the teams are dealt
+// when a player's Hello is answered, and the mode is in their Welcome.
+void NetServer_SetMode(NetServer *s, int mode);
+// Whether player `a` can hurt player `b` now: both in the game, `b` not already out (the audience), and not on the same team. Players hurt each other, never their own team.
+bool NetServer_CanHurt(const NetServer *s, int a, int b);
 // Where player `id` was when a shooter whose command is for the tick being run saw the world `viewLag` ticks before (clamped to NET_REWIND_MAX):
 // the pose a shot is judged against. False if the player was not there. Call it while running that tick's commands (the server's `tick`).
 // Does one cheat of the panel for the player in slot `slot` (docs/cheats.md). False when the server does not allow cheats, the player is not in the game, or the cheat
@@ -93,6 +103,12 @@ int NetServer_MeleeTargets(const NetServer *s, uint8_t viewLag, Vector3 eye, flo
 // to NET_REWIND_MAX; a creature with no frame kept for that tick is where it is now), with the size it is drawn and hit with. Writes up to `max` and returns how
 // many. 0 in a build without TOWER_GVEX. It judges and changes nothing.
 int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *out, int max);
+// The other players a shot of player `shooter` can reach, as bodies (ids NET_PVP_ID_BASE + their slot, in net_server.c), each where the shooter's screen had them (rewound by
+// `viewLag`; where they are now when that tick is not kept): a cylinder of vitals.mdix's body_radius and body_height standing on the floor. Teammates and players who are out are not in
+// it. `out` has room for NET_MAX_PLAYERS. Returns how many.
+int NetServer_PlayerTargets(const NetServer *s, int shooter, uint8_t viewLag, NetShootTarget *out);
+// The slots of the other players a blow of `def` from `eye` along `yaw` by player `attacker` reaches, each where the attacker's screen had them (same rules as above).
+int NetServer_MeleePlayers(const NetServer *s, int attacker, uint8_t viewLag, Vector3 eye, float yaw, const WeaponDef *def, uint8_t *slots, int max);
 // What a player's hands are doing, as the others' screens are told (NetRemote.act): 0 at rest, else which fist and how far along a punch or swing is, or a gun's kick.
 uint8_t NetServer_Act(const Arsenal *a);
 // How far a player can be heard by the creatures now: their steps and breathing, or for a moment after a shot, the shot (the gun's noise_metres / noise_secs).

@@ -72,6 +72,7 @@ typedef struct {
 
     NetClientVitals vit;                       // the newest the server has said (hp 255, standing, until it says otherwise)
     bool            cheats;                    // the server said it allows the cheat panel's cheats (the Welcome); the panel is shown only then (docs/cheats.md)
+    uint8_t         mode, team;                // the game mode (an index into net_modes.h's table) and the team this player was dealt to, as the Welcome said (docs/modes.md)
     uint8_t         hitCount, killCount;       // the owner state's counters of own attacks that hurt a creature and that killed one (NetClient_HitCounts)
     NetFxShot       fxq[16];                   // other players' shots waiting for the screen (NetClient_TakeFx)
     int             fxN;
@@ -97,6 +98,11 @@ Vector3 NetClient_ViewPos(const NetClient *c);
 // The flags (NET_REM_*) of another player in the newest snapshot that has them; 0 for one that is not there. Downed players are drawn lying and can be healed;
 // the audience is not drawn at all.
 uint8_t NetClient_RemoteFlags(const NetClient *c, uint8_t id);
+// The team of another player, as the newest snapshot that has them says; 255 when they are not there. A friend is a player of the client's own team (c->team).
+uint8_t NetClient_RemoteTeam(const NetClient *c, uint8_t id);
+bool    NetClient_IsFriend(const NetClient *c, uint8_t id);          // there, and on the client's own team
+// For a player who is out (the audience) in a mode where they come back: how much of the wait is left, 1 to 0 (the owner state's bleed byte); 0 for anyone else.
+float   NetClient_RespawnLeft(const NetClient *c);
 // The weapon another player holds (a WeaponId; 0: the hands, or nobody there), from the newest snapshot that has them.
 uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id);
 // What another player's hands are doing (NetRemote.act; NET_ACT_LEFT, NET_ACT_PHASE): 0 at rest or when nobody is there.

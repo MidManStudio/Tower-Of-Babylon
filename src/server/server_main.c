@@ -5,7 +5,7 @@
 // The dedicated server: one floor, up to four players, over UDP. Built only on purpose (scripts/build_server.sh defines
 // TOWER_SERVER_MAIN), because mray and the Android build compile every .c file and the game has a main() of its own.
 //   ./tower_server [--port 7777] [--seed 12345] [--floor 1] [--max-seconds 0] [--loss 0] [--quiet]
-//                  [--name tower] [--discovery-port 7778] [--no-discovery] [--transport udp|quic] [--cheats]
+//                  [--name tower] [--discovery-port 7778] [--no-discovery] [--transport udp|quic] [--cheats] [--mode team|ffa]
 // --transport: plain UDP, or mid-net's QUIC (net/net_mid.h; only in a build that linked it, and then the default). --loss applies to plain UDP only.
 // By default it also answers "who is hosting?" on UDP port 7778 (net/net_discovery.h), so players on the same network find it without typing
 // an address, and it prints the addresses it can be reached at.
@@ -40,16 +40,19 @@ static void SleepMs(double ms) { struct timespec ts; ts.tv_sec = 0; ts.tv_nsec =
 int main(int argc, char **argv)
 {
     Vitals_Register();                       // how much a player can take and how they come back (vitals.mdix)
+    Modes_Register();                        // and the game modes (modes.mdix)
     GameConfig_LoadBaked();                  // and the weapon numbers the players' hands use (weapons.mdix), both baked into the build: no file needed on a server
     unsigned port = 7777, seed = 12345, discPort = NET_DISC_PORT;
     const char *lobbyName = "tower";
     int floorNumber = 1, quiet = 0, discovery = 1, useQuic = -1, cheats = 0;
+    const char *modeId = NULL;
     double maxSeconds = 0.0, lossPercent = 0.0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--port") && i + 1 < argc) port = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--floor") && i + 1 < argc) floorNumber = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--cheats")) cheats = 1;
+        else if (!strcmp(argv[i], "--mode") && i + 1 < argc) modeId = argv[++i];
         else if (!strcmp(argv[i], "--max-seconds") && i + 1 < argc) maxSeconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--loss") && i + 1 < argc) lossPercent = atof(argv[++i]);
         else if (!strcmp(argv[i], "--quiet")) quiet = 1;
@@ -57,7 +60,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--discovery-port") && i + 1 < argc) discPort = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-discovery")) discovery = 0;
         else if (!strcmp(argv[i], "--transport") && i + 1 < argc) { ++i; useQuic = !strcmp(argv[i], "quic") ? 1 : !strcmp(argv[i], "udp") ? 0 : -2; }
-        else { fprintf(stderr, "usage: %s [--port N] [--seed N] [--floor N] [--max-seconds N] [--loss PERCENT] [--quiet] [--name TEXT] [--discovery-port N] [--no-discovery] [--transport udp|quic]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--port N] [--seed N] [--floor N] [--max-seconds N] [--loss PERCENT] [--quiet] [--name TEXT] [--discovery-port N] [--no-discovery] [--transport udp|quic] [--cheats] [--mode team|ffa]\n", argv[0]); return 2; }
     }
     if (port > 65535 || discPort > 65535 || floorNumber < 1) { fprintf(stderr, "bad port or floor\n"); return 2; }
     if (useQuic == -2) { fprintf(stderr, "--transport is udp or quic\n"); return 2; }
@@ -73,6 +76,11 @@ int main(int argc, char **argv)
     NetHostConfig cfg;
     NetHostConfig_Default(&cfg);
     cfg.cheats = cheats != 0;
+    if (modeId) {
+        const int mi = NetModes_Find(modeId);
+        if (mi < 0) { fprintf(stderr, "tower_server: --mode %s is not a game mode (the modes of assets/config/modes.mdix: team, ffa)\n", modeId); return 2; }
+        cfg.mode = mi;
+    }
     cfg.seed = seed; cfg.floorNumber = floorNumber; cfg.name = lobbyName; cfg.port = (uint16_t)port; cfg.anyPortIfBusy = false;
     cfg.transport = useQuic ? NET_TRANSPORT_QUIC : NET_TRANSPORT_UDP;
     cfg.discoveryPort = (uint16_t)discPort; cfg.discovery = discovery != 0;

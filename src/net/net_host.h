@@ -27,6 +27,7 @@ typedef struct {
     uint16_t    discoveryPort;       // where "who is hosting?" is answered
     bool        discovery;           // answer it at all
     bool        cheats;              // allow the cheat panel's cheats to everyone in this game (docs/cheats.md); false unless the opener asks
+    int         mode;                // the game mode (an index into net_modes.h's table: 0 is the first mode of modes.mdix, TEAM); an index out of range is mode 0
 } NetHostConfig;
 
 typedef struct {
@@ -44,7 +45,7 @@ typedef struct {
     unsigned     accepted, refused;  // connections given a place; connections turned away (full)
 } NetHost;
 
-void NetHostConfig_Default(NetHostConfig *c);                              // seed 12345, floor 1, "TOWER", plain UDP, port 7777 (or any free one), discovery on
+void NetHostConfig_Default(NetHostConfig *c);                              // seed 12345, floor 1, "TOWER", plain UDP, port 7777 (or any free one), discovery on, mode 0
 bool NetHost_Open(NetHost *h, const NetHostConfig *cfg, double nowMs);     // false: h->error says why (the port is taken, no UDP or QUIC in this build)
 // Once per frame (or as often as the caller likes): takes new connections, reads what arrived, runs the ticks that are due (at most 5, then it
 // gives up catching up), and keeps the announcement's player count right.
