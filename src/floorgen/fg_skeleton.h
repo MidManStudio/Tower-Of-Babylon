@@ -521,14 +521,15 @@ static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g,
         f->startCount = starts;
     }
 
-    // The console: not the stairs' zone, not a start, with at least three portals where there is one; with starts, only a zone that
+    // The console: not the stairs' zone (a boss floor's arena is the stairs' zone and the only one, so it is allowed there), not a start, with at least three portals where there is one; with starts, only a zone that
     // keeps them within the ratio of each other, and the one farthest from the nearest of them; with none, farthest from the arrival.
     {
         int best = -1, bestScore = -1;
         for (int pass = 0; pass < 2 && best < 0; ++pass)
             for (int i = 0; i < f->zoneCount; ++i) {
                 const Zone *q = &f->zones[i];
-                if (q->kind != ZONE_NORMAL || i == zUp || i == zDown || i == safeZone) continue;
+                if (q->kind != ZONE_NORMAL || i == safeZone) continue;
+                if (rec->kind != FLOOR_KIND_BOSS && (i == zUp || i == zDown)) continue;     // on a boss floor the one zone is the stairs' zone too
                 int isStart = 0;
                 for (int s = 0; s < starts; ++s) if (startZone[s] == i) isStart = 1;
                 if (isStart && rec->kind != FLOOR_KIND_BOSS) continue;          // on a boss floor the one zone is both

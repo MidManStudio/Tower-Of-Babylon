@@ -57,6 +57,9 @@ Each file holds its own `main()` inside a macro (`-DNAME_HEADLESS_TEST`) so mray
 | `floorgen_integer_headless.c` | the layout source files contain no float, double, libm or float literal (reads files; run from the project root) | `floorgen.md` |
 | `floorgen_skeleton_headless.c` | the zone skeleton, zone graph, portals, sockets and start rooms on 4,400 floors of four sizes against oracles in the test, and 1,800 floors of 2 to 4 teams with the fairness ratio recomputed (build line in the file header; about 25 seconds) | `floorgen.md` |
 | `floorgen_cover_headless.c` | cover (round R2): the cluster library and the cubicle plan, then 4,000 floors (every cover wall a whole shape or a farm, 3 tiles from every other wall, clear of portals, sockets and stair doors, zones still connected, none in the fallback), shots, sight, light and a sphere against low, mid and full walls built by hand (about 15 seconds) | `floorgen.md` |
+| `floorgen_templates_headless.c` | the room templates (round R3): the baked data against the rules of `templates.mdix` written again in C (and the checker tried on 19 bad rooms), the data hash against a second FNV-1a, the 8 orientations, the picker by kind, weight, first floor and fit, then 2,880 floors with every room checked cell for cell against its template, its markers, doors and lane, and a room added by data alone (build line in the file header; about 15 seconds) | `floorgen.md` |
+| `floorgen_sockets_headless.c` | what a floor asks for and where the big pieces go (round R3): the recipe, the safe zone (cut vertex, gates, sentinels, `CELL_SAFE`, `CELL_NOSPAWN`, the enemy planner keeping off it) on 2,400 floors, boss floors of 1 to 4 teams, the first room in the farthest zone, and the R3 accessors of `floor_access.h` (about 15 seconds) | `floorgen.md` |
+| `floorgen_zones_headless.c` | the office block and the storage hall (round R3): both plans on every zone size from 1 by 1 to 40 by 40, checked from the walls they draw, then 2,880 floors (every such zone is its plan, reachable, clear of the border, nothing on the console) (about 15 seconds) | `floorgen.md` |
 | `floorgen_wasm_check.sh` (not a C test) | the 56 golden floors built natively and as WebAssembly (Emscripten with node, or Zig with wasmtime, the Zig build with the web build's 64 KB stack) and compared byte for byte; SKIP (exit 77) with no wasm toolchain | `floorgen.md` |
 | `config_headless.c` | the config layer, the baked tables, bad documents | `config.md` |
 | `flashlight_headless.c` | charge, batteries, flicker, the beam's shape | `flashlight.md` |
@@ -66,6 +69,7 @@ Each file holds its own `main()` inside a macro (`-DNAME_HEADLESS_TEST`) so mray
 ## The Node tests
 
 - `node tests/mdix_bridge_test.mjs`: the JavaScript in `mdix_web.c` against the real DixScript wasm (`config.md`).
+- `node tools/floorgen_bake.mjs --check`: `assets/config/floorgen.mdix` and `templates.mdix` are valid (ids, kinds, weights, sizes, a ring of walls and doors, every cell reached from a door) and `src/floorgen/fg_data_baked.h` is up to date. Run `node tools/floorgen_bake.mjs` after editing either file (`floorgen.md`).
 - `node tools/mdix_bake.mjs --check`: the `.mdix` files are valid and `src/config/config_baked.c` is up to date. Run `node tools/mdix_bake.mjs` after editing any `.mdix` file.
 
 ## The shader test (Python)

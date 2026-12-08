@@ -571,10 +571,14 @@ static void StampSafe(Ctx *c, int safeSock)
     const int zi = f->sockets[safeSock].zone;
     const Zone *q = &f->zones[zi];
     for (int z = q->z0; z <= q->z1; ++z) for (int x = q->x0; x <= q->x1; ++x) f->grid[z][x].flags |= CELL_SAFE;
-    for (int i = 0; i < f->portalCount; ++i) {
+    for (int i = 0; i < f->portalCount; ++i) {             // both gates are safe before any margin is marked: a gate near the other one is not a margin
         const Portal *p = &f->portals[i];
         if (p->a != zi && p->b != zi) continue;
         for (int z = p->z0; z <= p->z1; ++z) for (int x = p->x0; x <= p->x1; ++x) f->grid[z][x].flags |= CELL_SAFE;
+    }
+    for (int i = 0; i < f->portalCount; ++i) {
+        const Portal *p = &f->portals[i];
+        if (p->a != zi && p->b != zi) continue;
         for (int z = p->z0 - FG_LANE_TILES; z <= p->z1 + FG_LANE_TILES; ++z)
             for (int x = p->x0 - FG_LANE_TILES; x <= p->x1 + FG_LANE_TILES; ++x)
                 if (InB(c, x, z) && !(f->grid[z][x].flags & CELL_SAFE)) f->grid[z][x].flags |= CELL_NOSPAWN;
@@ -986,8 +990,8 @@ static int HeapPop(void)
 }
 
 // Cheapest route from the pocket to the reachable region. Walking open ground
-// costs 1, going through a wall costs 6, reserved walls are off limits. The
-// route is opened with a 3x3 brush.
+// costs 1, going through a wall costs 6, reserved walls and cover walls are off limits. The
+// route is opened with a 3x3 brush that leaves cover walls standing (round R3: a cluster is never cut).
 static bool CarveToReachable(Ctx *c)
 {
     FloorMap *f = c->f;
@@ -1014,7 +1018,7 @@ static bool CarveToReachable(Ctx *c)
             const int nx = ux + dxs[k], nz = uz + dzs[k];
             if (!InB(c, nx, nz)) continue;
             const bool solid = Tile_IsSolid(f, nx, nz);
-            if (solid && IsReserved(f, nx, nz)) continue;
+            if (solid && (IsReserved(f, nx, nz) || f->grid[nz][nx].cover)) continue;     // a cover wall is never cut through (round R3)
             const int ni = nz * W + nx;
             const int step = solid ? 6 : 1;
             if (g_cost[u] + step < g_cost[ni]) { g_cost[ni] = g_cost[u] + step; g_prev[ni] = u; HeapPushOrLower(ni); }
@@ -1028,6 +1032,7 @@ static bool CarveToReachable(Ctx *c)
             for (int dx = -1; dx <= 1; ++dx) {
                 const int x = cx + dx, z = cz + dz;
                 if (!InB(c, x, z) || IsReserved(f, x, z)) continue;
+                if (f->grid[z][x].type == TILE_WALL && f->grid[z][x].cover) continue;       // nor clipped by the brush: a cluster stays whole
                 SetOpen(c, x, z);
             }
     }

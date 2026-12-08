@@ -208,16 +208,26 @@ int main(void)
 
         // two players: the nearer one hides behind a wall and is silent, the farther one is in clear view: it goes for the one it can sense
         {
-            float ax, az, bx, bz;
-            const bool haveA = FindSpotAt(g0.x, g0.z, false, 5.0f, 8.0f, &ax, &az);
-            const bool haveB = FindSpotAt(g0.x, g0.z, true, 9.0f, 12.0f, &bx, &bz);
+            // The first creature that has both spots round it (which one does depends on the layout of the floor).
+            float ax = 0, az = 0, bx = 0, bz = 0;
+            int gid = 0; GvexRecord gp = g0; bool haveA = false, haveB = false;
+            {
+                GvexWorld *wp = GvexWorld_Create(&g_map, tier);
+                GvexWorld_Records(wp, rec, GVEX_MAX_CREATURES);
+                for (int id = 0; id < 12 && !(haveA && haveB); ++id) {
+                    haveA = FindSpotAt(rec[id].x, rec[id].z, false, 5.0f, 8.0f, &ax, &az);
+                    haveB = haveA && FindSpotAt(rec[id].x, rec[id].z, true, 9.0f, 12.0f, &bx, &bz);
+                    if (haveA && haveB) { gid = rec[id].id; gp = rec[id]; }
+                }
+                GvexWorld_Destroy(wp);
+            }
             Check(haveA && haveB, "(a hidden spot at 5 to 8 m and a clear one at 9 to 12 m were found)");
             GvexWorld *w2 = GvexWorld_Create(&g_map, tier);
             GvexTarget two[2] = { Target(ax, az, 0.0f), Target(bx, bz, 0.0f) };
             GvexWorld_Step(w2, two, 2, DT);
             GvexWorld_Records(w2, rec, GVEX_MAX_CREATURES);
-            const GvexRecord *r = ById(rec, GvexWorld_Count(w2), 0);
-            Check(r->state == GVEX_STATE_CHASE && Dist(r, bx, bz) < hypotf(bx - g0.x, bz - g0.z) - 0.01f,
+            const GvexRecord *r = ById(rec, GvexWorld_Count(w2), gid);
+            Check(r->state == GVEX_STATE_CHASE && Dist(r, bx, bz) < hypotf(bx - gp.x, bz - gp.z) - 0.01f,
                   "with a hidden player nearer and a visible one farther it goes for the one it can sense");
             GvexWorld_Destroy(w2);
         }

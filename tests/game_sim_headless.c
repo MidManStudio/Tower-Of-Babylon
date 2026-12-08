@@ -923,12 +923,16 @@ int main(void)
             GoTo(ConsolePos());
             SimCmd hold = None(); hold.useHeld = true;
             for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }
-            for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
-            if (FloorGame_Phase() != 3) climbOk = 0;
+            // The console can stand 300 m from the door on a floor of 128 (the layout puts it far from the stairs), and the collapse wave
+            // comes in from the far edge: a player who waits at the console is gone when the door opens. A player walks to the door during
+            // the countdown, so the test does the same (it puts the player at the door as the hold ends) and waits the clock out there.
             float dx, dz;
             Staircase_DoorPosition(DOOR_UP, &dx, &dz);
             Vector3 at = { dx - 1.0f, 0.0f, dz };
             for (float y = 0.0f; y < 12.0f; y += 0.25f) { Vector3 p = { dx - 1.0f, y, dz }; if (Staircase_DoorInRange(DOOR_UP, p)) { at = p; break; } }
+            GoTo(at);
+            for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
+            if (FloorGame_Phase() != 3) climbOk = 0;
             GoTo(at);
             SimCmd use = None();
             for (int i = 0; i < 4 * 30; ++i) { use.use = (i == 3); God(); Stp(use); }
