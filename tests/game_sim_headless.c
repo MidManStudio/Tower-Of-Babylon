@@ -964,6 +964,63 @@ int main(void)
         Check(!fgBad, fgBad ? found : "the stair clock talks to the outside only through the sinks (no sound, HUD or renderer call)");
     }
 
+    printf("\nQuick use: a button for a medkit and for a stim shot (docs/quick_use.md)\n");
+    {
+        Boot(1);
+        Inventory_Add(&sim.inv, ITEM_MEDKIT, 2);
+        Inventory_Add(&sim.inv, ITEM_STIM, 2);
+        sim.player.health.hp = 50.0f;
+        TallyClear();
+        SimCmd c = None(); c.med = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && fabsf(sim.player.health.hp - (50.0f + Item_HealAmount(ITEM_MEDKIT))) < 0.5f, "the MED button's command uses one medkit from the bag, and its health comes back");
+        Check(T.kind[SIMEV_HEAL_FLASH] == 1 && T.snd[SIMSND_USEITEM] == 1, "with the green flash and the sound, as from the inventory");
+        TallyClear();
+        Stp(None());
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "and a command is one use: a step with no press uses nothing");
+        sim.player.health.hp = sim.player.health.maxHp;
+        TallyClear();
+        c = None(); c.med = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a medkit at full health is kept (the inventory's rule: the button does not waste it)");
+        TallyClear();
+        c = None(); c.stim = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && sim.player.stimLeft > Item_EffectSecs(ITEM_STIM) - 0.2f, "the STIM button's command uses one stim shot and it starts");
+        TallyClear();
+        c = None(); c.stim = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && Said("STIM SHOT IS STILL WORKING"), "a second press while it works is refused and the item is kept");
+        c = None(); c.med = true; c.stim = true;
+        sim.player.health.hp = 40.0f;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "both buttons in one tick are both taken (the last medkit goes)");
+        TallyClear();
+        c = None(); c.med = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0 && !GameSim_UseItem(&sim, ITEM_MEDKIT), "with none carried a press does nothing, and the function says so");
+        // not while the inventory is open, not while a door opens, not when dead
+        Boot(1);
+        Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
+        sim.player.health.hp = 30.0f;
+        sim.invOpen = true;
+        c = None(); c.med = true;
+        Stp(c);
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && sim.player.health.hp <= 31.0f, "with the inventory open the button's command does nothing (only walking is live)");
+        sim.invOpen = false;
+        Check(GameSim_UseItem(&sim, ITEM_MEDKIT) && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "GameSim_UseItem finds the item in whatever slot it is in");
+        Boot(1);
+        Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
+        sim.player.health.hp = 0.0f; sim.player.health.isAlive = false;
+        Check(!GameSim_UseItem(&sim, ITEM_MEDKIT) && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a player who is dead uses nothing");
+        Boot(1);
+        Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
+        sim.seq = SEQ_OPENING;
+        Check(!GameSim_UseItem(&sim, ITEM_MEDKIT), "and nothing is used while a door opens");
+        Boot(1);
+        Check(!GameSim_UseItem(&sim, ITEM_STIM), "no item, nothing used");
+    }
+
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);
     return g_failures ? 1 : 0;
 }

@@ -60,6 +60,7 @@ A rectangle and a circle in canvas pixels (the canvas is 800 x 450) with `Contai
 
 ## Fixes and Problems
 
+- **Quick use** (`quick_use.md`): **MED** (r 30 at 620, 56) and **STIM** (r 28 at 766, 104), the two roomiest free spots of a search of the right half, in the top right: a tap uses a medkit or a stim shot from the bag when one is carried (`TcContext.medAvailable` / `stimAvailable`, `TcOut.medPressed` / `stimPressed`, `InputFrame.med` / `.stim`, `SimCmd.med` / `.stim`); the keys are H and T. Not while walking only or locked.
 - Round 12: a DROP press (`InputFrame.drop`, `SimCmd.drop`, the G key, keyboard only; `NET_BTN_DROP`) puts the weapon in hand on the floor in a session (`docs/items.md`). There is no touch button for it yet.
 
 - The move stick felt abrupt against the owner's Unity joystick: its value copied the finger exactly, so a thumb that landed or lifted changed the player's speed in one frame. It now glides (above). First guesses, not tuned on a phone: 12 and 6 ring radii per second.

@@ -27,6 +27,8 @@ static const TcLayout g_layout = {
     .slide = { 606.0f, 357.0f, 37.0f },
     .drop = { 470.0f, 350.0f, 30.0f },          // the roomiest free spot (40 px to spare all round): between the stick zone and SLIDE, beneath the stats popup, and away from the thumbs that fight, so a weapon is not thrown away by accident
     .reload = { 668.0f, 408.0f, 30.0f },       // not in the sketch: the one free spot big enough, clear of SLIDE and the fire pad by 13 and 7 px
+    .med = { 620.0f, 56.0f, 30.0f },            // the roomiest free spots of a search of the whole right half (54 px to spare at this one, 34 at the next): up in the top right, away from the thumbs that fight, because a medkit is used in a calm moment
+    .stim = { 766.0f, 104.0f, 28.0f },
     .dive = { 606.0f, 357.0f, 37.0f },         // where SLIDE is: they are never there together (a slide needs a forward sprint on the ground, a dive the air after a sprinting jump)
 };
 
@@ -84,6 +86,8 @@ static int AssignRole(TcState *s, float x, float y, const TcContext *ctx)
     if (ctx->slideAvailable && UiCircle_Contains(L->slide, x, y)) return TC_ROLE_SLIDE;
     if (ctx->reloadAvailable && UiCircle_Contains(L->reload, x, y)) return TC_ROLE_RELOAD;
     if (ctx->dropAvailable && UiCircle_Contains(L->drop, x, y)) return TC_ROLE_DROP;
+    if (ctx->medAvailable && UiCircle_Contains(L->med, x, y)) return TC_ROLE_MED;
+    if (ctx->stimAvailable && UiCircle_Contains(L->stim, x, y)) return TC_ROLE_STIM;
     if (UiCircle_Contains(L->jump, x, y)) return TC_ROLE_JUMP;
     if (UiCircle_Contains(L->firePad, x, y)) return HasRole(s, TC_ROLE_FIRE) ? TC_ROLE_IGNORE : TC_ROLE_FIRE;
     return HasRole(s, TC_ROLE_LOOK) ? TC_ROLE_IGNORE : TC_ROLE_LOOK;                          // a free spot on the right: the camera finger
@@ -168,6 +172,8 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
             case TC_ROLE_SLIDE: if (sl->fresh) out->slidePressed = true; break;
             case TC_ROLE_RELOAD: if (sl->fresh) out->reloadPressed = true; break;
             case TC_ROLE_DROP: if (sl->fresh) out->dropPressed = true; break;
+            case TC_ROLE_MED:  if (sl->fresh) out->medPressed = true; break;
+            case TC_ROLE_STIM: if (sl->fresh) out->stimPressed = true; break;
             case TC_ROLE_DIVE: if (sl->fresh) out->divePressed = true; break;
             default: break;
         }
@@ -206,11 +212,11 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
     // 6. What the game allows right now.
     if (ctx->locked) {
         out->moveX = out->moveY = out->lookDX = out->lookDY = out->aimX = out->aimY = 0.0f;
-        out->sprint = out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = false;
+        out->sprint = out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->medPressed = out->stimPressed = false;
         out->aimActive = false;
     } else if (ctx->walkOnly) {
         out->lookDX = out->lookDY = out->aimX = out->aimY = 0.0f;
-        out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = false;
+        out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->medPressed = out->stimPressed = false;
         out->aimActive = false;
     }
 }

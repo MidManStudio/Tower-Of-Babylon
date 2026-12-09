@@ -23,12 +23,14 @@ void SimCmd_Add(SimCmd *c, const InputFrame *in)
     c->reload = c->reload || in->reload;
     c->dive = c->dive || in->dive;
     c->drop = c->drop || in->drop;
+    c->med  = c->med  || in->med;
+    c->stim = c->stim || in->stim;
 }
 
 SimCmd SimCmd_Take(SimCmd *c)
 {
     SimCmd out = *c;
     out.fire = c->fire || c->fireHeld;                 // a tap that was over before the tick still fires once
-    c->jump = c->fire = c->use = c->swap = c->light = c->slide = c->reload = c->dive = c->drop = false;
+    c->jump = c->fire = c->use = c->swap = c->light = c->slide = c->reload = c->dive = c->drop = c->med = c->stim = false;
     return out;
 }

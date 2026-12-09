@@ -7,7 +7,7 @@
 // buttons map to taps. Inside a macro so mray's build, which compiles every .c file, does not pick
 // up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DINVENTORY_HEADLESS_TEST -Isrc -Iraylib/src tests/inventory_headless.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/inventory/inventory_ui.c src/weapons/weapons.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c -lm -o inventory_headless
+//   cc -O2 -std=c99 -DINVENTORY_HEADLESS_TEST -Isrc -Iraylib/src tests/inventory_headless.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/inventory/inventory_ui.c src/inventory/quick_use.c src/weapons/weapons.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c -lm -o inventory_headless
 // Run:
 //   ./inventory_headless
 #ifdef INVENTORY_HEADLESS_TEST
@@ -17,6 +17,7 @@
 
 #include "config/game_config.h"
 #include "inventory/inventory.h"
+#include "inventory/quick_use.h"
 #include "inventory/inventory_ui.h"
 
 // inventory_ui.c draws with raylib, which is not linked here. Only the hit test is used.
@@ -224,6 +225,31 @@ int main(void)
     Check(Item_HealAmount(ITEM_STIM) > 0.0f && Item_EffectSecs(ITEM_STIM) > 0.0f && Item_EffectSecs(ITEM_MEDKIT) == 0.0f && Item_AmmoType(ITEM_STIM) == AMMO_NONE && Item_Weapon(ITEM_STIM) == WEAPON_HANDS && strcmp(Item_Name(ITEM_STIM), "STIM SHOT") == 0,
           "its heal is given over time (the row has seconds, which a medkit's does not: that is what sends it to the timed path and not the at-once one), and it has no ammo type and no weapon");
     Check(ITEM_COUNT == 12, "twelve item ids: none, pipe, pistol, pistol ammo, medkit, shotgun, rifle, shells, rifle ammo, flashlight, battery, stim shot (a new item needs an icon in inventory_ui.c too)");
+
+    printf("\nQuick use: which buttons are on the HUD (quick_use.c, docs/quick_use.md)\n");
+    {
+        QuickUseView q;
+        QuickUse_Fill(&q, true, 2, 3, false, false);
+        Check(q.medShown && q.stimShown && q.medCount == 2 && q.stimCount == 3 && q.medUseful && !q.stimBusy, "carrying both, able to act: both buttons, with their counts, a medkit is useful (health is not full), no stim is working");
+        QuickUse_Fill(&q, true, 0, 3, false, false);
+        Check(!q.medShown && q.stimShown && q.medCount == 0, "no medkit: no MED button, the STIM one stays");
+        QuickUse_Fill(&q, true, 2, 0, false, false);
+        Check(q.medShown && !q.stimShown && q.stimCount == 0, "no stim shot: no STIM button, the MED one stays");
+        QuickUse_Fill(&q, true, 0, 0, false, false);
+        Check(!q.medShown && !q.stimShown, "neither carried: no buttons");
+        QuickUse_Fill(&q, false, 5, 5, false, false);
+        Check(!q.medShown && !q.stimShown && q.medCount == 5 && q.stimCount == 5, "unable to act (dead, a door opening, the inventory open): no buttons, whatever is carried");
+        QuickUse_Fill(&q, true, 2, 2, true, false);
+        Check(q.medShown && !q.medUseful, "health full: the MED button is still there but says a medkit is not needed (it is drawn dim, not hidden: it is a place a thumb may still land)");
+        QuickUse_Fill(&q, true, 2, 2, false, true);
+        Check(q.stimShown && q.stimBusy && q.medUseful, "a stim working: the STIM button says it is busy (dim, its time running out) and the MED one is not affected");
+        QuickUse_Fill(&q, true, 250, 100, false, false);
+        Check(q.medCount == 99 && q.stimCount == 99, "a count is held to 99 (it has to fit in the button)");
+        QuickUse_Fill(&q, true, -3, -1, false, false);
+        Check(q.medCount == 0 && q.stimCount == 0 && !q.medShown && !q.stimShown, "a count below 0 is 0, and no button");
+        QuickUse_Fill(&q, true, 1, 1, false, false);
+        Check(q.medShown && q.stimShown && q.medCount == 1 && q.stimCount == 1, "one of each is enough for a button");
+    }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

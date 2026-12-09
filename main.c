@@ -34,6 +34,7 @@
 #include "weapons/viewmodel.h"
 #include "lighting/lighting.h"
 #include "inventory/inventory.h"
+#include "inventory/quick_use.h"
 #include "inventory/inventory_ui.h"
 #include "ui/view_clip.h"
 #include "ui/highp_shader.h"
@@ -502,6 +503,11 @@ static void Frame(void)
     ictx.slideAvailable = GameSim_SlideButtonShown(&g_sim);
     ictx.reloadAvailable = Arsenal_CanReload(&g_sim.arsenal) && g_sim.player.health.isAlive;
     ictx.diveAvailable = GameSim_DiveButtonShown(&g_sim) && !g_sim.invOpen;       // in the air after a sprinting jump
+    QuickUseView quick;                                                           // MED and STIM: a button for each item that is carried (inventory/quick_use.h, the same answer a session's HUD gets)
+    QuickUse_Fill(&quick, g_sim.player.health.isAlive && g_sim.seq == SEQ_NONE && !g_sim.invOpen, Inventory_Count(&g_sim.inv, ITEM_MEDKIT), Inventory_Count(&g_sim.inv, ITEM_STIM),
+                  g_sim.player.health.hp >= g_sim.player.health.maxHp, g_sim.player.stimLeft > 0.0f);
+    ictx.medAvailable = quick.medShown;
+    ictx.stimAvailable = quick.stimShown;
     ictx.blockedCount = Hud_BlockedRects(ictx.blocked, TC_MAX_BLOCKED - 1);
     {
         const Rectangle ib = InvUI_OpenButton();
@@ -668,6 +674,7 @@ static void Frame(void)
             hv.reloading = g_sim.arsenal.reloading; hv.reloadFrac = Arsenal_ReloadFraction(&g_sim.arsenal);
             hv.magEmpty = hv.magSize > 0 && hv.mag <= 0;
             hv.diveShown = ictx.diveAvailable;
+            hv.medShown = quick.medShown; hv.stimShown = quick.stimShown; hv.medCount = quick.medCount; hv.stimCount = quick.stimCount; hv.medUseful = quick.medUseful; hv.stimBusy = quick.stimBusy;
             hv.tooTiredToDive = g_sim.player.exhausted || g_sim.player.stamina < STAMINA_DIVE_COST;
             hv.reloadShown = g_sim.player.health.isAlive && !g_sim.invOpen && (Arsenal_CanReload(&g_sim.arsenal) || g_sim.arsenal.reloading);
             hv.weaponWears = held->kind == WEAPON_KIND_MELEE && held->durability > 0;

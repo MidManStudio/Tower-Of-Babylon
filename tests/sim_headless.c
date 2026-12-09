@@ -60,6 +60,23 @@ int main(void)
         Check(t.jump && t.move.y == 0.0f, "a jump pressed in one frame and gone by the next is still there at the step (and the stick is as last seen)");
         t = SimCmd_Take(&c);
         Check(!t.jump, "and it is taken: the next step does not jump again");
+        {   // the quick-use buttons (docs/quick_use.md) are presses like any other
+            InputFrame tapMed = none, tapStim = none;
+            tapMed.med = true; tapStim.stim = true;
+            SimCmd_Add(&c, &tapMed); SimCmd_Add(&c, &none);
+            t = SimCmd_Take(&c);
+            Check(t.med && !t.stim, "a MED press that was over before the step is still there at the step, and is not a STIM");
+            t = SimCmd_Take(&c);
+            Check(!t.med, "and it is taken: the next step uses no second medkit");
+            SimCmd_Add(&c, &tapStim); SimCmd_Add(&c, &none);
+            t = SimCmd_Take(&c);
+            Check(t.stim && !t.med, "a STIM press likewise");
+            SimCmd_Add(&c, &tapMed); SimCmd_Add(&c, &tapStim);
+            t = SimCmd_Take(&c);
+            Check(t.med && t.stim, "both in one tick are both there");
+            t = SimCmd_Take(&c);
+            Check(!t.med && !t.stim, "and both are taken");
+        }
         InputFrame tapFire = Frame(0, 0, false, false, true, false);
         SimCmd_Add(&c, &tapFire); SimCmd_Add(&c, &none);
         t = SimCmd_Take(&c);

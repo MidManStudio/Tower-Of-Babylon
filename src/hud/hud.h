@@ -35,6 +35,9 @@ typedef struct {
     int   mag, magSize;                 // the gun in hand: rounds loaded, and what the magazine holds (magSize 0: no magazine)
     bool  reloading; float reloadFrac;  // a reload is running; how far through the current step (0..1)
     bool  dropShown;                    // the DROP button is drawn (a weapon is in hand: a session)
+    bool  medShown, stimShown;          // the quick-use buttons are drawn (inventory/quick_use.h: one answer for single play and a session)
+    int   medCount, stimCount;          //   how many medkits and stim shots are carried (the buttons say it)
+    bool  medUseful, stimBusy;          //   a medkit would do something now (else the button is dim); a stim shot is working (dim, its time running out: stim01)
     bool  reloadShown, magEmpty;        // the RELOAD button is drawn (a reload can start, or one is running); the magazine is empty
     bool  weaponWears; float weaponCondition; int durabilityLeft;   // a melee weapon that wears out: 1 new .. 0 breaking; swings left
     bool  hasTorch, torchOn, torchLow, torchFlat; float torchFraction, torchSecs, torchLevel;

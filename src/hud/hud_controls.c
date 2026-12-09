@@ -98,6 +98,12 @@ void HudControls_Draw(const HudView *v)
     if (v->diveShown) RoundButton(L->dive, v->tooTiredToDive ? ORANGE : (Color){ 40, 120, 170, 255 }, "DIVE", false);   // tap it with the stick where the dive should go
     if (v->slideShown) RoundButton(L->slide, v->sliding ? SKYBLUE : (v->tooTiredToSlide ? ORANGE : (Color){ 40, 120, 170, 255 }), v->sliding ? "SLIDING" : "SLIDE", false);
     if (v->dropShown) RoundButton(L->drop, (Color){ 120, 62, 46, 255 }, "DROP", false);
+    if (v->medShown) RoundButton(L->med, v->medUseful ? (Color){ 175, 38, 52, 255 } : (Color){ 95, 62, 66, 255 }, TextFormat("MED\nx%d", v->medCount), false);
+    if (v->stimShown) {
+        RoundButton(L->stim, v->stimBusy ? (Color){ 52, 72, 96, 255 } : (Color){ 40, 125, 195, 255 }, TextFormat("STIM\nx%d", v->stimCount), false);
+        const float f = v->stim01 < 0.0f ? 0.0f : (v->stim01 > 1.0f ? 1.0f : v->stim01);
+        if (v->stimBusy && f > 0.0f) DrawRing((Vector2){ L->stim.x, L->stim.y }, L->stim.r + 3.0f, L->stim.r + 7.0f, -90.0f, -90.0f + 360.0f * f, 48, (Color){ 90, 200, 255, 255 });     // its time running out
+    }
     if (v->reloadShown) {
         // Grey while a reload can start, maroon when the magazine is empty, amber (and not pressable) while one runs, with a ring filling round it.
         const Color rc = v->reloading ? (Color){ 170, 125, 25, 255 } : (v->magEmpty ? MAROON : DARKGRAY);

@@ -83,6 +83,9 @@ bool GameSim_DiveButtonShown(const GameSim *s);
 // What the host's UI can do between steps: they take effect at once, not at the next step.
 void GameSim_DropSlot(GameSim *s, int slot);
 void GameSim_UseSlot(GameSim *s, int slot);
+// The quick-use buttons (docs/quick_use.md): uses one of `item` from the bag without opening it: the first slot that holds it goes through GameSim_UseSlot, so every rule of
+// using it from the inventory holds (a medkit at full health is kept, a second stim shot while one works is refused). False when the player is not able to act or carries none.
+bool GameSim_UseItem(GameSim *s, ItemId item);
 void GameSim_EquipSlot(GameSim *s, int slot);
 
 // The flashlight drains by time and its beam follows the view, so it runs every frame, not every step (docs/sim.md).

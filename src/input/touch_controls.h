@@ -55,6 +55,7 @@ typedef struct {
     float    aimCurve;                      // 1.6: the response between them is t^1.6, so the first half of the throw is fine aim and the end is a fast turn
     float    aimRatePx;                     // 720: canvas pixels per second the camera turns at full deflection (about 3.6 rad/s, 200 degrees a second)
     UiCircle jump, use, swap, light, slide, reload, drop;
+    UiCircle med, stim;                      // the quick-use buttons for a medkit and a stim shot (docs/quick_use.md): in the top right, in the two free spots the search found
     UiCircle dive;                          // the same place as slide: tapped in the air after a sprinting jump
 } TcLayout;
 const TcLayout *Tc_Layout(void);
@@ -75,6 +76,8 @@ typedef struct {
     bool   reloadAvailable;   // the gun in hand has room in its magazine and rounds in the bag: the RELOAD button exists
     bool   dropAvailable;     // a weapon is in hand (not the hands): the DROP button exists (a session; single play has its own inventory)
     bool   diveAvailable;     // airborne after a sprinting jump: the DIVE button exists (in SLIDE's place)
+    bool   medAvailable;      // a medkit is carried: the MED button exists (one tap uses one)
+    bool   stimAvailable;     // a stim shot is carried: the STIM button exists
     UiRect blocked[TC_MAX_BLOCKED];    // regions that only take taps (STATS, INV, the popup, the diagnostic rows): no finger there
     int    blockedCount;               // becomes a stick, a look finger, or a press
     float  dt;                 // seconds since the last frame: the joystick aim turns the camera at a RATE and the move stick glides at one, so both need the time (0 turns nothing, and 0 makes the stick follow the finger exactly)
@@ -88,6 +91,7 @@ typedef struct {
     bool  sprint;                           // the stick is out at the rim, in any direction
     bool  fireHeld, jumpHeld, useHeld, swapHeld;
     bool  lightPressed, slidePressed, reloadPressed, divePressed, dropPressed;   // once, on the frame the finger lands
+    bool  medPressed, stimPressed;          // the quick-use buttons: once, on the frame the finger lands (a held finger does not use them all up)
     // for drawing
     bool  stickActive;                      // a finger is on the stick, or the stick is still gliding back to rest after it lifted (drawn either way)
     float anchorX, anchorY, knobX, knobY;   // the knob is drawn at the smoothed value, so what you see is what moves you
@@ -98,7 +102,7 @@ typedef struct {
 } TcOut;
 
 typedef enum { TC_ROLE_NONE = 0, TC_ROLE_IGNORE, TC_ROLE_STICK, TC_ROLE_LOOK, TC_ROLE_FIRE, TC_ROLE_JUMP, TC_ROLE_USE, TC_ROLE_SWAP,
-               TC_ROLE_LIGHT, TC_ROLE_SLIDE, TC_ROLE_RELOAD, TC_ROLE_DIVE, TC_ROLE_DROP } TcRole;
+               TC_ROLE_LIGHT, TC_ROLE_SLIDE, TC_ROLE_RELOAD, TC_ROLE_DIVE, TC_ROLE_DROP, TC_ROLE_MED, TC_ROLE_STIM } TcRole;
 typedef struct { bool used, fresh; int id, role; float lastX, lastY; } TcSlot;
 typedef struct { TcSlot slot[TC_MAX_TOUCHES]; float anchorX, anchorY; bool sprinting, prevWalkOnly; float glideX, glideY; } TcState;   // glide: the move stick's smoothed deflection, in ring radii
 

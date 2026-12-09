@@ -309,6 +309,15 @@ static void EquipSlotImpl(GameSim *s, int slot)
 }
 
 void GameSim_DropSlot(GameSim *s, int slot)  { DropSlotImpl(s, slot);  DrainInventory(s); }
+bool GameSim_UseItem(GameSim *s, ItemId item)
+{
+    if (!s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    for (int i = 0; i < INV_SLOTS; ++i) {
+        if (s->inv.slots[i].item == item && s->inv.slots[i].count > 0) { GameSim_UseSlot(s, i); return true; }
+    }
+    return false;
+}
+
 void GameSim_UseSlot(GameSim *s, int slot)   { UseSlotImpl(s, slot);   DrainInventory(s); }
 void GameSim_EquipSlot(GameSim *s, int slot) { EquipSlotImpl(s, slot); DrainInventory(s); }
 
@@ -376,10 +385,12 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 
     // Nothing is live while a door opens or the player is dead, and with the inventory open only walking is.
     if (s->seq != SEQ_NONE || !s->player.health.isAlive || s->invOpen) {
-        cmd.jump = cmd.fire = cmd.fireHeld = cmd.use = cmd.swap = cmd.light = cmd.slide = cmd.reload = cmd.useHeld = cmd.dive = false;
+        cmd.jump = cmd.fire = cmd.fireHeld = cmd.use = cmd.swap = cmd.light = cmd.slide = cmd.reload = cmd.useHeld = cmd.dive = cmd.med = cmd.stim = false;
         if (s->seq != SEQ_NONE || !s->player.health.isAlive) cmd.move = (Vector2){ 0 };
     }
     if (cmd.light && Inventory_Has(&s->inv, ITEM_FLASHLIGHT)) ToggleTorch(s);
+    if (cmd.med) GameSim_UseItem(s, ITEM_MEDKIT);
+    if (cmd.stim) GameSim_UseItem(s, ITEM_STIM);
     if (cmd.slide) TrySlide(s);
     if (cmd.dive) TryDive(s, cmd.move);
 

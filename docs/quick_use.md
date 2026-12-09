@@ -1,0 +1,27 @@
+# Quick use: a HUD button for a medkit and for a stim shot
+
+Slice S3g (single play, and the shared parts a session will use). When a medkit or a stim shot is in the bag, a round button on the HUD uses one without opening the inventory: **MED** (red, with a count) and **STIM** (blue, with a count). Each exists only while one is carried; **a tap uses one** (a held finger does not use them all up). On a keyboard: **H** is MED and **T** is STIM.
+
+## One answer for single play and for sessions (`src/inventory/quick_use.h`, `quick_use.c`)
+
+`QuickUse_Fill(&view, canAct, medkits, stims, healthFull, stimWorking)` is the one place that decides which of the two buttons are on the screen and what they say, from plain values: `medShown` / `stimShown` (carried, and the player can act), the counts (0 to 99), `medUseful` (health is not full: a medkit that would be wasted is drawn **dim**, not hidden, because a thumb may still land there and the rule of using it from the inventory is that it is kept) and `stimBusy` (one is working: drawn dim with a ring of its time running out, and a second is refused). Single play feeds it from the `GameSim`'s inventory; a session will feed it from the server's bag as the snapshot reports it. The HUD draws from the view (`HudView.medShown`... in `hud_controls.c`) and the touch controls ask the same view (`TcContext.medAvailable` / `stimAvailable`), so the button that is drawn is the button that works (the lesson of `lobby/touch_view.h`).
+
+## The press goes where every press goes
+
+- **Touch** (`touch_controls.c`): `TC_ROLE_MED` and `TC_ROLE_STIM`, one tap each (`TcOut.medPressed` / `stimPressed`, on the frame the finger lands). The two circles are in the top right, the two roomiest free spots a search of the whole right half found: **MED r 30 at 620, 56** (54 px to spare) and **STIM r 28 at 766, 104** (34 px to spare), away from the thumbs that fight, because a medkit is used in a calm moment. They are not there while only walking is allowed (the inventory is open) or the controls are locked (a door, or dead). The layout test checks they are on the screen, apart from every other control and thumb-sized.
+- **`InputFrame.med` / `.stim`** (the buttons or H / T), latched into **`SimCmd.med` / `.stim`** by `SimCmd_Add` like every other press (`input_latch.c`: a press that comes and goes between two ticks is not lost, and one is one use). `NetPlay` uses the same latch, so a session's input already carries them.
+- **The sim** (`GameSim_Step`): `cmd.med` calls `GameSim_UseItem(s, ITEM_MEDKIT)` and `cmd.stim` calls it with `ITEM_STIM`. `GameSim_UseItem` finds the first slot that holds the item and goes through `GameSim_UseSlot`, so **every rule of using it from the inventory holds**: a medkit at full health is kept, a second stim shot while one works is refused (and not used up), the same toasts and sounds, the green flash for a medkit and none for a stim shot. Not while the inventory is open, a door opens or the player is dead (the step clears the press, and `GameSim_UseItem` refuses).
+
+## What a session still needs (the next slice, `parity.md`)
+
+The server has no bag of medkits and stim shots yet: the session's floor spawns only weapons and ammo (`PICKUPS_WEAPONS_AND_AMMO`), and a player carries weapons and a bag of ammo per kind. So **the buttons exist in single play now and appear in a session when the session bag lands**: pick up medkits, stims, batteries and the flashlight into the same `Inventory` single play uses, `NET_BTN_MED` and `NET_BTN_STIM` bits in the command (the latch is ready), the server checking each use with `GameSim_UseItem`'s rules, the counts in the owner state so `QuickUse_Fill` can be called on the client, and the stim's stamina effect carried in the owner state so the client's prediction matches.
+
+## Tests
+
+`input_headless.c` (the roles: a tap on the frame the finger lands and nothing else, not a hold, none without the item, none with the other item, none while walking only or locked, MED is MED with USE on offer; the layout: on screen, apart, thumb-sized), `sim_headless.c` (the latch: kept between ticks, taken, both in one tick, one is not the other), `game_sim_headless.c` ("Quick use": each command uses its own item, a medkit at full health is kept, a second stim is refused, both in one tick, the inventory open, dead, a door opening, none carried) and `inventory_headless.c` (`QuickUse_Fill`: every combination of carried, able to act, full health and stim working; counts held to 0 to 99). 35 deliberate breakages (the hit tests, availability, taps versus holds, swapped roles, the circles moved onto other controls or made too small, the latch, the sim's command handling, `GameSim_UseItem`'s guards, the view's rules) were each caught after one test was tightened; one is equivalent (clearing the press for walking-only is also done by the hit test that ignores the finger).
+
+## Known limits
+
+- The two circles are placeholders like the rest of the touch layout (the HUD is to become customisable).
+- A medkit's amount is `items.mdix`'s `heal` (40 health). In a session the health model is different (regenerating health plus extra health that only medkits restore: `vitals.md`), so what a medkit gives there is decided in the session bag slice.
+- The buttons are drawn but nobody has looked at them on a phone: the drawing code is raylib and not under a headless test (`main.c` compiles in both variants).
