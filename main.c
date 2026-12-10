@@ -42,6 +42,8 @@
 #include "audio/audio_events.h"
 #include "input/input.h"
 #include "hud/hud.h"
+#include "hud/solo_cheats.h"
+#include "dungeon/dungeon_generator.h"
 #include "floor/floor_game.h"
 #include "core/fixed_step.h"
 #include "input/input_latch.h"
@@ -131,6 +133,27 @@ static void ApplySimEvents(void)
                 }
                 break;
         }
+    }
+}
+
+// The single-play cheat panel's buttons (docs/cheats.md, "Single play"): what each one does is the sim's (GameSim_Cheat*, GameSim_JumpToFloor).
+static void DoSoloCheat(SoloCheatOp op)
+{
+    switch (op) {
+        case SCO_GOD:        GameSim_CheatToggle(&g_sim, SIMCHEAT_GOD); break;
+        case SCO_AMMO:       GameSim_CheatToggle(&g_sim, SIMCHEAT_AMMO); break;
+        case SCO_STAMINA:    GameSim_CheatToggle(&g_sim, SIMCHEAT_STAMINA); break;
+        case SCO_FAST:       GameSim_CheatToggle(&g_sim, SIMCHEAT_FAST); break;
+        case SCO_HEAL:       GameSim_CheatHeal(&g_sim); break;
+        case SCO_KILL:       GameSim_CheatKillAll(&g_sim); break;
+        case SCO_PIPE:       GameSim_CheatGiveWeapon(&g_sim, WEAPON_PIPE); break;
+        case SCO_PISTOL:     GameSim_CheatGiveWeapon(&g_sim, WEAPON_PISTOL); break;
+        case SCO_SHOTGUN:    GameSim_CheatGiveWeapon(&g_sim, WEAPON_SHOTGUN); break;
+        case SCO_RIFLE:      GameSim_CheatGiveWeapon(&g_sim, WEAPON_RIFLE); break;
+        case SCO_TO_CONSOLE: GameSim_CheatToConsole(&g_sim); break;
+        case SCO_TO_DOOR:    GameSim_CheatToDoor(&g_sim); break;
+        case SCO_GO:         GameSim_JumpToFloor(&g_sim, SoloCheat_Floor(), SoloCheat_Size()); SoloCheat_Close(); break;     // the lights are rebuilt by the SIMEV_FLOOR it queues
+        default: break;
     }
 }
 
@@ -480,10 +503,13 @@ static void Frame(void)
     const bool wasOpen = g_sim.invOpen;
     Vector2 tap = { 0 };
     const bool tapped = Input_NewTap(&tap);
-    if (tapped && Hud_HandleTap(tap, wasOpen)) { /* the HUD used it */ }
+    SoloCheatOp soloOp = SCO_NONE;
+    const bool soloUsed = TOWER_CHEATS && tapped && !wasOpen && SoloCheat_Tap(tap.x, tap.y, &soloOp);       // the CHEAT button and its panel (docs/cheats.md, "Single play")
+    if (soloUsed) { DoSoloCheat(soloOp); if (SoloCheat_IsOpen()) Hud_SetStatsOpen(false); }
+    else if (tapped && Hud_HandleTap(tap, wasOpen)) { /* the HUD used it */ }
     else if (tapped && !wasOpen && CheckCollisionPointRec(tap, InvUI_OpenButton())) g_sim.invOpen = true;
     else if (tapped && wasOpen) DoInventoryTap(tap);
-    if (g_sim.invOpen) Hud_SetStatsOpen(false);
+    if (g_sim.invOpen) { Hud_SetStatsOpen(false); SoloCheat_Close(); }
     Hud_Update(dt);
     ApplySimEvents();                 // what a tap on the inventory did
 
@@ -509,6 +535,7 @@ static void Frame(void)
     ictx.medAvailable = quick.medShown;
     ictx.stimAvailable = quick.stimShown;
     ictx.blockedCount = Hud_BlockedRects(ictx.blocked, TC_MAX_BLOCKED - 1);
+    if (TOWER_CHEATS) ictx.blockedCount += SoloCheat_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - 1 - ictx.blockedCount);      // the CHEAT button, and the panel while it is open
     {
         const Rectangle ib = InvUI_OpenButton();
         ictx.blocked[ictx.blockedCount++] = (UiRect){ ib.x, ib.y, ib.width, ib.height };
@@ -517,6 +544,7 @@ static void Frame(void)
     Input_Update(&ictx, &in);
     if (in.inventoryToggle) g_sim.invOpen = !g_sim.invOpen;
     if (in.statsToggle && !g_sim.invOpen) Hud_ToggleStats();
+    if (Hud_StatsOpen()) SoloCheat_Close();                                       // the two panels share a place: one at a time
     SimCmd_Add(&g_simCmd, &in);                       // the rules take it at the next step
 
     // Aim: turned every frame, so it never waits for a step. Size of this frame's look movement as the input gave it, for the
@@ -706,6 +734,20 @@ static void Frame(void)
             hv.stairCountdown = FloorGame_CountdownLeft(); hv.collapseLeft01 = FloorGame_CollapseLeft01();
             hv.debug = (HudDebug){ g_depthBits, g_msaaSamples, { subMs[SUB_LIGHT], subMs[SUB_WORLD], subMs[SUB_ENTS], subMs[SUB_HANDS] } };
             Hud_Draw(&hv);
+            if (TOWER_CHEATS && !g_sim.invOpen) {
+                SoloCheatView cv = { 0 };
+                if (g_sim.cheat & SIMCHEAT_GOD) cv.onMask |= 1u << SCO_GOD;
+                if (g_sim.cheat & SIMCHEAT_AMMO) cv.onMask |= 1u << SCO_AMMO;
+                if (g_sim.cheat & SIMCHEAT_STAMINA) cv.onMask |= 1u << SCO_STAMINA;
+                if (g_sim.cheat & SIMCHEAT_FAST) cv.onMask |= 1u << SCO_FAST;
+                cv.nowFloor = g_sim.window.currentFloor; cv.nowSize = g_sim.window.tiles;
+                if (SoloCheat_IsOpen() && SoloCheat_Page() == SCP_FLOOR) {                  // what the recipe says of the floor picked (an integer roll of the floor's number and the tower)
+                    FgRecipe rec;
+                    GenerateRecipeFor(SoloCheat_Floor(), g_sim.window.towerSeed, &rec);
+                    cv.recBoss = rec.kind == FLOOR_KIND_BOSS; cv.recSafe = rec.safe; cv.recRooms = rec.missionS + rec.missionM + rec.missionL + rec.special;
+                }
+                SoloCheat_Draw(&cv);
+            }
         }
 
         if (g_sim.invOpen) {
@@ -765,6 +807,7 @@ int main(void)
 
     // The first floor: its monsters, its swarm, its pickups, the stair clock, and the player at the foot of the stairs.
     GameSim_Begin(&g_sim);
+    SoloCheat_Reset(g_sim.window.currentFloor, g_sim.window.tiles);     // the FLOOR page starts at the floor and size in play
     ApplySimEvents();
     FixedStep_Init(&g_simStep, SIM_STEP_SECS, SIM_MAX_STEPS_PER_FRAME);
     SimCmd_Init(&g_simCmd);

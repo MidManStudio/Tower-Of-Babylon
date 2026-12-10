@@ -448,8 +448,11 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     // Leaning, like the sights, is for a gun in hand (put the gun away and the lean lets go). The controller does the rest by itself: it
     // finds the corner and leans toward the opening (no button).
     s->player.leanAllowed = Weapon_Def(s->arsenal.current)->kind == WEAPON_KIND_GUN;
+    s->player.speedMul = (s->cheat & SIMCHEAT_FAST) ? 2.0f : 0.0f;                 // 0 is the ordinary speed
+    if (s->cheat & SIMCHEAT_STAMINA) { s->player.stamina = PLAYER_STAMINA_MAX; s->player.staminaDelay = 0.0f; s->player.exhausted = false; }
     PlayerStep(&s->player, cmd.move, dt, s->map);
     if (cmd.jump) PlayerTryJump(&s->player);
+    if (s->cheat & SIMCHEAT_STAMINA) { s->player.stamina = PLAYER_STAMINA_MAX; s->player.staminaDelay = 0.0f; s->player.exhausted = false; }
 
     // --- DOORS: open, fade out, change floor ---
     if (s->seq == SEQ_OPENING) {
@@ -475,8 +478,12 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     s->arsenal.ammo = ammoItem != ITEM_NONE ? Inventory_Count(&s->inv, ammoItem) : 0;
     const int ammoBefore = s->arsenal.ammo;
     const float spreadBefore = GameSim_SpreadDeg(s);                                // a shot uses the spread from before it heated the gun
+    const WeaponDef *heldGun = Weapon_Def(s->arsenal.current);
+    const bool infAmmo = (s->cheat & SIMCHEAT_AMMO) && heldGun->kind == WEAPON_KIND_GUN;
+    if (infAmmo && heldGun->magSize > 0) s->arsenal.mag[s->arsenal.current] = heldGun->magSize;
     if (cmd.reload && !Arsenal_StartReload(&s->arsenal)) SayWhyNoReload(s);         // (the reserve is set just above: a reload draws on it)
     Arsenal_Update(&s->arsenal, dt, cmd.fire, &weaponEv);
+    if (infAmmo) { if (heldGun->magSize > 0) s->arsenal.mag[s->arsenal.current] = heldGun->magSize; else s->arsenal.ammo = ammoBefore; }     // nothing was spent
     if (ammoItem != ITEM_NONE && s->arsenal.ammo < ammoBefore) Inventory_Remove(&s->inv, ammoItem, ammoBefore - s->arsenal.ammo);
     if (weaponEv.shot) { Gunfire_Shoot(weaponEv.def, &aim, s->map, spreadBefore, &s->shotRng); Snd(s, SIMSND_SHOT, weaponEv.def->id); }
     if (weaponEv.dryFire) Snd(s, SIMSND_DRYFIRE, 0);
@@ -531,13 +538,13 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     if (s->player.health.isAlive) {
         float blow;
         Vector3 blowFrom;
-        if (EnemiesAttackPlayer(dt, s->player.position, s->player.height, &blow, &blowFrom)) {
+        if (EnemiesAttackPlayer(dt, s->player.position, s->player.height, &blow, &blowFrom) && !(s->cheat & SIMCHEAT_GOD)) {
             DamagePlayer(&s->player, blow, blowFrom);
             Snd(s, SIMSND_HURT, 0);
         }
         float bite;
         Vector3 biteFrom;
-        if (Swarm_Bite(&s->swarm, dt, &swarmTarget, &bite, &biteFrom)) {       // the dots touching the player bite, all together
+        if (Swarm_Bite(&s->swarm, dt, &swarmTarget, &bite, &biteFrom) && !(s->cheat & SIMCHEAT_GOD)) {       // the dots touching the player bite, all together
             DamagePlayer(&s->player, bite, biteFrom);
             Snd(s, SIMSND_HURT, 0);
         }
@@ -599,6 +606,88 @@ void GameSim_Begin(GameSim *s)
     s->prevEye = s->player.camera.position;
     s->prevAim = s->player.aimBlend; s->prevLean = s->player.leanBlend;
     SimOut_Bind(NULL);
+}
+
+// ---- testing tools (docs/cheats.md, "Single play") -------------------------------------------------------------------
+void GameSim_JumpToFloor(GameSim *s, int floorNumber, int tiles)
+{
+    if (floorNumber < 1) floorNumber = 1;
+    if (tiles < FLOOR_TILES_MIN) tiles = FLOOR_TILES_MIN;
+    if (tiles > FLOOR_TILES_MAX) tiles = FLOOR_TILES_MAX;
+    SimOut_Bind(&s->events);
+    const uint32_t seed = s->window.towerSeed;
+    FloorWindow_InitSized(&s->window, seed, floorNumber, tiles);
+    Staircase_SetFrame(s->window.tiles, s->window.tiles);
+    s->map = FloorWindow_Current(&s->window);
+    s->floorCleared = false;                       // a floor reached from nowhere has its clock, like one climbed to
+    s->invOpen = false;
+    RespawnPlayer(s);                              // the start of the floor, full health, its monsters, swarm, pickups and clock, the screen fading in
+    SimEvents_Push(&s->events, SIMEV_FLOOR, s->window.currentFloor);
+    SimOut_Bind(NULL);
+}
+
+void GameSim_CheatToggle(GameSim *s, unsigned flag) { s->cheat ^= flag; }
+
+void GameSim_CheatHeal(GameSim *s)
+{
+    if (s->player.health.isAlive) s->player.health.hp = s->player.health.maxHp;
+}
+
+int GameSim_CheatKillAll(GameSim *s)
+{
+    int killed = 0;
+    const Vector3 at = s->player.position;
+    while (killed < 512 && CheckAndHandleEnemyDamage(at, 100000.0f, 100000.0f)) ++killed;      // each call takes the first creature in reach: a reach of the whole floor
+    if (Swarm_Hit(&s->swarm, at, 100000.0f, 100000.0f)) ++killed;
+    return killed;
+}
+
+bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id)
+{
+    const ItemId item = id > WEAPON_HANDS && id < WEAPON_COUNT ? Item_ForWeapon(id) : ITEM_NONE;
+    if (item == ITEM_NONE || !s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    if (!Inventory_Has(&s->inv, item) && !Inventory_CanAdd(&s->inv, item, 1)) return false;
+    if (!Arsenal_IsEquipped(&s->arsenal, id)) {
+        if (Arsenal_EquippedCount(&s->arsenal) >= ARSENAL_MAX_EQUIPPED) {
+            WeaponId out = s->arsenal.current;                         // the one in hand goes back to the bag; the hands do not count, so then the first held
+            for (int w = WEAPON_HANDS + 1; out == WEAPON_HANDS && w < WEAPON_COUNT; ++w) if (Arsenal_IsEquipped(&s->arsenal, (WeaponId)w)) out = (WeaponId)w;
+            Arsenal_Replace(&s->arsenal, id, out);
+        } else {
+            Arsenal_Give(&s->arsenal, id);
+        }
+    } else {
+        Arsenal_Equip(&s->arsenal, id);                                // already held: take it in hand
+    }
+    if (!Inventory_Has(&s->inv, item)) Inventory_Add(&s->inv, item, 1);
+    const WeaponDef *def = Weapon_Def(id);
+    s->arsenal.wear[id] = 0;                                           // fresh
+    if (def->kind == WEAPON_KIND_GUN) {
+        if (def->magSize > 0) s->arsenal.mag[id] = def->magSize;
+        GiveRounds(s, def, Ammo_BoxAmount(def->ammo));
+    }
+    DrainInventory(s);
+    return true;
+}
+
+bool GameSim_CheatToConsole(GameSim *s)
+{
+    float x, z;
+    if (!s->player.health.isAlive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&x, &z)) return false;
+    TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, s->player.yaw);
+    s->prevEye = s->player.camera.position;
+    return true;
+}
+
+void GameSim_CheatToDoor(GameSim *s)
+{
+    if (!s->player.health.isAlive || s->seq != SEQ_NONE) return;
+    Vector3 pos;
+    float yaw, wx, wz;
+    Staircase_SpawnAbove(&pos, &yaw);              // the top landing of the flight, which is just outside the door's reach (a player coming down is not at the door)
+    Staircase_DoorPosition(DOOR_UP, &wx, &wz);
+    pos.x = wx + (pos.x - wx) * 0.5f;              // half way to the door: in reach of it, so USE works
+    TeleportPlayer(&s->player, pos, yaw);
+    s->prevEye = s->player.camera.position;
 }
 
 bool GameSim_PopEvent(GameSim *s, SimEvent *out) { return SimEvents_Pop(&s->events, out); }

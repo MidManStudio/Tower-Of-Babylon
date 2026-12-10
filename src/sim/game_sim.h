@@ -38,6 +38,12 @@
 
 typedef enum { SEQ_NONE = 0, SEQ_OPENING, SEQ_FADING } DoorSeq;
 
+// The cheats of single play, for testing (docs/cheats.md, "Single play"; the panel is hud/solo_cheats.h). The switches are bits of GameSim.cheat and are read inside GameSim_Step.
+#define SIMCHEAT_GOD     1u      // the creatures' blows and the swarm's bites do nothing to the player
+#define SIMCHEAT_AMMO    2u      // the gun in hand is never empty: the magazine is kept full and the bag is not spent
+#define SIMCHEAT_STAMINA 4u      // the stamina is kept full and the player rested, before and after every step
+#define SIMCHEAT_FAST    8u      // the walking and sprinting speed times 2
+
 typedef struct GameSim {
     FloorWindow window;              // three floors live here, in this struct
     FloorMap *map;                   // the floor the player is on (one of the three)
@@ -62,6 +68,7 @@ typedef struct GameSim {
     float fadeOut;                   // 0..1 while leaving through a door, for drawing
     float deathT;                    // seconds since the player died
     unsigned long steps;             // how many steps have run
+    unsigned cheat;                  // SIMCHEAT_* switches that are on (single play's cheat panel)
     SimEventQueue events;
 } GameSim;
 
@@ -86,6 +93,18 @@ void GameSim_UseSlot(GameSim *s, int slot);
 // The quick-use buttons (docs/quick_use.md): uses one of `item` from the bag without opening it: the first slot that holds it goes through GameSim_UseSlot, so every rule of
 // using it from the inventory holds (a medkit at full health is kept, a second stim shot while one works is refused). False when the player is not able to act or carries none.
 bool GameSim_UseItem(GameSim *s, ItemId item);
+
+// Testing tools (docs/cheats.md, "Single play"). They take effect at once, between steps, like the inventory actions.
+// A new floor of a size: the window is built again from the same tower seed with this floor in play, floors of `tiles` (clamped to FLOOR_TILES_MIN..FLOOR_TILES_MAX) and the player
+// stands at its start (floor 1: a start room; any other: in front of its down door) with full health; what the player carries, the switches that are on and the tower stay. The
+// monsters, swarm, pickups and stair clock of the floor are made as on any arrival, and a SIMEV_FLOOR is queued for the lights.
+void GameSim_JumpToFloor(GameSim *s, int floorNumber, int tiles);
+void GameSim_CheatToggle(GameSim *s, unsigned flag);      // a SIMCHEAT_* bit
+void GameSim_CheatHeal(GameSim *s);                       // health to the top (not for a dead player: death brings the player back by itself)
+int  GameSim_CheatKillAll(GameSim *s);                    // every creature of the floor dies, the swarm's health goes too; how many were killed (0: none were left)
+bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id);    // in the hand, loaded, with a box of its ammo in the bag; a full arsenal gives up the one in hand; false for the hands or a dead player
+bool GameSim_CheatToConsole(GameSim *s);                  // stand at the floor's console; false when the floor has none
+void GameSim_CheatToDoor(GameSim *s);                     // stand at the door that goes up, in reach of it (USE opens it once the clock has run)
 void GameSim_EquipSlot(GameSim *s, int slot);
 
 // The flashlight drains by time and its beam follows the view, so it runs every frame, not every step (docs/sim.md).
