@@ -361,6 +361,10 @@ static void RunGear(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 {
     if (cmd->buttons & NET_BTN_USE)  NetGear_Pickup(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
     if (cmd->buttons & NET_BTN_SWAP) Arsenal_Cycle(&cl->arsenal);
+    if (cmd->equip) {                                                                                  // the weapon wheel: that weapon in hand, if it is held (the fists always are)
+        const int w = (int)cmd->equip - 1;
+        if (w < WEAPON_COUNT && (w == WEAPON_HANDS || cl->arsenal.owned[w])) Arsenal_Equip(&cl->arsenal, (WeaponId)w);
+    }
     if (cmd->buttons & NET_BTN_DROP) NetGear_Drop(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
 }
 
@@ -601,9 +605,10 @@ void NetServer_Tick(NetServer *s, double nowMs)
         } else if (cl->repeats < NET_MAX_REPEAT) {                                           // did not arrive: go on as before, minus one-off presses
             cmd = cl->lastCmd;
             cmd.buttons = (uint16_t)(cmd.buttons & ~(NET_BTN_JUMP | NET_BTN_USE | NET_BTN_SWAP | NET_BTN_LIGHT | NET_BTN_SLIDE | NET_BTN_DIVE | NET_BTN_RELOAD));
+            cmd.equip = cmd.useItem = 0;                                                     // (one-off presses: not repeated)
             ++cl->repeats; ++cl->ticksRepeated;
         } else {                                                                              // silent for too long: stop, keeping the aim
-            cmd = cl->lastCmd; cmd.moveX = 0; cmd.moveY = 0; cmd.buttons = 0;
+            cmd = cl->lastCmd; cmd.moveX = 0; cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = 0;
             ++cl->ticksNeutral;
         }
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither

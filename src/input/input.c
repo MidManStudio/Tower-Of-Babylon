@@ -13,14 +13,14 @@
 static TcState     g_tc;
 static TcOut       g_touchOut;
 static InputScheme g_scheme = INPUT_SCHEME_TOUCH;
-static bool        g_prevUse = false, g_prevSwap = false;
+static bool        g_prevUse = false;
 
 void Input_Init(void)
 {
     Tc_Init(&g_tc);
     memset(&g_touchOut, 0, sizeof g_touchOut);
     g_scheme = TOWER_INPUT_TOUCH ? INPUT_SCHEME_TOUCH : INPUT_SCHEME_KEYBOARD;
-    g_prevUse = g_prevSwap = false;
+    g_prevUse = false;
 #if TOWER_INPUT_POINTER_LOCK
     DisableCursor();                  // desktop: the mouse turns the camera and does not leave the window
 #endif
@@ -67,7 +67,7 @@ void Input_Menu(InputMenu *m)
 void Input_Update(const InputContext *ctx, InputFrame *f)
 {
     memset(f, 0, sizeof *f);
-    bool useHeld = false, swapHeld = false;
+    bool useHeld = false;
 
 #if TOWER_INPUT_TOUCH
     {
@@ -94,11 +94,12 @@ void Input_Update(const InputContext *ctx, InputFrame *f)
         f->slide = g_touchOut.slidePressed;
         f->reload = g_touchOut.reloadPressed;
         f->drop = g_touchOut.dropPressed;
-        f->med = g_touchOut.medPressed;
-        f->stim = g_touchOut.stimPressed;
+        f->swap = g_touchOut.swapPressed;
+        if (g_touchOut.wheelCommit >= 0 && g_touchOut.wheelCommit < ctx->wheelCount) f->equip = ctx->wheelWeapon[g_touchOut.wheelCommit] + 1;
+        if (g_touchOut.healPressed) f->useItem = ctx->healItem;
+        f->healSwap = g_touchOut.healSwapPressed;
         f->dive = g_touchOut.divePressed;
         useHeld = g_touchOut.useHeld;
-        swapHeld = g_touchOut.swapHeld;
     }
 #endif
 
@@ -117,10 +118,14 @@ void Input_Update(const InputContext *ctx, InputFrame *f)
         if (IsKeyPressed(KEY_R)) { f->reload = true; key = true; }
         if (IsKeyPressed(KEY_V)) { f->dive = true; key = true; }
         if (IsKeyPressed(KEY_G)) { f->drop = true; key = true; }
-        if (IsKeyPressed(KEY_H)) { f->med = true; key = true; }
-        if (IsKeyPressed(KEY_T)) { f->stim = true; key = true; }
+        if (IsKeyPressed(KEY_H) && ctx->healUsable) { f->useItem = ctx->healItem; key = true; }
+        if (IsKeyPressed(KEY_Y) && ctx->healSwapAvailable) { f->healSwap = true; key = true; }
+        {   // 1 = the fists, 2 and 3 = the weapons held, in the wheel's order
+            const int keys[3] = { KEY_ONE, KEY_TWO, KEY_THREE };
+            for (int k = 0; k < 3; ++k) if (k < ctx->wheelCount && IsKeyPressed(keys[k])) { f->equip = ctx->wheelWeapon[k] + 1; key = true; }
+        }
         if (IsKeyDown(KEY_E)) { useHeld = true; key = true; }
-        if (IsKeyPressed(KEY_Q)) { swapHeld = true; key = true; }
+        if (IsKeyPressed(KEY_Q)) { f->swap = true; key = true; }
         if (IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB)) { f->inventoryToggle = true; key = true; }
         if (IsKeyPressed(KEY_P)) { f->statsToggle = true; key = true; }
         if (key) { g_scheme = INPUT_SCHEME_KEYBOARD; f->gesture = true; }
@@ -143,13 +148,12 @@ void Input_Update(const InputContext *ctx, InputFrame *f)
         f->gesture = gesture;                                      // ...but a touch still counts for opening the sound card
     } else if (ctx->walkOnly) {
         f->look = (Vector2){ 0 };
-        f->jump = f->fire = f->light = f->slide = f->reload = f->dive = f->drop = f->med = f->stim = false;
-        useHeld = swapHeld = false;
+        f->jump = f->fire = f->light = f->slide = f->reload = f->dive = f->drop = f->swap = false;
+        f->equip = f->useItem = 0; f->healSwap = false;
+        useHeld = false;
     }
     f->useHeld = useHeld;
-    f->use = useHeld && !g_prevUse;                                // USE and SWAP act once per press, not on every frame they are held
-    f->swap = swapHeld && !g_prevSwap;
+    f->use = useHeld && !g_prevUse;                                // USE acts once per press, not on every frame it is held (SWAP, the heal button and the wheel are already once)
     g_prevUse = useHeld;
-    g_prevSwap = swapHeld;
     f->scheme = g_scheme;
 }

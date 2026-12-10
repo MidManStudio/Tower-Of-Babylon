@@ -168,6 +168,7 @@ int main(void)
         msgs[2].kind = NET_MSG_DISCONNECT; msgs[2].u.disc.reason = NET_DISC_FULL;
         msgs[3].kind = NET_MSG_INPUT; msgs[3].u.input.tick = 1000; msgs[3].u.input.ackServerTick = 990; msgs[3].u.input.count = 4;
         for (int i = 0; i < 4; ++i) msgs[3].u.input.cmds[i] = NetCmd_Make(0.5f, -0.5f, (float)i, 0.1f, (uint16_t)(i * 211));
+        for (int i = 0; i < 4; ++i) { msgs[3].u.input.cmds[i].equip = (uint8_t)(i * 3); msgs[3].u.input.cmds[i].useItem = (uint8_t)(i == 2 ? 11 : 0); }     // the weapon wheel's pick and the heal button's item ride in each command (protocol 13)
         msgs[4].kind = NET_MSG_SNAPSHOT; msgs[4].u.snap.serverTick = 555; msgs[4].u.snap.started = 1; msgs[4].u.snap.margin = -3;
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
@@ -195,6 +196,22 @@ int main(void)
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.cheat == (NET_CHEAT_GOD | NET_CHEAT_FAST), "the cheats that are on come back as they went");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.nItem == 2 && back.u.snap.item[0].id == 3 && back.u.snap.item[0].kind == 1 && back.u.snap.item[0].px == 12000 && back.u.snap.item[0].pz == -5000 && back.u.snap.item[1].id == 9 && back.u.snap.item[1].kind == NET_ITEM_KIND_MAX && back.u.snap.item[1].count == 40, "and so do the items on the floor");
             Check(NetProto_Decode(buf, n4, &back) && back.u.snap.owner.hp == 200 && back.u.snap.owner.extra == 17 && back.u.snap.owner.status == NET_STATUS_MAX && back.u.snap.owner.bleed == 99 && back.u.snap.owner.heal == 7, "the owner's health, extra health, status, bleed and heal bytes come back as they went");
+        }
+        {   // a command carries its two asks (protocol 13, docs/quick_use.md)
+            NetMsg back; uint8_t b2[NET_MTU];
+            const size_t n3 = NetProto_Encode(&msgs[3], b2, sizeof b2);
+            Check(n3 > 0 && NetProto_Decode(b2, n3, &back) && back.u.input.cmds[1].equip == 3 && back.u.input.cmds[3].equip == 9 && back.u.input.cmds[2].useItem == 11 && back.u.input.cmds[0].useItem == 0 && back.u.input.cmds[0].equip == 0,
+                  "each command's equip and useItem come back as they went");
+            NetMsg plain = msgs[3];
+            for (int i = 0; i < 4; ++i) plain.u.input.cmds[i].equip = plain.u.input.cmds[i].useItem = 0;
+            const size_t n3p = NetProto_Encode(&plain, b2, sizeof b2);
+            Check(n3p == n3 && n3 == 56u, "an Input is the same 56 bytes whether the asks are there or not (two bytes a command, four commands)");
+            NetCmd c = NetCmd_Make(0.0f, 1.0f, 0.5f, 0.0f, 0);
+            Check(c.equip == 0 && c.useItem == 0, "a command made without them asks for nothing");
+            msgs[3].u.input.cmds[0].equip = 255; msgs[3].u.input.cmds[0].useItem = 255;
+            const size_t n3b = NetProto_Encode(&msgs[3], b2, sizeof b2);
+            Check(n3b > 0 && NetProto_Decode(b2, n3b, &back) && back.u.input.cmds[0].equip == 255 && back.u.input.cmds[0].useItem == 255, "the whole byte is carried (the server is the one that judges whether an id means anything)");
+            msgs[3].u.input.cmds[0].equip = 0; msgs[3].u.input.cmds[0].useItem = 0;
         }
         {   // every other player's team is on the wire (protocol 12, docs/modes.md)
             NetMsg back, a = msgs[4], b = msgs[4]; uint8_t ba[NET_MTU], bb[NET_MTU];

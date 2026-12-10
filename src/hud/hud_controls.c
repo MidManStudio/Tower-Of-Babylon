@@ -3,6 +3,9 @@
 // live in docs/hud.md, section "hud_controls.c"
 // ============================================================================
 #include "hud.h"
+#include "../inventory/item_types.h"
+#include "../ui/weapon_wheel.h"
+#include "../weapons/weapons.h"
 
 #include <string.h>
 
@@ -94,15 +97,43 @@ void HudControls_Draw(const HudView *v)
     RoundButton(L->jump, t->jumpHeld ? BLUE : DARKGRAY, "JUMP", t->jumpHeld);
 
     if (v->useShown) RoundButton(L->use, v->useLocked ? MAROON : DARKGREEN, v->useLabel, t->useHeld);
-    if (v->weaponsOwned > 1) RoundButton(L->swap, DARKGRAY, "SWAP", t->swapHeld);
+    if (v->wheelShown) {                                                                                 // the weapon button: it says what is in hand; a tap swaps, a hold opens the wheel
+        const WeaponDef *cur = Weapon_Def(v->wheelWeapon[v->wheelCurrent < 0 ? 0 : v->wheelCurrent]);
+        RoundButton(L->wheel, t->wheelOpen ? (Color){ 60, 60, 80, 255 } : DARKGRAY, TextFormat("%s", cur->name), t->wheelOpen);
+    }
     if (v->diveShown) RoundButton(L->dive, v->tooTiredToDive ? ORANGE : (Color){ 40, 120, 170, 255 }, "DIVE", false);   // tap it with the stick where the dive should go
     if (v->slideShown) RoundButton(L->slide, v->sliding ? SKYBLUE : (v->tooTiredToSlide ? ORANGE : (Color){ 40, 120, 170, 255 }), v->sliding ? "SLIDING" : "SLIDE", false);
     if (v->dropShown) RoundButton(L->drop, (Color){ 120, 62, 46, 255 }, "DROP", false);
-    if (v->medShown) RoundButton(L->med, v->medUseful ? (Color){ 175, 38, 52, 255 } : (Color){ 95, 62, 66, 255 }, TextFormat("MED\nx%d", v->medCount), false);
-    if (v->stimShown) {
-        RoundButton(L->stim, v->stimBusy ? (Color){ 52, 72, 96, 255 } : (Color){ 40, 125, 195, 255 }, TextFormat("STIM\nx%d", v->stimCount), false);
+    if (v->healShown) {                                                                                  // always there: it says what it would use and how many; dim when there is nothing to use or nothing it would do
+        const bool stim = v->healItem == ITEM_STIM;
+        const Color on = stim ? (Color){ 40, 125, 195, 255 } : (Color){ 175, 38, 52, 255 };
+        const Color col = v->healCount <= 0 ? (Color){ 70, 70, 76, 255 } : ((v->healUseful && !v->healBusy) ? on : (Color){ 95, 80, 84, 255 });
+        RoundButton(L->heal, col, v->healCount <= 0 && !stim ? "HEAL\nx0" : TextFormat("%s\nx%d", stim ? "STIM" : "MED", v->healCount), false);
         const float f = v->stim01 < 0.0f ? 0.0f : (v->stim01 > 1.0f ? 1.0f : v->stim01);
-        if (v->stimBusy && f > 0.0f) DrawRing((Vector2){ L->stim.x, L->stim.y }, L->stim.r + 3.0f, L->stim.r + 7.0f, -90.0f, -90.0f + 360.0f * f, 48, (Color){ 90, 200, 255, 255 });     // its time running out
+        if (v->healBusy && f > 0.0f) DrawRing((Vector2){ L->heal.x, L->heal.y }, L->heal.r + 3.0f, L->heal.r + 7.0f, -90.0f, -90.0f + 360.0f * f, 48, (Color){ 90, 200, 255, 255 });   // its time running out
+        if (v->healSwapShown) {                                                                          // the small swap icon: tap it to change between the medkit and the stim shot
+            DrawCircleV((Vector2){ L->healSwap.x, L->healSwap.y }, L->healSwap.r, Fade((Color){ 30, 34, 44, 255 }, 0.75f));
+            Ring(L->healSwap.x, L->healSwap.y, L->healSwap.r, 1.5f, Fade(WHITE, 0.7f));
+            DrawText("<>", (int)(L->healSwap.x - (float)MeasureText("<>", 13) / 2.0f), (int)L->healSwap.y - 6, 13, WHITE);
+        }
+    }
+    if (t->wheelOpen && v->wheelCount > 0) {                                                             // the wheel: a dark disc round the button, an entry for each weapon, the one in hand ringed, the one the finger points at lit
+        const float cx = t->wheelCx, cy = t->wheelCy, ring = L->wheelRing, er = L->wheelEntryRadius;
+        DrawCircleV((Vector2){ cx, cy }, ring + er + 8.0f, Fade(BLACK, 0.55f));
+        for (int i = 0; i < v->wheelCount; ++i) {
+            float ex, ey;
+            Wheel_EntryPos(v->wheelCount, i, cx, cy, ring, &ex, &ey);
+            const bool pick = i == t->wheelPick, cur = i == v->wheelCurrent;
+            DrawCircleV((Vector2){ ex, ey }, pick ? er + 4.0f : er, Fade(pick ? (Color){ 230, 190, 60, 255 } : (Color){ 60, 64, 80, 255 }, pick ? 0.92f : 0.85f));
+            Ring(ex, ey, pick ? er + 4.0f : er, cur ? 4.0f : 2.0f, cur ? (Color){ 255, 220, 90, 255 } : Fade(WHITE, 0.7f));
+            const char *nm = Weapon_Def(v->wheelWeapon[i])->name;
+            int size = 14; while (size > 9 && (float)MeasureText(nm, size) > er * 1.7f) --size;
+            DrawText(nm, (int)(ex - (float)MeasureText(nm, size) / 2.0f), (int)ey - size / 2, size, pick ? BLACK : WHITE);
+        }
+        if (t->wheelPick >= 0 && t->wheelPick < v->wheelCount) {
+            const char *nm = Weapon_Def(v->wheelWeapon[t->wheelPick])->name;
+            DrawText(nm, (int)(cx - (float)MeasureText(nm, 16) / 2.0f), (int)cy - 8, 16, (Color){ 255, 230, 120, 255 });
+        }
     }
     if (v->reloadShown) {
         // Grey while a reload can start, maroon when the magazine is empty, amber (and not pressable) while one runs, with a ring filling round it.

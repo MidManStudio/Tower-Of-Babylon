@@ -44,7 +44,10 @@ uint16_t NetPlay_Buttons(const SimCmd *s)
 NetCmd NetPlay_Take(NetPlay *n)
 {
     const SimCmd s = SimCmd_Take(&n->latch);
-    return NetCmd_Make(s.move.x, s.move.y, n->look.yaw, n->look.pitch, NetPlay_Buttons(&s));
+    NetCmd c = NetCmd_Make(s.move.x, s.move.y, n->look.yaw, n->look.pitch, NetPlay_Buttons(&s));
+    c.equip = (uint8_t)(s.equip > 0 && s.equip < 256 ? s.equip : 0);                 // the wheel's pick and the heal button's item ride in the command, once (the latch clears them)
+    c.useItem = (uint8_t)(s.useItem > 0 && s.useItem < 256 ? s.useItem : 0);
+    return c;
 }
 
 NetCmd NetPlay_CmdFn(void *user, uint32_t tick)

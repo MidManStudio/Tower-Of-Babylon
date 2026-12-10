@@ -69,6 +69,7 @@ static inline NetCmd NetVitals_Allow(NetCmd cmd, uint8_t status)
 {
     if (status == NETV_ALIVE || status >= NETV_STATUS_COUNT) return cmd;
     cmd.buttons = 0;
+    cmd.equip = cmd.useItem = 0;                                                  // nor takes a weapon in hand or uses an item (the wheel and the heal button are presses too)
     if (status == NETV_AUDIENCE) { cmd.moveX = 0; cmd.moveY = 0; return cmd; }
     if (cmd.moveX > NET_DOWNED_STICK) cmd.moveX = NET_DOWNED_STICK; else if (cmd.moveX < -NET_DOWNED_STICK) cmd.moveX = -NET_DOWNED_STICK;
     if (cmd.moveY > NET_DOWNED_STICK) cmd.moveY = NET_DOWNED_STICK; else if (cmd.moveY < -NET_DOWNED_STICK) cmd.moveY = -NET_DOWNED_STICK;

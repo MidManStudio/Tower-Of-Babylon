@@ -7,7 +7,7 @@
 // and walk-only states, and that no two controls sit on top of each other.
 // Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DINPUT_HEADLESS_TEST -Isrc tests/input_headless.c src/input/touch_controls.c src/hud/hud_layout.c -lm -o input_headless
+//   cc -O2 -std=c99 -DINPUT_HEADLESS_TEST -Isrc tests/input_headless.c src/input/touch_controls.c src/ui/weapon_wheel.c src/hud/hud_layout.c -lm -o input_headless
 // Run:
 //   ./input_headless
 #ifdef INPUT_HEADLESS_TEST
@@ -310,9 +310,81 @@ int main(void)
     Reset(); C.useAvailable = true;
     Step1(8, L->use.x, L->use.y);
     Check(O.useHeld && !O.lookActive, "with a door or pickup in reach it is");
-    Reset(); C.swapAvailable = true;
-    Step1(8, L->swap.x, L->swap.y);
-    Check(O.swapHeld, "SWAP with more than one weapon");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3;
+    Step1(8, L->wheel.x, L->wheel.y);
+    Check(!O.swapPressed && !O.wheelOpen && !O.lookActive && !O.fireHeld && !O.jumpHeld && O.wheelPick == -1 && O.wheelCommit == -1, "the weapon button, with a weapon carried: a finger on it is nothing yet (not a look finger either)");
+    Step(NULL, 0);
+    Check(O.swapPressed && !O.wheelOpen && O.wheelCommit == -1, "a quick tap swaps, on the frame the finger lifts");
+    Step(NULL, 0);
+    Check(!O.swapPressed, "once");
+    Reset();
+    Step1(8, L->wheel.x, L->wheel.y);
+    Check(O.lookActive && !O.swapPressed, "(no weapon carried: the button is not there, and the finger is the camera)");
+    Step(NULL, 0);
+    Check(!O.swapPressed && O.wheelCommit == -1, "and lifting it swaps nothing");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3; C.dt = 0.1f;
+    Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y);
+    Check(!O.wheelOpen, "held 0.2 s: the wheel is not open yet");
+    Step1(8, L->wheel.x, L->wheel.y);
+    Check(O.wheelOpen && Near(O.wheelCx, L->wheel.x, 0.01f) && Near(O.wheelCy, L->wheel.y, 0.01f) && O.wheelPick == -1, "held past 0.22 s the wheel opens round the button, and the finger points at nothing yet");
+    Step1(8, L->wheel.x, L->wheel.y - 50.0f);
+    Check(O.wheelOpen && O.wheelPick == 0, "slid up: the top entry");
+    Step1(8, L->wheel.x + 45.0f, L->wheel.y + 26.0f);
+    Check(O.wheelPick == 1, "slid right and down: the second entry (the entries sit round the ring, the first at the top, then clockwise)");
+    Step1(8, L->wheel.x - 45.0f, L->wheel.y + 26.0f);
+    Check(O.wheelPick == 2, "slid left and down: the third");
+    Step(NULL, 0);
+    Check(O.wheelCommit == 2 && !O.swapPressed && !O.wheelOpen, "let go over it: that entry is the pick, it is not also a swap, and the wheel is shut");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3;                                  // no frame time: a slide opens it by distance
+    Step1(8, L->wheel.x, L->wheel.y);
+    Step1(8, L->wheel.x, L->wheel.y - 10.0f);
+    Check(!O.wheelOpen, "slid 10 px: not yet (a finger that wobbles on the button is a tap)");
+    Step1(8, L->wheel.x, L->wheel.y - L->wheelMinDrag - 2.0f);
+    Check(O.wheelOpen && O.wheelPick == 0, "slid past the least that picks anything: open, and pointing");
+    Step(NULL, 0);
+    Check(O.wheelCommit == 0, "and letting go takes entry 0 (the fists, the first entry)");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3;                                 // landing off the centre: what counts is how far the finger has slid from WHERE IT LANDED
+    Step1(8, L->wheel.x, L->wheel.y + 26.0f);
+    Step1(8, L->wheel.x, L->wheel.y - 6.0f);
+    Check(O.wheelOpen && O.wheelPick == 0, "landed low on the button and slid up 32 px: the top entry (the slide is measured from the landing, not from the button's centre)");
+    Step(NULL, 0);
+    Check(O.wheelCommit == 0, "and letting go takes it");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3;
+    Step1(8, L->wheel.x, L->wheel.y);
+    Step1(8, L->wheel.x, L->wheel.y - 60.0f);
+    Step1(8, L->wheel.x + 3.0f, L->wheel.y - 2.0f);
+    Check(O.wheelOpen && O.wheelPick == -1, "slid out and back to the middle: open, pointing at nothing");
+    Step(NULL, 0);
+    Check(O.wheelCommit == -1 && !O.swapPressed, "and letting go there picks nothing and swaps nothing (a way to change your mind)");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 1; C.dt = 0.5f;
+    Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y - 80.0f);
+    Check(!O.wheelOpen, "with only one entry there is nothing to choose: the wheel does not open however long it is held");
+    Step(NULL, 0);
+    Check(O.swapPressed, "and the lift is a swap");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3; C.dt = 0.1f;
+    Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y - 60.0f);
+    C.walkOnly = true;
+    Step1(8, L->wheel.x, L->wheel.y - 60.0f);
+    Check(!O.wheelOpen && O.wheelPick == -1, "the inventory opens while the wheel is up: it shuts");
+    Step(NULL, 0);
+    Check(O.wheelCommit == -1 && !O.swapPressed, "and the finger lifting takes nothing");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3; C.dt = 0.1f;
+    Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y); Step1(8, L->wheel.x, L->wheel.y - 60.0f);
+    C.locked = true;
+    Step1(8, L->wheel.x, L->wheel.y - 60.0f);
+    Check(!O.wheelOpen && O.wheelPick == -1, "a door opens, or the player dies, while it is up: it shuts");
+    Step(NULL, 0);
+    Check(O.wheelCommit == -1 && !O.swapPressed, "and nothing is taken");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3; C.dt = 0.1f;
+    Step1(1, 200, 300);
+    Step2(1, 200 + R, 300, 8, L->wheel.x, L->wheel.y);
+    Step2(1, 200 + R, 300, 8, L->wheel.x, L->wheel.y - 60.0f);
+    Step2(1, 200 + R, 300, 8, L->wheel.x, L->wheel.y - 60.0f);
+    Step2(1, 200 + R, 300, 8, L->wheel.x, L->wheel.y - 60.0f);
+    Check(O.wheelOpen && O.stickActive && O.sprint, "the wheel can be held open while the other thumb keeps the stick (and the sprint) going");
+    Reset(); C.wheelAvailable = true; C.wheelCount = 3; C.dt = 0.5f;
+    Step1(5, 500, 100); Step1(5, 540, 90); Step1(5, 600, 80);
+    Check(!O.wheelOpen && O.lookActive, "a look finger that wanders over the weapon button does not open it");
     Reset(); C.lightAvailable = true;
     Step1(9, L->light.x, L->light.y);
     Check(O.lightPressed, "LIGHT with a flashlight, on the frame the finger lands");
@@ -337,7 +409,7 @@ int main(void)
     Check(!O.reloadPressed, "and none while only walking is allowed");
     Reset(); C.dropAvailable = true;
     Step1(10, L->drop.x, L->drop.y);
-    Check(O.dropPressed && !O.fireHeld && !O.jumpHeld && !O.reloadPressed && !O.useHeld && !O.swapHeld, "DROP with a weapon in hand, on the frame the finger lands, and it is not a fire, a jump, a reload, a use or a swap");
+    Check(O.dropPressed && !O.fireHeld && !O.jumpHeld && !O.reloadPressed && !O.useHeld && !O.swapPressed, "DROP with a weapon in hand, on the frame the finger lands, and it is not a fire, a jump, a reload, a use or a swap");
     Step1(10, L->drop.x, L->drop.y);
     Check(!O.dropPressed, "and only on that frame (a tap, not a hold: a held finger does not throw weapons away one after another)");
     Reset();
@@ -349,37 +421,31 @@ int main(void)
     Reset(); C.dropAvailable = true; C.locked = true;
     Step1(10, L->drop.x, L->drop.y);
     Check(!O.dropPressed, "nor while the controls are locked");
-    Reset(); C.medAvailable = true; C.stimAvailable = true;
-    Step1(10, L->med.x, L->med.y);
-    Check(O.medPressed && !O.stimPressed && !O.fireHeld && !O.jumpHeld && !O.dropPressed && !O.useHeld, "MED with a medkit carried, on the frame the finger lands, and it is nothing else");
-    Step1(10, L->med.x, L->med.y);
-    Check(!O.medPressed, "and only on that frame (a tap, not a hold: a held finger does not use up every medkit)");
-    Reset(); C.medAvailable = true; C.stimAvailable = true;
-    Step1(11, L->stim.x, L->stim.y);
-    Check(O.stimPressed && !O.medPressed && !O.fireHeld && !O.jumpHeld && !O.lightPressed, "STIM with a stim shot carried, on the frame the finger lands, and it is nothing else");
-    Step1(11, L->stim.x, L->stim.y);
-    Check(!O.stimPressed, "and only on that frame");
+    Reset(); C.healUsable = true; C.healItem = 4;
+    Step1(10, L->heal.x, L->heal.y);
+    Check(O.healPressed && !O.healSwapPressed && !O.fireHeld && !O.jumpHeld && !O.dropPressed && !O.useHeld && !O.lookActive, "the heal button, with something to use: pressed on the frame the finger lands, and it is nothing else");
+    Step1(10, L->heal.x, L->heal.y);
+    Check(!O.healPressed, "and only on that frame (a tap, not a hold: a held finger does not use up every medkit)");
     Reset();
-    Step1(10, L->med.x, L->med.y);
-    Check(!O.medPressed, "no MED button with no medkit (the touch falls through to the look finger)");
-    Reset();
-    Step1(11, L->stim.x, L->stim.y);
-    Check(!O.stimPressed, "and no STIM button with no stim shot");
-    Reset(); C.medAvailable = true;
-    Step1(11, L->stim.x, L->stim.y);
-    Check(!O.stimPressed, "a medkit carried does not put a STIM button on the screen");
-    Reset(); C.stimAvailable = true;
-    Step1(10, L->med.x, L->med.y);
-    Check(!O.medPressed, "nor a stim shot a MED one");
-    Reset(); C.medAvailable = true; C.stimAvailable = true; C.walkOnly = true;
-    Step1(10, L->med.x, L->med.y); Check(!O.medPressed, "no MED while only walking is allowed (the inventory is open)");
-    Step1(11, L->stim.x, L->stim.y); Check(!O.stimPressed, "nor STIM");
-    Reset(); C.medAvailable = true; C.stimAvailable = true; C.locked = true;
-    Step1(10, L->med.x, L->med.y); Check(!O.medPressed, "nor MED while the controls are locked (a door, or dead)");
-    Step1(11, L->stim.x, L->stim.y); Check(!O.stimPressed, "nor STIM");
-    Reset(); C.medAvailable = true; C.useAvailable = true;
-    Step1(10, L->med.x, L->med.y);
-    Check(O.medPressed && !O.useHeld, "MED is MED even with USE on offer (their circles are apart)");
+    Step1(10, L->heal.x, L->heal.y);
+    Check(!O.healPressed && !O.lookActive && !O.fireHeld, "with nothing to use the button is still THERE: a finger on it presses nothing and is not the camera (it never turns the view by accident)");
+    Reset(); C.healUsable = true; C.healSwapAvailable = true;
+    Step1(11, L->healSwap.x, L->healSwap.y);
+    Check(O.healSwapPressed && !O.healPressed && !O.lookActive, "the small swap icon, with both kinds carried: pressed on the frame the finger lands, and it does not use anything");
+    Step1(11, L->healSwap.x, L->healSwap.y);
+    Check(!O.healSwapPressed, "and only on that frame");
+    Reset(); C.healUsable = true;
+    Step1(11, L->healSwap.x, L->healSwap.y);
+    Check(!O.healSwapPressed && !O.healPressed && O.lookActive, "no swap icon with only one kind carried (the touch falls through to the look finger)");
+    Reset(); C.healUsable = true; C.healSwapAvailable = true; C.walkOnly = true;
+    Step1(10, L->heal.x, L->heal.y); Check(!O.healPressed, "no heal while only walking is allowed (the inventory is open)");
+    Step1(11, L->healSwap.x, L->healSwap.y); Check(!O.healSwapPressed, "nor the swap icon");
+    Reset(); C.healUsable = true; C.healSwapAvailable = true; C.locked = true;
+    Step1(10, L->heal.x, L->heal.y); Check(!O.healPressed, "nor while the controls are locked (a door, or dead)");
+    Step1(11, L->healSwap.x, L->healSwap.y); Check(!O.healSwapPressed, "nor the swap icon");
+    Reset(); C.healUsable = true; C.useAvailable = true;
+    Step1(10, L->heal.x, L->heal.y);
+    Check(O.healPressed && !O.useHeld, "the heal button is the heal button even with USE on offer (their circles are apart)");
 
     printf("The DIVE button (in the air after a sprinting jump, in SLIDE's place)\n");
     Reset(); C.diveAvailable = true;
@@ -455,8 +521,8 @@ int main(void)
     printf("Layout\n");
     {
         const UiRect inv = { 698, 8, 92, 36 };             // the INV button (src/inventory/inventory_ui.c), top right
-        const UiCircle round[] = { L->jump, L->use, L->swap, L->light, L->slide, L->reload, L->drop, L->med, L->stim, L->firePad };    // (DIVE is in SLIDE's place on purpose)
-        const char *rnames[] = { "jump", "use", "swap", "light", "slide", "reload", "drop", "med", "stim", "fire pad" };
+        const UiCircle round[] = { L->jump, L->use, L->wheel, L->light, L->slide, L->reload, L->drop, L->heal, L->healSwap, L->firePad };    // (DIVE is in SLIDE's place on purpose)
+        const char *rnames[] = { "jump", "use", "wheel", "light", "slide", "reload", "drop", "heal", "heal swap", "fire pad" };
         const int nr = (int)(sizeof round / sizeof round[0]);
         const UiRect flat[] = { inv, HudLayout_StatsButton() };
         const char *fnames[] = { "inv", "stats" };
@@ -469,8 +535,20 @@ int main(void)
         for (int j = 0; j < 2; ++j) if (flat[j].x < 0 || flat[j].y < 0 || flat[j].x + flat[j].w > TC_SCREEN_W || flat[j].y + flat[j].h > TC_SCREEN_H) { ++outside; printf("      outside the screen: %s\n", fnames[j]); }
         Check(outside == 0, "every control is inside the 800 x 450 screen");
         Check(overlaps == 0, "no two controls overlap (each is a place a thumb can land)");
+        {   // the weapon wheel, open: its disc and every entry stay on the screen, and the entries are apart from each other
+            const float reach = L->wheelRing + L->wheelEntryRadius + 8.0f;
+            Check(L->wheel.x - reach >= 0.0f && L->wheel.y - reach >= 0.0f && L->wheel.x + reach <= TC_SCREEN_W && L->wheel.y + reach <= TC_SCREEN_H, "the weapon wheel, open, is inside the screen");
+            int apart = 1;
+            for (int n = 2; n <= WHEEL_MAX; ++n)
+                for (int i = 0; i < n; ++i) for (int j = i + 1; j < n; ++j) {
+                    float ax, ay, bx, by;
+                    Wheel_EntryPos(n, i, 0.0f, 0.0f, L->wheelRing, &ax, &ay); Wheel_EntryPos(n, j, 0.0f, 0.0f, L->wheelRing, &bx, &by);
+                    if (hypotf(ax - bx, ay - by) < 2.0f * L->wheelEntryRadius * 0.95f && n <= 4) apart = 0;
+                }
+            Check(apart, "and with up to four entries no two overlap");
+        }
         Check(UiRect_Overlaps(HudLayout_StatsButton(), L->stickZone) == 0, "the STATS button is outside the stick zone");
-        Check(L->firePad.r >= 40.0f && L->jump.r >= 30.0f && L->use.r >= 30.0f && L->slide.r >= 30.0f && L->reload.r >= 28.0f && L->dive.r >= 30.0f && L->swap.r >= 24.0f && L->light.r >= 24.0f && L->drop.r >= 26.0f && L->med.r >= 26.0f && L->stim.r >= 26.0f, "the controls are thumb-sized (a 60 px disc is about 9 mm on the phone)");
+        Check(L->firePad.r >= 40.0f && L->jump.r >= 30.0f && L->use.r >= 30.0f && L->slide.r >= 30.0f && L->reload.r >= 28.0f && L->dive.r >= 30.0f && L->wheel.r >= 24.0f && L->light.r >= 24.0f && L->drop.r >= 26.0f && L->heal.r >= 26.0f && L->healSwap.r >= 12.0f, "the controls are thumb-sized (a 60 px disc is about 9 mm on the phone)");
         Check(L->stickMinX - R >= 0.0f && L->stickMaxX + R <= 400.0f + 0.01f + 50.0f, "the stick's range keeps its ring on screen (and mostly in the left half)");
         const float iconTop = L->stickMinY - R - L->sprintIconGap - 2.0f * L->sprintIconRadius;
         Check(iconTop >= 0.0f && L->stickMaxY + R <= TC_SCREEN_H + 0.01f, "with room above it for the sprint icon and below for the ring");

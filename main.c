@@ -35,6 +35,8 @@
 #include "lighting/lighting.h"
 #include "inventory/inventory.h"
 #include "inventory/quick_use.h"
+#include "net/net_gear.h"
+#include "ui/weapon_wheel.h"
 #include "inventory/inventory_ui.h"
 #include "ui/view_clip.h"
 #include "ui/highp_shader.h"
@@ -69,6 +71,7 @@
 // The rules of the game: one player on the tower and everything the rules need (src/sim/game_sim.h). It draws nothing, plays nothing and
 // reads no clock. This file gives it commands 30 times a second, plays what it reports, and draws what it holds (docs/sim.md).
 static GameSim g_sim;
+static QuickUse g_quickUse = { ITEM_MEDKIT };      // which healing item the heal button uses: the screen's own state (inventory/quick_use.h)
 
 // The depth range of the 3D view lives in ui/view_clip.h: the phone's browser may give a 16 bit depth
 // buffer, so the world uses a near plane of 0.25 and the hands get a range of their own.
@@ -359,7 +362,9 @@ static void NetWalkFrame(void)
         HudView tv = { 0 };
         SessionTouchView_Fill(&g_session.client, GetTime() * 1000.0, &tv);
         ictx.useAvailable = tv.useShown;
-        ictx.swapAvailable = tv.weaponsOwned > 1;
+        ictx.wheelAvailable = tv.wheelShown;
+        ictx.wheelCount = tv.wheelCount;
+        for (int i = 0; i < WHEEL_MAX; ++i) ictx.wheelWeapon[i] = tv.wheelWeapon[i];
         ictx.reloadAvailable = tv.reloadShown;
         ictx.dropAvailable = tv.dropShown;
     }
@@ -524,16 +529,22 @@ static void Frame(void)
     ictx.locked = g_sim.seq != SEQ_NONE || !g_sim.player.health.isAlive;
     ictx.walkOnly = g_sim.invOpen;
     ictx.useAvailable = useAvailable;
-    ictx.swapAvailable = Arsenal_OwnedCount(&g_sim.arsenal) > 1;
+    WeaponWheel wheel;                                                            // the weapon button: a tap swaps, a hold opens the wheel (the fists and the weapons held: ui/weapon_wheel.h, the entries a session fills the same way)
+    { NetOwnerState og; NetGear_Wire(&g_sim.arsenal, &og); WeaponWheel_Fill(&wheel, og.w0, og.w1, og.cur); }
+    ictx.wheelAvailable = wheel.n > 1;
+    ictx.wheelCount = wheel.n;
+    for (int i = 0; i < WHEEL_MAX; ++i) ictx.wheelWeapon[i] = wheel.weapon[i];
     ictx.lightAvailable = Inventory_Has(&g_sim.inv, ITEM_FLASHLIGHT);
     ictx.slideAvailable = GameSim_SlideButtonShown(&g_sim);
     ictx.reloadAvailable = Arsenal_CanReload(&g_sim.arsenal) && g_sim.player.health.isAlive;
     ictx.diveAvailable = GameSim_DiveButtonShown(&g_sim) && !g_sim.invOpen;       // in the air after a sprinting jump
-    QuickUseView quick;                                                           // MED and STIM: a button for each item that is carried (inventory/quick_use.h, the same answer a session's HUD gets)
-    QuickUse_Fill(&quick, g_sim.player.health.isAlive && g_sim.seq == SEQ_NONE && !g_sim.invOpen, Inventory_Count(&g_sim.inv, ITEM_MEDKIT), Inventory_Count(&g_sim.inv, ITEM_STIM),
+    QuickUseView quick;                                                           // the heal button: always there, uses the medkit or the stim shot that is selected (inventory/quick_use.h, the same answer a session's HUD will get)
+    const int medkits = Inventory_Count(&g_sim.inv, ITEM_MEDKIT), stims = Inventory_Count(&g_sim.inv, ITEM_STIM);
+    QuickUse_Fill(&g_quickUse, &quick, g_sim.player.health.isAlive && g_sim.seq == SEQ_NONE && !g_sim.invOpen, medkits, stims,
                   g_sim.player.health.hp >= g_sim.player.health.maxHp, g_sim.player.stimLeft > 0.0f);
-    ictx.medAvailable = quick.medShown;
-    ictx.stimAvailable = quick.stimShown;
+    ictx.healUsable = quick.usable;
+    ictx.healItem = (int)quick.item;
+    ictx.healSwapAvailable = quick.canSwap;
     ictx.blockedCount = Hud_BlockedRects(ictx.blocked, TC_MAX_BLOCKED - 1);
     if (TOWER_CHEATS) ictx.blockedCount += SoloCheat_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - 1 - ictx.blockedCount);      // the CHEAT button, and the panel while it is open
     {
@@ -542,6 +553,7 @@ static void Frame(void)
     }
     InputFrame in;
     Input_Update(&ictx, &in);
+    if (in.healSwap) QuickUse_Swap(&g_quickUse, medkits, stims);                 // the swap icon: the next frame's button uses the other kind
     if (in.inventoryToggle) g_sim.invOpen = !g_sim.invOpen;
     if (in.statsToggle && !g_sim.invOpen) Hud_ToggleStats();
     if (Hud_StatsOpen()) SoloCheat_Close();                                       // the two panels share a place: one at a time
@@ -702,7 +714,9 @@ static void Frame(void)
             hv.reloading = g_sim.arsenal.reloading; hv.reloadFrac = Arsenal_ReloadFraction(&g_sim.arsenal);
             hv.magEmpty = hv.magSize > 0 && hv.mag <= 0;
             hv.diveShown = ictx.diveAvailable;
-            hv.medShown = quick.medShown; hv.stimShown = quick.stimShown; hv.medCount = quick.medCount; hv.stimCount = quick.stimCount; hv.medUseful = quick.medUseful; hv.stimBusy = quick.stimBusy;
+            hv.wheelShown = wheel.n > 1; hv.wheelCount = wheel.n; hv.wheelCurrent = wheel.current;
+            for (int i = 0; i < WHEEL_MAX; ++i) hv.wheelWeapon[i] = wheel.weapon[i];
+            hv.healShown = true; hv.healItem = (int)quick.item; hv.healCount = quick.count; hv.healSwapShown = quick.canSwap; hv.healUseful = quick.useful; hv.healBusy = quick.busy;
             hv.tooTiredToDive = g_sim.player.exhausted || g_sim.player.stamina < STAMINA_DIVE_COST;
             hv.reloadShown = g_sim.player.health.isAlive && !g_sim.invOpen && (Arsenal_CanReload(&g_sim.arsenal) || g_sim.arsenal.reloading);
             hv.weaponWears = held->kind == WEAPON_KIND_MELEE && held->durability > 0;

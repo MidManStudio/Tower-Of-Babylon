@@ -385,12 +385,16 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 
     // Nothing is live while a door opens or the player is dead, and with the inventory open only walking is.
     if (s->seq != SEQ_NONE || !s->player.health.isAlive || s->invOpen) {
-        cmd.jump = cmd.fire = cmd.fireHeld = cmd.use = cmd.swap = cmd.light = cmd.slide = cmd.reload = cmd.useHeld = cmd.dive = cmd.med = cmd.stim = false;
+        cmd.jump = cmd.fire = cmd.fireHeld = cmd.use = cmd.swap = cmd.light = cmd.slide = cmd.reload = cmd.useHeld = cmd.dive = false;
+        cmd.equip = cmd.useItem = 0;
         if (s->seq != SEQ_NONE || !s->player.health.isAlive) cmd.move = (Vector2){ 0 };
     }
     if (cmd.light && Inventory_Has(&s->inv, ITEM_FLASHLIGHT)) ToggleTorch(s);
-    if (cmd.med) GameSim_UseItem(s, ITEM_MEDKIT);
-    if (cmd.stim) GameSim_UseItem(s, ITEM_STIM);
+    if (cmd.useItem) GameSim_UseItem(s, (ItemId)cmd.useItem);
+    if (cmd.equip && s->seq == SEQ_NONE && s->player.health.isAlive) {              // the weapon wheel: take that weapon in hand (the fists, or one that is held)
+        const int w = cmd.equip - 1;
+        if (w >= 0 && w < WEAPON_COUNT && (w == WEAPON_HANDS || s->arsenal.owned[w])) Arsenal_Equip(&s->arsenal, (WeaponId)w);
+    }
     if (cmd.slide) TrySlide(s);
     if (cmd.dive) TryDive(s, cmd.move);
 

@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -18,6 +18,7 @@
 #include "enemies/enemy_plan.h"
 #include "gvex/gvex_world.h"
 #include "net/net_client.h"
+#include "inventory/item_types.h"
 #include "net/net_loopback.h"
 #include "net/net_server.h"
 #include "net/net_gear.h"
@@ -54,6 +55,7 @@ static int g_mode;                                         // set by the test be
 static int g_pinOn;                                        // the player-against-player tests hold both players where they were put (the server owns the positions)
 static Vector3 g_pinPos[2];
 static int g_cheatsOn;                                     // set by the test before World(): the server allows the cheat panel's cheats (and says so in its Welcome)
+static int g_equip[2], g_useItem[2];                       // set by the test: the weapon wheel's pick (weapon id + 1) and the heal button's item, each sent once
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
 static float g_yaw[2];                                     // and which way it looks (radians)
@@ -64,7 +66,10 @@ static NetCmd Cmd(void *user, uint32_t tick)
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
     const uint16_t once = g_press[k]; g_press[k] = 0;
-    return NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
+    NetCmd c = NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
+    c.equip = (uint8_t)g_equip[k]; c.useItem = (uint8_t)g_useItem[k];
+    g_equip[k] = g_useItem[k] = 0;
+    return c;
 }
 
 static void World(float latency, float jitter, float loss)
@@ -839,6 +844,31 @@ int main(void)
         g_press[0] = NET_BTN_SWAP; Run(250.0);
         Check(c1 != c0 && c2 != c1 && c2 != c0 && g_srv.c[0].arsenal.current == c0 && g_cl[0].gear.cur == c0, "SWAP goes round the hands and the two held weapons, and back (three presses), the screen following");
 
+        // the weapon wheel's pick (protocol 13): that weapon in hand, whichever it is, if it is held
+        {
+            const WeaponId wa = (WeaponId)g_cl[0].gear.w0, wb = (WeaponId)g_cl[0].gear.w1;
+            g_equip[0] = wb + 1; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == wb && g_cl[0].gear.cur == wb, "the wheel's pick takes that weapon straight in hand, and the screen is told");
+            g_equip[0] = wa + 1; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == wa, "and the other");
+            g_equip[0] = WEAPON_HANDS + 1; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == WEAPON_HANDS && g_cl[0].gear.cur == WEAPON_HANDS, "and the fists, which are always an entry");
+            g_equip[0] = wb + 1; Run(250.0); g_equip[0] = wb + 1; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == wb, "a pick of the weapon already in hand changes nothing");
+            WeaponId notHeld = WEAPON_HANDS;
+            for (int w = 1; w < WEAPON_COUNT; ++w) if (!g_srv.c[0].arsenal.owned[w]) { notHeld = (WeaponId)w; break; }
+            g_equip[0] = notHeld + 1; Run(250.0);
+            Check(notHeld != WEAPON_HANDS && g_srv.c[0].arsenal.current == wb && !g_srv.c[0].arsenal.owned[notHeld], "a weapon that is not held is not taken (the server does not trust a command)");
+            g_equip[0] = 200; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == wb, "nor an id that does not exist");
+            g_equip[0] = wa + 1; g_srv.c[0].vit.status = NETV_AUDIENCE; Run(250.0);
+            g_srv.c[0].vit.status = NETV_ALIVE;
+            Check(g_srv.c[0].arsenal.current == wb, "a player who is out takes nothing in hand");
+            g_useItem[0] = ITEM_MEDKIT; g_equip[0] = 0; Run(250.0);
+            Check(g_srv.c[0].arsenal.current == wb && g_srv.c[0].vit.status == NETV_ALIVE, "an item to use is carried in the command and, until the session has a bag, not acted on (nothing breaks, nothing changes)");
+            g_equip[0] = c0 + 1; Run(250.0);                                                 // (and back to what was in hand, for what follows)
+        }
+
         // drop: the weapon in hand goes on the floor, the hands come up
         const int before = PickupPool_Count(&g_srv.items);
         g_press[0] = NET_BTN_DROP; Run(300.0);
@@ -908,6 +938,7 @@ int main(void)
         g_srv.c[1].player.position = (Vector3){ base.x + 40.0f, base.y, base.z };
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
         Check(hv.alive && !hv.useShown && hv.weaponsOwned == 0 && !hv.reloadShown && !hv.dropShown, "empty-handed with nothing near: no USE, no SWAP, no RELOAD, no DROP (there is nothing to put down)");
+        Check(!hv.wheelShown && hv.wheelCount == 0, "and no weapon wheel (nothing to choose between)");
         g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
         g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHOTGUN, .count = 1, .pos = { base.x + 12.0f, 0.0f, base.z } };
         Run(400.0);
@@ -923,6 +954,7 @@ int main(void)
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
         Check(g_srv.c[0].arsenal.current == WEAPON_PISTOL && hv.weaponsOwned == 1 && !hv.useShown, "after picking it up: one weapon held (no SWAP yet) and nothing left to use");
         Check(hv.dropShown, "with a weapon in hand the DROP button is shown");
+        Check(hv.wheelShown && hv.wheelCount == 2 && hv.wheelWeapon[0] == WEAPON_HANDS && hv.wheelWeapon[1] == WEAPON_PISTOL && hv.wheelCurrent == 1, "and the weapon button: a wheel of the fists and the pistol, the pistol in hand (the same entries single play fills)");
         Check(!hv.reloadShown, "a loaded pistol with no rounds in the bag: no RELOAD");
         g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 20;
         Run(300.0);
@@ -961,6 +993,7 @@ int main(void)
         Run(500.0);
         memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
         Check(!hv.alive && !hv.useShown && !hv.reloadShown && !hv.dropShown, "a player who is down themselves has no USE, no RELOAD and no DROP");
+        Check(!hv.wheelShown, "and no weapon wheel (they can take nothing in hand)");
         Finish();
     }
 

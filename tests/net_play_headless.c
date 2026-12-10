@@ -89,7 +89,20 @@ int main(void)
         Check(fabsf(mx - 0.447f) < 0.02f && fabsf(my + 0.894f) < 0.02f, "the stick goes into the command (its length held to 1 as on the wire)");
         Check((c.buttons & NET_BTN_SPRINT) && (c.buttons & NET_BTN_JUMP), "sprint held and a jump pressed are in it");
         Check(Near(NetCmd_Yaw(&c), 1.0f, 0.001f), "and the yaw the player is looking at");
+        Check(c.equip == 0 && c.useItem == 0, "with nothing asked for, the command asks for nothing");
         in.jump = false;
+        {   // the weapon wheel's pick and the heal button's item go into the command, once (protocol 13)
+            InputFrame pick; memset(&pick, 0, sizeof pick);
+            pick.equip = 4; pick.useItem = 11;
+            NetPlay_Input(&n, &pick, 400.0f);
+            NetCmd c2 = NetPlay_Take(&n);
+            Check(c2.equip == 4 && c2.useItem == 11, "a weapon to take in hand and an item to use go into the command as they were asked");
+            NetCmd c3 = NetPlay_Take(&n);
+            Check(c3.equip == 0 && c3.useItem == 0, "and only once: the next command asks for nothing");
+            pick.equip = 0; pick.useItem = 11;
+            NetPlay_Input(&n, &pick, 400.0f);
+            Check(NetPlay_CmdFn(&n, 9).useItem == 11, "(the client's own command function carries them too)");
+        }
         NetPlay_Input(&n, &in, 400.0f);
         c = NetPlay_Take(&n);
         Check((c.buttons & NET_BTN_SPRINT) && !(c.buttons & NET_BTN_JUMP), "the next tick: the held sprint stays, the one press was used up");

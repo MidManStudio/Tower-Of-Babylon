@@ -30,7 +30,9 @@ typedef struct {
     bool    jump;                     // try to jump this frame
     bool    fire;                     // held (and, with a gun in hand, it aims down the sights while it is)
     bool    use, swap, light, slide, reload, dive, drop;  // once per press (reload: the R key or the RELOAD button; dive: the DIVE button or V; drop: the G key or the DROP button, which put the weapon in hand on the floor in a session)
-    bool    med, stim;                // once per press: the MED and STIM buttons or the H and T keys: use a medkit, use a stim shot (docs/quick_use.md)
+    int     equip;                    // 0, or a weapon id + 1 to take in hand: the weapon wheel's pick (or the 1, 2, 3 keys: fists, then the weapons held), once (docs/quick_use.md)
+    int     useItem;                  // 0, or the item id to use: the heal button (or H) when it has something to use, once
+    bool    healSwap;                 // the heal button's swap icon (or Y): once; the screen changes which healing item the button uses
     bool    useHeld;                  // USE is down right now (the unlock console is worked by holding it)
     bool    inventoryToggle;          // the I or Tab key (the INV button is a tap: Input_NewTap)
     bool    statsToggle;              // the P key (the STATS button is a tap)

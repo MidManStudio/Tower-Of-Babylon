@@ -60,22 +60,31 @@ int main(void)
         Check(t.jump && t.move.y == 0.0f, "a jump pressed in one frame and gone by the next is still there at the step (and the stick is as last seen)");
         t = SimCmd_Take(&c);
         Check(!t.jump, "and it is taken: the next step does not jump again");
-        {   // the quick-use buttons (docs/quick_use.md) are presses like any other
-            InputFrame tapMed = none, tapStim = none;
-            tapMed.med = true; tapStim.stim = true;
-            SimCmd_Add(&c, &tapMed); SimCmd_Add(&c, &none);
+        {   // the weapon wheel's pick and the heal button's item are asks like any other (docs/quick_use.md)
+            InputFrame pickShotgun = none, useMed = none, useStim = none, pickFists = none;
+            pickShotgun.equip = 4; useMed.useItem = 4; useStim.useItem = 11; pickFists.equip = 1;
+            SimCmd_Add(&c, &pickShotgun); SimCmd_Add(&c, &none);
             t = SimCmd_Take(&c);
-            Check(t.med && !t.stim, "a MED press that was over before the step is still there at the step, and is not a STIM");
+            Check(t.equip == 4 && t.useItem == 0, "a pick that was over before the step is still there at the step, and it is not an item");
             t = SimCmd_Take(&c);
-            Check(!t.med, "and it is taken: the next step uses no second medkit");
-            SimCmd_Add(&c, &tapStim); SimCmd_Add(&c, &none);
+            Check(t.equip == 0, "and it is taken: the next step takes no second weapon");
+            SimCmd_Add(&c, &useMed); SimCmd_Add(&c, &none);
             t = SimCmd_Take(&c);
-            Check(t.stim && !t.med, "a STIM press likewise");
-            SimCmd_Add(&c, &tapMed); SimCmd_Add(&c, &tapStim);
+            Check(t.useItem == 4 && t.equip == 0, "an item to use likewise");
+            SimCmd_Add(&c, &pickShotgun); SimCmd_Add(&c, &useStim);
             t = SimCmd_Take(&c);
-            Check(t.med && t.stim, "both in one tick are both there");
+            Check(t.equip == 4 && t.useItem == 11, "both in one tick are both there");
+            SimCmd_Add(&c, &pickShotgun); SimCmd_Add(&c, &pickFists);
             t = SimCmd_Take(&c);
-            Check(!t.med && !t.stim, "and both are taken");
+            Check(t.equip == 1, "two picks before a step: the newest wins");
+            SimCmd_Add(&c, &useMed); SimCmd_Add(&c, &useStim);
+            t = SimCmd_Take(&c);
+            Check(t.useItem == 11, "and two items to use: the newest wins");
+            t = SimCmd_Take(&c);
+            Check(t.equip == 0 && t.useItem == 0, "and everything is taken");
+            SimCmd_Add(&c, &pickFists); SimCmd_Add(&c, &none);
+            t = SimCmd_Take(&c);
+            Check(t.equip == 1, "a pick of the fists (weapon id 0, sent as 1) is not nothing");
         }
         InputFrame tapFire = Frame(0, 0, false, false, true, false);
         SimCmd_Add(&c, &tapFire); SimCmd_Add(&c, &none);

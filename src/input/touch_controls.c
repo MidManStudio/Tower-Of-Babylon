@@ -22,13 +22,14 @@ static const TcLayout g_layout = {
     .lookGain = 2.0f, .fireLookGain = 1.0f, .aimDeadzone = 0.10f, .aimFullAt = 0.85f, .aimCurve = 1.6f, .aimRatePx = 720.0f,
     .jump = { 760.0f, 175.0f, 37.0f },
     .use = { 639.0f, 172.0f, 46.0f },
-    .swap = { 632.0f, 258.0f, 30.0f },
+    .wheel = { 632.0f, 258.0f, 30.0f },         // where SWAP was: a tap still swaps; hold and slide opens the weapon wheel round it (ring 84, entries 34: it all stays on the screen)
+    .wheelRing = 84.0f, .wheelEntryRadius = 34.0f, .wheelHoldSecs = 0.22f, .wheelMinDrag = 22.0f,
     .light = { 700.0f, 88.0f, 32.0f },
     .slide = { 606.0f, 357.0f, 37.0f },
     .drop = { 470.0f, 350.0f, 30.0f },          // the roomiest free spot (40 px to spare all round): between the stick zone and SLIDE, beneath the stats popup, and away from the thumbs that fight, so a weapon is not thrown away by accident
     .reload = { 668.0f, 408.0f, 30.0f },       // not in the sketch: the one free spot big enough, clear of SLIDE and the fire pad by 13 and 7 px
-    .med = { 620.0f, 56.0f, 30.0f },            // the roomiest free spots of a search of the whole right half (54 px to spare at this one, 34 at the next): up in the top right, away from the thumbs that fight, because a medkit is used in a calm moment
-    .stim = { 766.0f, 104.0f, 28.0f },
+    .heal = { 620.0f, 56.0f, 30.0f },           // the roomiest free spot of a search of the whole right half (54 px to spare): up in the top right, away from the thumbs that fight, because healing is done in a calm moment
+    .healSwap = { 618.0f, 104.0f, 15.0f },     // the small swap icon, just under it (clear of LIGHT, PICKUP and the stats popup)
     .dive = { 606.0f, 357.0f, 37.0f },         // where SLIDE is: they are never there together (a slide needs a forward sprint on the ground, a dive the air after a sprinting jump)
 };
 
@@ -80,14 +81,14 @@ static int AssignRole(TcState *s, float x, float y, const TcContext *ctx)
     if (ctx->walkOnly) return TC_ROLE_IGNORE;                                                  // the inventory is open: the right half is for taps
 
     if (ctx->useAvailable && UiCircle_Contains(L->use, x, y)) return TC_ROLE_USE;
-    if (ctx->swapAvailable && UiCircle_Contains(L->swap, x, y)) return TC_ROLE_SWAP;
+    if (ctx->wheelAvailable && UiCircle_Contains(L->wheel, x, y)) return TC_ROLE_WHEEL;
     if (ctx->lightAvailable && UiCircle_Contains(L->light, x, y)) return TC_ROLE_LIGHT;
     if (ctx->diveAvailable && UiCircle_Contains(L->dive, x, y)) return TC_ROLE_DIVE;
     if (ctx->slideAvailable && UiCircle_Contains(L->slide, x, y)) return TC_ROLE_SLIDE;
     if (ctx->reloadAvailable && UiCircle_Contains(L->reload, x, y)) return TC_ROLE_RELOAD;
     if (ctx->dropAvailable && UiCircle_Contains(L->drop, x, y)) return TC_ROLE_DROP;
-    if (ctx->medAvailable && UiCircle_Contains(L->med, x, y)) return TC_ROLE_MED;
-    if (ctx->stimAvailable && UiCircle_Contains(L->stim, x, y)) return TC_ROLE_STIM;
+    if (ctx->healSwapAvailable && UiCircle_Contains(L->healSwap, x, y)) return TC_ROLE_HEAL_SWAP;
+    if (UiCircle_Contains(L->heal, x, y)) return TC_ROLE_HEAL;                              // always there: a finger on it is never the look finger
     if (UiCircle_Contains(L->jump, x, y)) return TC_ROLE_JUMP;
     if (UiCircle_Contains(L->firePad, x, y)) return HasRole(s, TC_ROLE_FIRE) ? TC_ROLE_IGNORE : TC_ROLE_FIRE;
     return HasRole(s, TC_ROLE_LOOK) ? TC_ROLE_IGNORE : TC_ROLE_LOOK;                          // a free spot on the right: the camera finger
@@ -97,6 +98,7 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
 {
     const TcLayout *L = &g_layout;
     memset(out, 0, sizeof *out);
+    out->wheelPick = out->wheelCommit = -1;
     if (count > TC_MAX_TOUCHES) count = TC_MAX_TOUCHES;
 
     // 1. A finger that lifted gives up its job.
@@ -104,7 +106,13 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
         if (!s->slot[i].used) continue;
         bool still = false;
         for (int t = 0; t < count; ++t) if (touches[t].id == s->slot[i].id) { still = true; break; }
-        if (!still) s->slot[i].used = false;
+        if (still) continue;
+        const TcSlot *gone = &s->slot[i];
+        if (gone->role == TC_ROLE_WHEEL) {                                              // the weapon button's finger lifted: a quick tap swaps, a finger over an entry takes that weapon
+            if (!gone->wheelOpen) out->swapPressed = true;
+            else out->wheelCommit = Wheel_Pick(ctx->wheelCount, gone->lastX - gone->downX, gone->lastY - gone->downY, L->wheelMinDrag);
+        }
+        s->slot[i].used = false;
     }
     // 2. The inventory just opened: every finger but the stick becomes a plain tap, so a look finger does not carry on turning the camera.
     if (ctx->walkOnly && !s->prevWalkOnly)
@@ -123,6 +131,7 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
         TcSlot *sl = &s->slot[free];
         sl->used = true; sl->fresh = true; sl->id = touches[t].id;
         sl->lastX = touches[t].x; sl->lastY = touches[t].y;
+        sl->downX = touches[t].x; sl->downY = touches[t].y; sl->heldT = 0.0f; sl->wheelOpen = false;
         sl->role = AssignRole(s, touches[t].x, touches[t].y, ctx);
     }
 
@@ -167,13 +176,22 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
             }
             case TC_ROLE_JUMP: out->jumpHeld = true; break;
             case TC_ROLE_USE:  out->useHeld = true; break;
-            case TC_ROLE_SWAP: out->swapHeld = true; break;
+            case TC_ROLE_WHEEL: {                                                  // a tap swaps (on lifting); held or slid, the wheel opens round the button and the finger picks by direction
+                sl->heldT += ctx->dt;
+                const float ddx = px - sl->downX, ddy = py - sl->downY;
+                if (!sl->wheelOpen && ctx->wheelCount > 1 && (sl->heldT >= L->wheelHoldSecs || ddx * ddx + ddy * ddy >= L->wheelMinDrag * L->wheelMinDrag)) sl->wheelOpen = true;
+                if (sl->wheelOpen) {
+                    out->wheelOpen = true; out->wheelCx = L->wheel.x; out->wheelCy = L->wheel.y;
+                    out->wheelPick = Wheel_Pick(ctx->wheelCount, ddx, ddy, L->wheelMinDrag);
+                }
+                break;
+            }
             case TC_ROLE_LIGHT: if (sl->fresh) out->lightPressed = true; break;
             case TC_ROLE_SLIDE: if (sl->fresh) out->slidePressed = true; break;
             case TC_ROLE_RELOAD: if (sl->fresh) out->reloadPressed = true; break;
             case TC_ROLE_DROP: if (sl->fresh) out->dropPressed = true; break;
-            case TC_ROLE_MED:  if (sl->fresh) out->medPressed = true; break;
-            case TC_ROLE_STIM: if (sl->fresh) out->stimPressed = true; break;
+            case TC_ROLE_HEAL: if (sl->fresh && ctx->healUsable) out->healPressed = true; break;
+            case TC_ROLE_HEAL_SWAP: if (sl->fresh) out->healSwapPressed = true; break;
             case TC_ROLE_DIVE: if (sl->fresh) out->divePressed = true; break;
             default: break;
         }
@@ -212,11 +230,13 @@ void Tc_Update(TcState *s, const TcTouch *touches, int count, const TcContext *c
     // 6. What the game allows right now.
     if (ctx->locked) {
         out->moveX = out->moveY = out->lookDX = out->lookDY = out->aimX = out->aimY = 0.0f;
-        out->sprint = out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->medPressed = out->stimPressed = false;
+        out->sprint = out->fireHeld = out->jumpHeld = out->useHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->swapPressed = out->healPressed = out->healSwapPressed = out->wheelOpen = false;
+        out->wheelPick = out->wheelCommit = -1;
         out->aimActive = false;
     } else if (ctx->walkOnly) {
         out->lookDX = out->lookDY = out->aimX = out->aimY = 0.0f;
-        out->fireHeld = out->jumpHeld = out->useHeld = out->swapHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->medPressed = out->stimPressed = false;
+        out->fireHeld = out->jumpHeld = out->useHeld = out->lightPressed = out->slidePressed = out->reloadPressed = out->divePressed = out->dropPressed = out->swapPressed = out->healPressed = out->healSwapPressed = out->wheelOpen = false;
+        out->wheelPick = out->wheelCommit = -1;
         out->aimActive = false;
     }
 }

@@ -971,32 +971,32 @@ int main(void)
         Inventory_Add(&sim.inv, ITEM_STIM, 2);
         sim.player.health.hp = 50.0f;
         TallyClear();
-        SimCmd c = None(); c.med = true;
+        SimCmd c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && fabsf(sim.player.health.hp - (50.0f + Item_HealAmount(ITEM_MEDKIT))) < 0.5f, "the MED button's command uses one medkit from the bag, and its health comes back");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && fabsf(sim.player.health.hp - (50.0f + Item_HealAmount(ITEM_MEDKIT))) < 0.5f, "the heal button's command with the medkit selected uses one medkit from the bag, and its health comes back");
         Check(T.kind[SIMEV_HEAL_FLASH] == 1 && T.snd[SIMSND_USEITEM] == 1, "with the green flash and the sound, as from the inventory");
         TallyClear();
         Stp(None());
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "and a command is one use: a step with no press uses nothing");
         sim.player.health.hp = sim.player.health.maxHp;
         TallyClear();
-        c = None(); c.med = true;
+        c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a medkit at full health is kept (the inventory's rule: the button does not waste it)");
         TallyClear();
-        c = None(); c.stim = true;
+        c = None(); c.useItem = ITEM_STIM;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && sim.player.stimLeft > Item_EffectSecs(ITEM_STIM) - 0.2f, "the STIM button's command uses one stim shot and it starts");
+        Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && sim.player.stimLeft > Item_EffectSecs(ITEM_STIM) - 0.2f, "the same command with the stim shot selected uses one stim shot and it starts");
         TallyClear();
-        c = None(); c.stim = true;
+        c = None(); c.useItem = ITEM_STIM;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && Said("STIM SHOT IS STILL WORKING"), "a second press while it works is refused and the item is kept");
-        c = None(); c.med = true; c.stim = true;
         sim.player.health.hp = 40.0f;
+        c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "both buttons in one tick are both taken (the last medkit goes)");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "the last medkit goes with one press, while a stim shot is working");
         TallyClear();
-        c = None(); c.med = true;
+        c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0 && !GameSim_UseItem(&sim, ITEM_MEDKIT), "with none carried a press does nothing, and the function says so");
         // not while the inventory is open, not while a door opens, not when dead
@@ -1004,7 +1004,7 @@ int main(void)
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
         sim.player.health.hp = 30.0f;
         sim.invOpen = true;
-        c = None(); c.med = true;
+        c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && sim.player.health.hp <= 31.0f, "with the inventory open the button's command does nothing (only walking is live)");
         sim.invOpen = false;
@@ -1019,6 +1019,45 @@ int main(void)
         Check(!GameSim_UseItem(&sim, ITEM_MEDKIT), "and nothing is used while a door opens");
         Boot(1);
         Check(!GameSim_UseItem(&sim, ITEM_STIM), "no item, nothing used");
+    }
+
+    printf("\nThe weapon wheel's command (docs/quick_use.md)\n");
+    {
+        Boot(1);
+        Arsenal_Give(&sim.arsenal, WEAPON_PISTOL);
+        Arsenal_Give(&sim.arsenal, WEAPON_SHOTGUN);
+        Check(sim.arsenal.owned[WEAPON_PISTOL] && sim.arsenal.owned[WEAPON_SHOTGUN], "(set up: a pistol and a shotgun are held)");
+        SimCmd c = None(); c.equip = WEAPON_SHOTGUN + 1;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_SHOTGUN, "the wheel's pick takes that weapon in hand, whichever it is (not just the next one)");
+        c = None(); c.equip = WEAPON_HANDS + 1;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_HANDS, "the fists are an entry too");
+        c = None(); c.equip = WEAPON_PISTOL + 1;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_PISTOL, "and the other weapon");
+        c = None(); c.equip = WEAPON_RIFLE + 1;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_PISTOL, "a weapon that is not held is not taken (a command is not trusted)");
+        c = None(); c.equip = 200;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_PISTOL, "nor an id that does not exist");
+        c = None(); c.equip = 0;
+        Stp(c);
+        Check(sim.arsenal.current == WEAPON_PISTOL, "no pick, no change");
+        c = None(); c.swap = true;
+        Stp(c);
+        Check(sim.arsenal.current != WEAPON_PISTOL, "the quick tap is still the old swap");
+        sim.invOpen = true;
+        c = None(); c.equip = WEAPON_HANDS + 1;
+        const WeaponId before = sim.arsenal.current;
+        Stp(c);
+        Check(sim.arsenal.current == before, "with the inventory open the pick does nothing");
+        sim.invOpen = false;
+        sim.player.health.isAlive = false;
+        c = None(); c.equip = WEAPON_HANDS + 1;
+        Stp(c);
+        Check(sim.arsenal.current == before, "and a player who is dead takes nothing in hand");
     }
 
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);
