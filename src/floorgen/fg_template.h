@@ -84,9 +84,10 @@ static inline uint32_t FgData_Byte(uint32_t h, unsigned b) { return (h ^ (b & 25
 static inline uint32_t FgData_Str(uint32_t h, const char *s) { while (*s) h = FgData_Byte(h, (unsigned char)*s++); return FgData_Byte(h, 0u); }
 static inline uint32_t FgData_Hash(const FgRecipeData *r, const FgTemplateSet *set)
 {
-    const int v[8] = { r->bossEvery, r->safeFirst, r->safeOneIn, r->missionFirst, r->smallMax, r->mediumMax, r->largeMax, r->specialMax };
+    const int v[] = { r->bossEvery, r->safeFirst, r->safeOneIn, r->missionFirst, r->smallMax, r->mediumMax, r->largeMax, r->specialMax,
+                      r->stackFirst, r->stackOneIn, r->levels3PerMille, r->levels4PerMille, r->holes2PerMille, r->holes3PerMille, r->holes4PerMille };
     uint32_t h = 2166136261u;
-    for (int i = 0; i < 8; ++i) for (int k = 0; k < 4; ++k) h = FgData_Byte(h, (unsigned)v[i] >> (8 * k));
+    for (int i = 0; i < (int)(sizeof v / sizeof v[0]); ++i) for (int k = 0; k < 4; ++k) h = FgData_Byte(h, (unsigned)v[i] >> (8 * k));
     for (int i = 0; i < set->n; ++i) {
         const FgTemplate *t = &set->t[i];
         h = FgData_Str(h, t->id);

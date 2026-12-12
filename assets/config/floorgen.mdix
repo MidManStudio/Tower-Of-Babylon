@@ -17,6 +17,10 @@
   // mission_first_floor the first floor that asks for mission sites and special rooms (they are sockets: the generator only reserves the room)
   // mission_*_max       a floor asks for 0 to this many sites of each size, rolled from the floor seed; fewer are placed when no zone fits
   // special_max         the same for special rooms
+  // stack_first_floor   the first floor that can have a stacked zone (one zone with decks above it, joined by stairs through holes)
+  // stack_one_in        about one floor in this many (from stack_first_floor, not a boss floor) has one
+  // levels_*_per_mille  of those, how many in a thousand want 3 and 4 levels (the rest want 2); fewer are built when no zone takes them
+  // holes_*_per_mille   how many in a thousand want 2, 3 and 4 holes in each deck (the rest want 1); as many as fit are cut
   floorgen:
     boss_every          = 10,
     safe_first_floor    = 3,
@@ -25,5 +29,12 @@
     mission_small_max   = 2,
     mission_medium_max  = 1,
     mission_large_max   = 1,
-    special_max         = 1
+    special_max         = 1,
+    stack_first_floor   = 2,
+    stack_one_in        = 6,
+    levels_3_per_mille  = 45,
+    levels_4_per_mille  = 5,
+    holes_2_per_mille   = 420,
+    holes_3_per_mille   = 70,
+    holes_4_per_mille   = 10
 )

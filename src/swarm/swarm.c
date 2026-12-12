@@ -36,7 +36,7 @@ unsigned Swarm_KillsLanded(const Swarm *s) { return s->kills; }
 static void FlowUpdate(Swarm *s, const FloorMap *map, Vector3 pos)
 {
     const int tx = TileOf(pos.x), tz = TileOf(pos.z);
-    if (Floor_Solid(map, 0, tx, tz)) return;                                          // keep the last field
+    if (Floor_GroundBlocked(map, tx, tz)) return;                                          // keep the last field
     if (tx == s->flowTx && tz == s->flowTz && s->flowSeed == map->seed && s->flowFloor == map->floorNumber) return;
     for (int z = 0; z < map->h; ++z) for (int x = 0; x < map->w; ++x) s->flow[z][x] = -1;
     static const int dx4[4] = { 1, -1, 0, 0 }, dz4[4] = { 0, 0, 1, -1 };
@@ -48,7 +48,7 @@ static void FlowUpdate(Swarm *s, const FloorMap *map, Vector3 pos)
         const int x = qx[head], z = qz[head]; ++head;
         for (int k = 0; k < 4; ++k) {
             const int nx = x + dx4[k], nz = z + dz4[k];
-            if (Floor_Solid(map, 0, nx, nz) || s->flow[nz][nx] >= 0) continue;
+            if (Floor_GroundBlocked(map, nx, nz) || s->flow[nz][nx] >= 0) continue;
             s->flow[nz][nx] = (int16_t)(s->flow[z][x] + 1);
             qx[tail] = (int16_t)nx; qz[tail] = (int16_t)nz; ++tail;
         }
@@ -136,7 +136,7 @@ bool Swarm_Spawn(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, uint32_t
             if (type != TILE_FLOOR && type != TILE_CORRIDOR) continue;
             if (x >= sh.wallX && (z <= sh.upAlcoveZ1 || z >= sh.downAlcoveZ0)) continue;     // the alcoves (the stairs stand in them)
             int open = 1;
-            for (int dz = -1; dz <= 1 && open; ++dz) for (int dx = -1; dx <= 1; ++dx) if (Floor_Solid(map, 0, x + dx, z + dz)) { open = 0; break; }
+            for (int dz = -1; dz <= 1 && open; ++dz) for (int dx = -1; dx <= 1; ++dx) if (Floor_GroundBlocked(map, x + dx, z + dz)) { open = 0; break; }
             if (!open) continue;
             const float wx = Tile_ToWorld(x), wz = Tile_ToWorld(z);
             const float d1 = hypotf(wx - map->startX, wz - map->startZ), d2 = hypotf(wx - map->arriveAboveX, wz - map->arriveAboveZ);

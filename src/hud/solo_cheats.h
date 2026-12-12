@@ -20,10 +20,12 @@ typedef enum {
     SCO_HEAL, SCO_KILL,                                  // 5, 6
     SCO_PIPE, SCO_PISTOL, SCO_SHOTGUN, SCO_RIFLE,        // 7 to 10: the weapons
     SCO_TO_CONSOLE, SCO_TO_DOOR,                         // 11, 12: put the player there
-    SCO_GO,                                              // 13: the FLOOR page's button: make the floor chosen there (SoloCheat_Floor, SoloCheat_Size)
+    SCO_TO_STAIR,                                        // 13: to the foot of the stacked zone's first stair
+    SCO_GO,                                              // 14: the FLOOR page's button: make the floor chosen there (SoloCheat_Floor, SoloCheat_Size)
+    SCO_NEXT_STACK,                                      // 15: the FLOOR page's other button: pick the next floor that has a stacked zone
     SCO_COUNT
 } SoloCheatOp;
-#define SCO_PAGE_OPS 12                                  // ops 1 to 12 are the buttons of the CHEATS page
+#define SCO_PAGE_OPS 13                                  // ops 1 to 13 are the buttons of the CHEATS page
 
 typedef enum { SCP_CHEATS = 0, SCP_FLOOR = 1 } SoloCheatPage;
 
@@ -35,6 +37,7 @@ typedef struct {
     int      nowFloor, nowSize;
     bool     recBoss, recSafe;
     int      recRooms;
+    int      recLevels;                                  // the levels the recipe asks for (0: no stacked zone)
 } SoloCheatView;
 
 void   SoloCheat_Reset(int floor, int size);             // closed, on the CHEATS page, with this floor and size picked (clamped)
@@ -59,6 +62,7 @@ int    SoloCheat_StepDelta(int row, int k);              // what a step button a
 UiRect SoloCheat_Preset(int row, int k);                 // the preset buttons of a row (k 0 to SOLO_PRESETS - 1)
 int    SoloCheat_PresetValue(int row, int k);
 UiRect SoloCheat_Go(void);                               // the GO button
+UiRect SoloCheat_NextStack(void);                        // the NEXT STACKED button
 UiRect SoloCheat_Info(void);                             // where the recipe's line is written
 UiRect SoloCheat_Now(void);                              // where "now: floor and size" is written
 

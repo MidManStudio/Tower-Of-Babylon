@@ -48,7 +48,7 @@ static void NavCompute(const FloorMap *f, int px, int pz)
     const int W = f->w;
     for (int z = 0; z < f->h; ++z)
         for (int x = 0; x < W; ++x) g_nav[z][x] = -1;
-    if (Floor_Solid(f, 0, px, pz)) return;
+    if (Floor_GroundBlocked(f, px, pz)) return;
 
     static const int dxs[4] = { 1, -1, 0, 0 }, dzs[4] = { 0, 0, 1, -1 };
     int head = 0, tail = 0;
@@ -59,7 +59,7 @@ static void NavCompute(const FloorMap *f, int px, int pz)
         const int cx = cur % W, cz = cur / W;
         for (int k = 0; k < 4; ++k) {
             const int nx = cx + dxs[k], nz = cz + dzs[k];
-            if (Floor_Solid(f, 0, nx, nz) || g_nav[nz][nx] >= 0) continue;
+            if (Floor_GroundBlocked(f, nx, nz) || g_nav[nz][nx] >= 0) continue;
             g_nav[nz][nx] = g_nav[cz][cx] + 1;
             g_navQueue[tail++] = nz * W + nx;
         }
@@ -78,7 +78,7 @@ static bool NextWaypoint(const FloorMap *f, int sx, int sz, Vector3 player, Vect
             if (!dx && !dz) continue;
             const int nx = sx + dx, nz = sz + dz;
             if (!Floor_InBounds(f, nx, nz) || g_nav[nz][nx] < 0) continue;
-            if (dx && dz && (Floor_Solid(f, 0, sx + dx, sz) || Floor_Solid(f, 0, sx, sz + dz))) continue;  // no corner cutting
+            if (dx && dz && (Floor_GroundBlocked(f, sx + dx, sz) || Floor_GroundBlocked(f, sx, sz + dz))) continue;  // no corner cutting
             if (g_nav[nz][nx] < best) { best = g_nav[nz][nx]; bx = nx; bz = nz; }
         }
     if (best == d0) return false;

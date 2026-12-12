@@ -30,12 +30,14 @@ typedef struct {
     float     level;         // right now, 0 (dark) to about 1 (full)
     int       reach;         // tiles
     int       first, count;  // slice of the influence pool
+    int       storey;        // 0 the floor itself, 1 and up the decks of a stacked zone (round R4)
+    float     ceilY;         // the height of the ceiling it hangs in
 } Fixture;
 
 #define LIGHT_LATTICE_TILES 3     // one fixture every 3 tiles, 6 m
-#define LIGHT_MAX_FIXTURES  2000  // 224 were enough for 45 by 45; a 128 by 128 floor has about 1,750 lattice points
-#define LIGHT_POOL_ENTRIES  100000 // tiles the fixtures light, all together: about 5,000 on 45 by 45, 60,000 on 128 by 128 (light passes over cover, so cover is lit). A lattice fixture
-                                  // lights at most 45 tiles and a stair lamp 109, so LIGHT_MAX_FIXTURES of them fit in 90,200: the pool cannot run out
+#define LIGHT_MAX_FIXTURES  2500  // 224 were enough for 45 by 45; a 128 by 128 floor has about 1,750 lattice points, a stacked zone's decks add more
+#define LIGHT_POOL_ENTRIES  120000 // tiles the fixtures light, all together: about 5,000 on 45 by 45, 60,000 on 128 by 128 (light passes over cover, so cover is lit). A lattice fixture
+                                  // lights at most 45 tiles and a stair lamp 109, so LIGHT_MAX_FIXTURES of them fit in 112,700: the pool cannot run out
 #define LIGHT_HEIGHT        5.0f  // how far above the floor the light is taken to be, for the falloff
 #define LIGHT_REACH_TILES   4
 #define LIGHT_ZONE_TILES    12    // moods come in patches about this big
@@ -80,6 +82,12 @@ void Lighting_SetAllModes(LightMode m);
 // The panel hanging over tile (tx, tz), or NULL when there is none. The renderer builds the ceiling of that
 // tile around it, so a light is part of the ceiling and not a second surface laid over it.
 const Fixture *Lighting_PanelOnTile(int tx, int tz);
+
+// The same by level (round R4): the corner light and the panel of level `storey` of the stacked zone. Level 0 is the floor itself;
+// an upper level has light only over the zone's interior.
+float Lighting_CornerAt(int storey, int ci, int cj);
+float Lighting_TileAt(int storey, int tx, int tz);                     // the tile's light on that level (0 outside the zone for an upper level)
+const Fixture *Lighting_PanelAt(int storey, int tx, int tz);
 
 // Panel size and its frame, in metres. The frame is the dark rim around the glowing panel.
 #define LIGHT_PANEL_LEN   1.50f

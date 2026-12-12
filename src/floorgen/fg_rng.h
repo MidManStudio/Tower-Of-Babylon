@@ -10,7 +10,7 @@
 
 // The generator version. It goes up whenever the output for any seed changes, and it is mixed into every stream and into
 // the floor hash, so a client and a server with different versions cannot agree on a floor by accident.
-#define FG_GEN_VERSION 4
+#define FG_GEN_VERSION 5
 
 // PCG32 as in mid-engine (mid-math/src/ran_gen/pcg.rs): 64 bit state, odd increment from the stream number, xorshift and rotate
 // output. NOT the seeding of the PCG reference code: one step is discarded after the seed is added, as in mid-math.

@@ -16,6 +16,7 @@ typedef struct {
     float height;
     bool isGrounded;
     float eyeY;          // smoothed height the camera follows, so stair steps do not jolt the view
+    float groundY;       // the ground under the feet at the last step: 0, a stair step, or a deck (round R4)
     float fireCooldown;
     float fireRate;
 

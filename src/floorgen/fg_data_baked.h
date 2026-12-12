@@ -3,9 +3,9 @@
 #ifndef FG_DATA_BAKED_H
 #define FG_DATA_BAKED_H
 
-#define FG_DATA_HASH 0x1cdf5f29u
+#define FG_DATA_HASH 0x5d99ad14u
 
-static const FgRecipeData FG_RECIPE_BAKED = { 10, 3, 5, 2, 2, 1, 1, 1 };
+static const FgRecipeData FG_RECIPE_BAKED = { 10, 3, 5, 2, 2, 1, 1, 1, 2, 6, 45, 5, 420, 70, 10 };
 
 static const FgTemplate FG_TEMPLATES_BAKED[] = {
     { "shop_counter", FG_TK_SAFE, 10, 1, 7, 7, "###D###/#.....#/#.mmm.#/D.m$..D/#.mmm.#/#.....#/###D###" },

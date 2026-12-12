@@ -36,8 +36,8 @@ void FloorGame_Register(void) { GameConfig_RegisterExtra("assets/config/floor.md
 static int TileOf(float world) { return (int)floorf((world + TILE_SIZE * 0.5f) / TILE_SIZE); }
 static bool Blocked(const FloorMap *map, float x, float z, float r)
 {
-    return Floor_Solid(map, 0, TileOf(x - r), TileOf(z - r)) || Floor_Solid(map, 0, TileOf(x + r), TileOf(z - r)) ||
-           Floor_Solid(map, 0, TileOf(x - r), TileOf(z + r)) || Floor_Solid(map, 0, TileOf(x + r), TileOf(z + r));
+    return Floor_GroundBlocked(map, TileOf(x - r), TileOf(z - r)) || Floor_GroundBlocked(map, TileOf(x + r), TileOf(z - r)) ||
+           Floor_GroundBlocked(map, TileOf(x - r), TileOf(z + r)) || Floor_GroundBlocked(map, TileOf(x + r), TileOf(z + r));
 }
 
 static uint32_t Mix(uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return h; }
@@ -55,7 +55,7 @@ static void PlaceConsole(const FloorMap *map, int floorNumber, float *outX, floa
         int n = 0;
         for (int z = 1; z < H - 1; ++z)
             for (int x = 1; x < W - 1; ++x) {
-                if (Floor_Solid(map, 0, x, z)) continue;
+                if (Floor_GroundBlocked(map, x, z)) continue;
                 if (x >= sh.wallX && (z <= sh.upAlcoveZ1 || z >= sh.downAlcoveZ0)) continue;                          // the alcoves
                 if (hypotf((float)(x - sh.upApproachX), (float)(z - sh.upApproachZ)) < minFromStairs) continue;       // tiles from the foot of the up stairs
                 if (hypotf((float)(x - sh.arriveBelowX), (float)(z - sh.arriveBelowZ)) < 8.0f) continue;              // and from where the player arrives
@@ -86,7 +86,7 @@ void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared)
     float far = 0.0f;
     for (int z = 0; z < map->h; ++z)
         for (int x = 0; x < map->w; ++x) {
-            if (Floor_Solid(map, 0, x, z)) continue;
+            if (Floor_GroundBlocked(map, x, z)) continue;
             const float d = hypotf((float)x * TILE_SIZE - g_doorX, (float)z * TILE_SIZE - g_doorZ);
             if (d > far) far = d;
         }

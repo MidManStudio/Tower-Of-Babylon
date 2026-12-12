@@ -17,6 +17,8 @@
 #include "../floor/floor_game.h"
 #include "../swarm/swarm_config.h"
 #include "../dungeon/floor_access.h"
+#include "../dungeon/dungeon_generator.h"
+#include "../floorgen/fg_levels.h"
 #include "../dungeon/staircase.h"
 
 // This file is what SimTick and the functions around it in main.c became, moved as they were (docs/sim.md, "How it was moved"). The
@@ -692,6 +694,31 @@ void GameSim_CheatToDoor(GameSim *s)
     pos.x = wx + (pos.x - wx) * 0.5f;              // half way to the door: in reach of it, so USE works
     TeleportPlayer(&s->player, pos, yaw);
     s->prevEye = s->player.camera.position;
+}
+
+#define SIM_FLOOR_SEARCH 999      // the panel's highest floor number (SOLO_FLOOR_MAX)
+
+bool GameSim_CheatToStair(GameSim *s)
+{
+    if (!s->player.health.isAlive || s->seq != SEQ_NONE || s->map->stack.levels < 2) return false;
+    const Connector *c = &s->map->stack.conn[0];             // the first one always goes up from the floor
+    int x, z;
+    FgStack_EndTile(c, false, 1, &x, &z);
+    static const float YAW[4] = { 1.5708f, -1.5708f, 0.0f, 3.14159f };          // by DIR_*: facing the way the stair climbs
+    TeleportPlayer(&s->player, (Vector3){ (float)x * TILE_SIZE, 0.0f, (float)z * TILE_SIZE }, YAW[c->dir]);
+    s->prevEye = s->player.camera.position;
+    return true;
+}
+
+int GameSim_NextStackedFloor(const GameSim *s, int after)
+{
+    for (int i = 1; i <= SIM_FLOOR_SEARCH; ++i) {
+        const int n = 1 + (after - 1 + i) % SIM_FLOOR_SEARCH;
+        FgRecipe rec;
+        GenerateRecipeFor(n, s->window.towerSeed, &rec);
+        if (rec.stackLevels >= 2) return n;
+    }
+    return after;
 }
 
 bool GameSim_PopEvent(GameSim *s, SimEvent *out) { return SimEvents_Pop(&s->events, out); }

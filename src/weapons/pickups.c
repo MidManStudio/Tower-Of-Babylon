@@ -186,7 +186,7 @@ bool PickupPool_Drop(PickupPool *pool, const FloorMap *f, Vector3 from, float fx
     for (int s = 0; s < 4; ++s) {
         const float x = from.x + fx * steps[s], z = from.z + fz * steps[s];
         const int tx = (int)floorf(x / TILE_SIZE + 0.5f), tz = (int)floorf(z / TILE_SIZE + 0.5f);
-        if (Floor_Solid(f, 0, tx, tz)) continue;
+        if (Floor_GroundBlocked(f, tx, tz)) continue;
         for (int i = 0; i < MAX_PICKUPS; ++i) {
             if (pool->p[i].active) continue;
             pool->p[i].active = true;
@@ -202,8 +202,11 @@ bool PickupPool_Drop(PickupPool *pool, const FloorMap *f, Vector3 from, float fx
     return false;
 }
 
+#define PICKUP_REACH_UP 1.5f      // how high the feet may be and still pick something up off the floor
+
 int PickupPool_NearestAmmo(const PickupPool *pool, Vector3 p, float reach)
 {
+    if (p.y > PICKUP_REACH_UP) return -1;                // from a deck (round R4) nothing on the ground is in reach
     int best = -1;
     float bestD = reach * reach;
     for (int i = 0; i < MAX_PICKUPS; ++i) {
@@ -217,6 +220,7 @@ int PickupPool_NearestAmmo(const PickupPool *pool, Vector3 p, float reach)
 
 int PickupPool_Nearest(const PickupPool *pool, Vector3 p, float reach)
 {
+    if (p.y > PICKUP_REACH_UP) return -1;                // from a deck (round R4) nothing on the ground is in reach
     int best = -1;
     float bestD = reach * reach;
     for (int i = 0; i < MAX_PICKUPS; ++i) {
@@ -230,6 +234,7 @@ int PickupPool_Nearest(const PickupPool *pool, Vector3 p, float reach)
 
 int PickupPool_NearestWeapon(const PickupPool *pool, Vector3 p, float reach)
 {
+    if (p.y > PICKUP_REACH_UP) return -1;                // from a deck (round R4) nothing on the ground is in reach
     int best = -1;
     float bestD = reach * reach;
     for (int i = 0; i < MAX_PICKUPS; ++i) {
@@ -243,6 +248,7 @@ int PickupPool_NearestWeapon(const PickupPool *pool, Vector3 p, float reach)
 
 int PickupPool_CollectAmmoNear(PickupPool *pool, Vector3 p, float reach)
 {
+    if (p.y > PICKUP_REACH_UP) return 0;
     int n = 0;
     for (int i = 0; i < MAX_PICKUPS; ++i) {
         if (!pool->p[i].active || !Pickup_IsAmmo(pool->p[i].kind)) continue;

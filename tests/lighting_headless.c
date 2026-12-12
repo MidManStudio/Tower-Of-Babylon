@@ -218,6 +218,74 @@ int main(void)
     printf("    Lighting_Update: %.3f ms per call on this machine\n", ms);
     Check(ms < 1.0, "updating the whole floor's light takes under a millisecond here");
 
+    // ---- the stacked zone (round R4) ----------------------------------------------------------------------------------------
+    printf("The stacked zone\n");
+    {
+        int found = 0;
+        for (int n = 2; n < 3000 && !found; ++n) {
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            if (g_floor.stack.levels == 2) found = n;
+        }
+        Check(found != 0, "(a floor with a stacked zone was found)");
+        if (found) {
+            const Stack *s = &g_floor.stack;
+            Lighting_BuildForFloor(&g_floor, found);
+            int up = 0, upOk = 1, groundOk = 1, groundIn = 0, overHole = 0;
+            for (int i = 0; i < Lighting_FixtureCount(); ++i) {
+                const Fixture *fx = Lighting_Fixture(i);
+                if (fx->storey == 1) { ++up; if (fabsf(fx->ceilY - 2.0f * LEVEL_HEIGHT) > 0.01f || !Floor_InStack(&g_floor, fx->tx, fx->tz)) upOk = 0; }
+                else if (Floor_InStack(&g_floor, fx->tx, fx->tz) && fx->storey == 0) {
+                    ++groundIn;
+                    if (fabsf(fx->ceilY - (LEVEL_HEIGHT - DECK_THICK)) > 0.01f) groundOk = 0;
+                    if (Floor_Deck(&g_floor, 1, fx->tx, fx->tz) == DECK_HOLE) ++overHole;
+                }
+            }
+            Check(up > 0 && upOk, "the deck has its own panels, in the zone, hung under the roof at 12 m");
+            Check(groundIn > 0 && groundOk, "and the ground under it has panels hung under the deck, at 5.6 m");
+            Check(overHole == 0, "none hangs where the deck has a hole (there is no ceiling there)");
+            Check(Lighting_FixtureCount() <= LIGHT_MAX_FIXTURES - 4, "the fixtures still fit the cap");
+            Lighting_Update(3.0f);
+            int litDeck = 0, outside = 0;
+            for (int cj = 0; cj <= 60; ++cj) for (int ci = 0; ci <= 60; ++ci) {
+                const float v = Lighting_CornerAt(1, ci, cj);
+                const int in = ci >= s->x0 && ci <= s->x1 + 1 && cj >= s->z0 && cj <= s->z1 + 1;
+                if (in && v > 0.05f) ++litDeck;
+                if (!in && v != 0.0f) ++outside;
+            }
+            Check(litDeck > 20, "the deck is lit");
+            Check(outside == 0, "and only the deck: no light at an upper level outside the zone");
+            // the light of a point is the level its height says
+            int differs = 0, exact = 1;
+            for (int cj = s->z0; cj <= s->z1; ++cj) for (int ci = s->x0; ci <= s->x1; ++ci) {
+                const float px = ((float)ci - 0.5f) * TILE_SIZE, pz = ((float)cj - 0.5f) * TILE_SIZE;
+                const float hi = Lighting_AtPoint((Vector3){ px, LEVEL_HEIGHT + 0.63f, pz }), lo = Lighting_AtPoint((Vector3){ px, 0.63f, pz });
+                if (fabsf(hi - Lighting_CornerAt(1, ci, cj)) > 1e-5f || fabsf(lo - Lighting_CornerAt(0, ci, cj)) > 1e-5f) exact = 0;
+                if (fabsf(hi - lo) > 0.02f) ++differs;
+            }
+            Check(exact, "the light at a point of the zone is the corner light of the level its height is on");
+            Check(differs > 10, "and the two levels are lit differently");
+            // light from the deck falls through a hole to the ground
+            float sum = 0.0f; int holes = 0;
+            for (int z = s->z0; z <= s->z1; ++z) for (int x = s->x0; x <= s->x1; ++x) if (Floor_Deck(&g_floor, 1, x, z) == DECK_HOLE) { sum += Lighting_Tile(x, z); ++holes; }
+            Check(holes > 0 && sum / (float)holes > 0.1f, "the ground under a hole is lit");
+            int fallOk = 1, fallSome = 0;
+            for (int z = s->z0; z <= s->z1; ++z) for (int x = s->x0; x <= s->x1; ++x) if (Floor_Deck(&g_floor, 1, x, z) == DECK_HOLE) {
+                if (Lighting_Tile(x, z) < 0.7f * Lighting_TileAt(1, x, z) - 1e-5f) fallOk = 0;
+                if (Lighting_TileAt(1, x, z) > 0.2f) ++fallSome;
+            }
+            Check(fallOk && fallSome > 0, "and no tile under a hole is darker than 0.7 of the deck's light above it (the light falls through)");
+            // windowed update inside the zone equals the whole update, level 1 too
+            static float full[MAP_MAX + 1][MAP_MAX + 1];
+            Lighting_Update(7.5f);
+            for (int cj = s->z0; cj <= s->z1 + 1; ++cj) for (int ci = s->x0; ci <= s->x1 + 1; ++ci) full[cj][ci] = Lighting_CornerAt(1, ci, cj);
+            Lighting_Update(2.0f);
+            Lighting_UpdateAround(7.5f, (float)(s->x0 + s->x1) * 0.5f * TILE_SIZE, (float)(s->z0 + s->z1) * 0.5f * TILE_SIZE);
+            int same = 1;
+            for (int cj = s->z0; cj <= s->z1 + 1; ++cj) for (int ci = s->x0; ci <= s->x1 + 1; ++ci) if (fabsf(full[cj][ci] - Lighting_CornerAt(1, ci, cj)) > 1e-5f) same = 0;
+            Check(same, "the windowed update gives the whole update's light on the deck");
+        }
+    }
+
     // ---- floors bigger than 45 by 45 ----------------------------------------------------------------------------------------
     printf("Floors bigger than 45 by 45\n");
     {

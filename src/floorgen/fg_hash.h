@@ -74,6 +74,20 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
         h = FgHashByte(h, m->kind); h = FgHashByte(h, m->socket); h = FgHashByte(h, m->x); h = FgHashByte(h, m->z);
     }
     h = FgHashU32(h, f->dataHash);
+    // Round R4: the stacked zone, its connectors and every deck tile.
+    const Stack *s = &f->stack;
+    h = FgHashByte(h, s->levels);
+    if (s->levels >= 2) {
+        h = FgHashByte(h, s->zone); h = FgHashByte(h, s->connectorCount);
+        for (int i = 0; i < s->connectorCount; ++i) {
+            const Connector *q = &s->conn[i];
+            h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0); h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1);
+            h = FgHashByte(h, q->dir); h = FgHashByte(h, q->side); h = FgHashByte(h, q->from);
+        }
+        for (int k = 1; k < s->levels; ++k)
+            for (int z = s->z0; z <= s->z1; ++z)
+                for (int x = s->x0; x <= s->x1; ++x) h = FgHashByte(h, s->deck[k - 1][(z - s->z0) * STACK_SIDE_MAX + (x - s->x0)]);
+    }
     return h;
 }
 

@@ -33,6 +33,8 @@ const say = (...a) => realLog(...a);
 const RECIPE_FIELDS = [   // [key in the file, C field, min, max]: the order of FgRecipeData
   ["boss_every", 2, 1000], ["safe_first_floor", 1, 1000], ["safe_one_in", 1, 1000], ["mission_first_floor", 1, 1000],
   ["mission_small_max", 0, 4], ["mission_medium_max", 0, 4], ["mission_large_max", 0, 4], ["special_max", 0, 4],
+  ["stack_first_floor", 1, 1000], ["stack_one_in", 1, 1000], ["levels_3_per_mille", 0, 1000], ["levels_4_per_mille", 0, 1000],
+  ["holes_2_per_mille", 0, 1000], ["holes_3_per_mille", 0, 1000], ["holes_4_per_mille", 0, 1000],
 ];
 const KINDS = { safe: "FG_TK_SAFE", mission_small: "FG_TK_MISSION_S", mission_medium: "FG_TK_MISSION_M", mission_large: "FG_TK_MISSION_L", special: "FG_TK_SPECIAL" };
 const MAX_SIDE = { safe: [9, 9], mission_small: [9, 9], mission_medium: [13, 11], mission_large: [17, 13], special: [9, 9] };   // [long side, short side]

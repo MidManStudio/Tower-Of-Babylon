@@ -134,6 +134,7 @@ typedef enum {
 #define CELL_SOCKET   0x04   // inside the footprint of a socket (start room, console, elevator, a mission or special room)
 #define CELL_SAFE     0x08   // inside the safe zone (and its two gates): the simulation does not let anything fight here (round R3)
 #define CELL_NOSPAWN  0x10   // the margin outside the safe zone's gates: no monster is placed here
+#define CELL_STAIR    0x20   // level 0 under a connector stair (round R4): ground monsters and spawns keep off it
 
 // ---- the zone skeleton (docs/design/08, sections 5.2 to 5.4) ----------------------------------------------------------------
 // The floor west of the east strip is a grid of rectangular zones separated by one-tile walls; two zones that share a border are
@@ -147,7 +148,7 @@ typedef enum {
 
 enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
 // What a zone is filled with: the hall is the old partitions and pillars (round R2 added the farm and the lounge, round R3 the rest).
-enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6 };
+enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6, ZONE_FILL_ATRIUM = 7 };
 // SOCKET_SAFE is the whole safe zone (its slot is the index of the shop room stamped in it, or 255); the mission and special sockets are
 // the footprints of rooms stamped from the templates (their slot is the template's index).
 enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3, SOCKET_SAFE = 4, SOCKET_MISSION_S = 5, SOCKET_MISSION_M = 6, SOCKET_MISSION_L = 7, SOCKET_SPECIAL = 8 };
@@ -160,6 +161,35 @@ typedef struct { uint8_t x0, z0, x1, z1, kind, fill; } Zone;     // fill: ZONE_F
 typedef struct { uint8_t a, b, x0, z0, x1, z1, vertical, pad; } Portal;   // a, b: the zones; vertical 1 = in a wall that runs along z
 typedef struct { uint8_t kind, zone, x0, z0, x1, z1, slot, dir; } Socket;  // the footprint; slot: team slot of a start room
 typedef struct { uint8_t kind, socket, x, z; } Marker;                     // socket: the index of the socket whose room it is in
+
+// ---- stacked zones (round R4, docs/design/08 section 7) ----------------------------------------------------------------------
+// At most one zone of a floor has more than one level. Level 0 is the floor itself (grid[][]); level k (1..levels-1) is a deck whose
+// walking surface is at k * LEVEL_HEIGHT, over the zone's interior only. Every pair of neighbouring levels is joined by at least one
+// connector, a straight stair inside a hole of the upper deck.
+#define LEVELS_MAX        4
+#define LEVEL_HEIGHT      WALL_HEIGHT
+#define DECK_THICK        0.4f
+#define STACK_SIDE_MAX    36     // the longest side of a zone that can be stacked
+#define CONNECTORS_MAX    12
+#define STAIR_RUN_TILES   6      // 24 steps of 0.5 m: 12 m of run for the 6 m rise
+#define STAIR_WIDE_TILES  3
+#define STAIR_STEPS       24
+#define HOLE_WIDE_TILES   5      // the stair and a 2 tile open drop beside it
+#define HOLE_MARGIN_TILES 3      // a hole is at least this far from the zone's border
+
+enum { DECK_OPEN = 0, DECK_HOLE = 1, DECK_PILLAR = 2, DECK_LOW = 3, DECK_MID = 4 };
+
+// A connector: the hole x0..x1, z0..z1 (tiles) in the deck of level from + 1, and the stair in it that climbs the way `dir` (DIR_*)
+// from level `from`. side 0: the stair takes the three tiles with the lower coordinate across the hole, side 1 the higher three.
+typedef struct { uint8_t x0, z0, x1, z1, dir, side, from; } Connector;
+
+typedef struct {
+    uint8_t   levels;                 // 0: this floor has no stacked zone (a floor built by hand); else 2..LEVELS_MAX
+    uint8_t   zone, x0, z0, x1, z1;   // which zone, and its interior
+    uint8_t   connectorCount;
+    Connector conn[CONNECTORS_MAX];
+    uint8_t   deck[LEVELS_MAX - 1][STACK_SIDE_MAX * STACK_SIDE_MAX];   // level k is deck[k - 1][(z - z0) * STACK_SIDE_MAX + (x - x0)], DECK_*
+} Stack;
 
 // The stages of one generation, for the timings in the report (FloorMap.stageMicros).
 typedef enum {
@@ -208,6 +238,7 @@ typedef struct {
     int    markerCount;
     Marker markers[MARKERS_MAX];        // what the templates and the generator marked for the simulation
     uint32_t dataHash;                  // FgData_Hash of the recipe and the room templates the generator used
+    Stack    stack;                     // the stacked zone (round R4); levels 0 when there is none
 
     // Generation report
     int   attempts;

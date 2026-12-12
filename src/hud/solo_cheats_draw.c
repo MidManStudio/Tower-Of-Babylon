@@ -72,10 +72,11 @@ void SoloCheat_Draw(const SoloCheatView *v)
     const int s = SoloCheat_Size();
     DrawText(TextFormat("%d x %d tiles, %d x %d m", s, s, s * 2, s * 2), (int)info.x, (int)info.y, 13, WHITE);
     if (v->recBoss) DrawText("BOSS FLOOR: one big arena, no rooms", (int)info.x, (int)info.y + 16, 13, ORANGE);
-    else DrawText(TextFormat("SAFE ZONE: %s   ROOMS ASKED: %d", v->recSafe ? "yes" : "no", v->recRooms), (int)info.x, (int)info.y + 16, 13, v->recSafe ? GREEN : label);
+    else DrawText(TextFormat("SAFE: %s  ROOMS: %d  LEVELS: %d", v->recSafe ? "yes" : "no", v->recRooms, v->recLevels ? v->recLevels : 1), (int)info.x, (int)info.y + 16, 13, v->recLevels ? SKYBLUE : (v->recSafe ? GREEN : label));
     const UiRect go = SoloCheat_Go();
     Box(go, Fade((Color){ 30, 120, 50, 255 }, 0.95f), Fade(WHITE, 0.9f));
     Centred(go, TextFormat("GO TO FLOOR %d  (%d x %d)", SoloCheat_Floor(), s, s), 16, WHITE);
+    Button(SoloCheat_NextStack(), SoloCheat_Label(SCO_NEXT_STACK), false);
     const UiRect now = SoloCheat_Now();
     DrawText(TextFormat("NOW: floor %d, %d x %d", v->nowFloor, v->nowSize, v->nowSize), (int)now.x, (int)now.y, 12, label);
 }

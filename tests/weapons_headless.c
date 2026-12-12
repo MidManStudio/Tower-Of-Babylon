@@ -1152,6 +1152,7 @@ int main(void)
         const Vector3 at = PickupPool_Get(&B, first)->pos;
         const Pickup before = *PickupPool_Get(&B, first);
         Check(PickupPool_NearestWeapon(&B, (Vector3){ at.x + 0.5f, 0.0f, at.z }, PICKUP_REACH) == first && PickupPool_NearestWeapon(&B, (Vector3){ at.x + 5.0f, 0.0f, at.z }, PICKUP_REACH) != first, "the nearest weapon within reach is found, and not from 5 m");
+        Check(PickupPool_NearestWeapon(&B, (Vector3){ at.x + 0.5f, 6.0f, at.z }, PICKUP_REACH) != first, "from a deck, 6 m up, a weapon on the floor under it is out of reach");
         PickupKind took = PICKUP_STIM;
         Check(PickupPool_Take(&B, first, &took) && took == before.kind && !PickupPool_Get(&B, first)->active && !PickupPool_Take(&B, first, &took), "taking one removes it, says what it was, and cannot be done twice");
         Check(Pickups_Count() == PickupPool_Count(&A) && !PickupPool_Get(&B, first)->active, "and the other pools are unchanged");

@@ -165,13 +165,23 @@ int main(void)
                     if ((int)Floor_HasCeiling(f, x, z) != ceil) ++badCeil;
                     // The ceiling over a point: the same answer at the middle of the tile, near each of its corners and at any height.
                     const float cx = (float)x * TILE_SIZE, cz = (float)z * TILE_SIZE, e = TILE_SIZE * 0.5f - 0.01f;
-                    const float want = ceil ? WALL_HEIGHT : FLOOR_NO_CEILING;
                     const float ys[4] = { -1.0f, 0.0f, 3.0f, 7.0f };
-                    for (int yi = 0; yi < 4; ++yi)
+                    const Stack *st = &f->stack;
+                    const int interior = st->levels >= 2 && x >= st->x0 && x <= st->x1 && z >= st->z0 && z <= st->z1;
+                    for (int yi = 0; yi < 4; ++yi) {
+                        float want = ceil ? WALL_HEIGHT : FLOOR_NO_CEILING;
+                        if (ceil && interior) {                  // the next deck above the height, or the zone's roof
+                            want = (float)st->levels * LEVEL_HEIGHT;
+                            for (int k = st->levels - 1; k >= 1; --k)
+                                if (st->deck[k - 1][(z - st->z0) * STACK_SIDE_MAX + (x - st->x0)] != DECK_HOLE && (float)k * LEVEL_HEIGHT - DECK_THICK > ys[yi])
+                                    want = (float)k * LEVEL_HEIGHT - DECK_THICK;
+                        }
                         if (Floor_CeilY(f, cx, cz, ys[yi]) != want || Floor_CeilY(f, cx - e, cz - e, ys[yi]) != want || Floor_CeilY(f, cx + e, cz - e, ys[yi]) != want ||
                             Floor_CeilY(f, cx - e, cz + e, ys[yi]) != want || Floor_CeilY(f, cx + e, cz + e, ys[yi]) != want) ++badCeilY;
-                    // Until stacked levels, the level is not read.
-                    if (Floor_Solid(f, 0, x, z) != Floor_Solid(f, 1, x, z) || Floor_Type(f, 0, x, z) != Floor_Type(f, 2, x, z)) ++badLevel;
+                    }
+                    // An upper level exists only over the stacked zone: everywhere else it is solid.
+                    const int open1 = interior && st->deck[0][(z - st->z0) * STACK_SIDE_MAX + (x - st->x0)] < DECK_PILLAR;
+                    if ((int)Floor_Solid(f, 1, x, z) == open1 || (Floor_Type(f, 1, x, z) == TILE_WALL) == open1) ++badLevel;
                 }
         }
     Check(floors == 40 && tiles > 0 && walls > 0 && walls < tiles, "the sweep covers 40 floors of five sizes and the ring around them, walls and open ground");
@@ -189,8 +199,8 @@ int main(void)
     Check(badVariant == 0, "Floor_Variant is the wall style (the shell outside the floor)");
     Check(badFlags == 0 && badReserved == 0, "Floor_Flags and Floor_Reserved are the cell flags (none outside the floor)");
     Check(badCeil == 0, "Floor_HasCeiling is the ceiling rule: none over the two stair alcoves of this size, none outside the floor");
-    Check(badCeilY == 0, "Floor_CeilY is the roof height over a column with a ceiling and FLOOR_NO_CEILING over one without, at any height and anywhere in the tile");
-    Check(badLevel == 0, "the level argument is not read until stacked levels");
+    Check(badCeilY == 0, "Floor_CeilY is the next ceiling above the height (a deck in the stacked zone) or FLOOR_NO_CEILING, anywhere in the tile");
+    Check(badLevel == 0, "an upper level is open only over the open deck of the stacked zone");
 
     printf("The roof\n");
     Check(Floor_RoofY(&g_floor) == WALL_HEIGHT, "the roof plane is WALL_HEIGHT high");

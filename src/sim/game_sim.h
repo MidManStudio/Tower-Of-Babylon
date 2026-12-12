@@ -105,6 +105,8 @@ int  GameSim_CheatKillAll(GameSim *s);                    // every creature of t
 bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id);    // in the hand, loaded, with a box of its ammo in the bag; a full arsenal gives up the one in hand; false for the hands or a dead player
 bool GameSim_CheatToConsole(GameSim *s);                  // stand at the floor's console; false when the floor has none
 void GameSim_CheatToDoor(GameSim *s);                     // stand at the door that goes up, in reach of it (USE opens it once the clock has run)
+bool GameSim_CheatToStair(GameSim *s);                    // stand at the foot of the stacked zone's first stair, facing up it; false when the floor has none
+int  GameSim_NextStackedFloor(const GameSim *s, int after);   // the first floor above `after` (then from 1) whose recipe asks for a stacked zone
 void GameSim_EquipSlot(GameSim *s, int slot);
 
 // The flashlight drains by time and its beam follows the view, so it runs every frame, not every step (docs/sim.md).

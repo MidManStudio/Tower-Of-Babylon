@@ -274,6 +274,8 @@ static int FindWalled(Vector3 *a, Vector3 *b, float *yawAB)
             for (float d = 2.0f; d <= 7.0f; d += 0.5f) {
                 const Vector3 B = { A.x + sinf(ang) * d, A.y, A.z + cosf(ang) * d };
                 if (EnemyWalk_Blocked(&g_srv.map, B.x, B.z, 0.5f)) continue;
+                // a real wall, in the middle of the line: a line that only clips a corner would let a shot by
+                if (Floor_WallClass(&g_srv.map, 0, Floor_TileOfWorld((A.x + B.x) * 0.5f), Floor_TileOfWorld((A.z + B.z) * 0.5f)) != WALL_CLASS_FULL) continue;
                 if (!EnemyWalk_LineOfSight(&g_srv.map, A, B)) { *a = A; *b = B; *yawAB = YawAlong(sinf(ang), cosf(ang)); return 1; }
             }
         }
@@ -455,23 +457,25 @@ int main(void)
 
     printf("noise reaches the creatures\n");
     {
-        // the server feeds each started player's noise (PlayerNoise) to the creatures: a player standing out of sight 6 m from a ghoul is not heard (3 m),
+        // the server feeds each started player's noise (PlayerNoise) to the creatures: a player standing out of sight 6 m or more from a ghoul is not heard (3 m),
         // the same player sprinting is (20 m), through the wall between them
-        float hx = 0, hz = 0; int found = 0;
+        float hx = 0, hz = 0; int found = 0, who = 0;      // the first ghoul that has such a spot near it
         World(40.0f, 10.0f, 0.0f);
         Run(600.0);
-        const GvexRecord g0 = *Hist(g_srv.tick, 0);
+        for (int id = 0; id < GVEX_MAX_CREATURES && !found; ++id)
         for (int tz = 1; tz < g_srv.map.h - 1 && !found; ++tz)
             for (int tx = 1; tx < g_srv.map.w - 1 && !found; ++tx) {
+                if (!Hist(g_srv.tick, id)) continue;
+                const GvexRecord g0 = *Hist(g_srv.tick, id);
                 const float px = (float)tx * TILE_SIZE, pz = (float)tz * TILE_SIZE, d = hypotf(px - g0.x, pz - g0.z);
-                if (d < 6.0f || d > 9.0f || EnemyWalk_Blocked(&g_srv.map, px, pz, 0.5f)) continue;
+                if (d < 6.0f || d > 14.0f || EnemyWalk_Blocked(&g_srv.map, px, pz, 0.5f)) continue;
                 if (EnemyWalk_LineOfSight(&g_srv.map, (Vector3){ g0.x, 0, g0.z }, (Vector3){ px, 0, pz })) continue;
-                hx = px; hz = pz; found = 1;
+                hx = px; hz = pz; found = 1; who = id;
             }
-        Check(found, "(a spot 6 to 9 m from ghoul 0 with a wall between was found)");
+        Check(found, "(a spot 6 to 14 m from a ghoul with a wall between was found)");
         g_srv.c[g_slot[0]].player.position.x = hx; g_srv.c[g_slot[0]].player.position.z = hz;
         Run(500.0);
-        const GvexRecord *quiet = Hist(g_srv.tick, 0);
+        const GvexRecord *quiet = Hist(g_srv.tick, who);
         Check(quiet->state == GVEX_STATE_IDLE, "standing there, silent, it is not heard");
         Finish();
         World(40.0f, 10.0f, 0.0f);
@@ -479,7 +483,7 @@ int main(void)
         g_srv.c[g_slot[0]].player.position.x = hx; g_srv.c[g_slot[0]].player.position.z = hz;
         int heard = 0;
         g_sprint[0] = 1;                                                                // the client holds forward and sprint
-        for (int i = 0; i < 30 && !heard; ++i) { Run(TICK_MS); heard = Hist(g_srv.tick, 0)->state != GVEX_STATE_IDLE; }
+        for (int i = 0; i < 30 && !heard; ++i) { Run(TICK_MS); heard = Hist(g_srv.tick, who)->state != GVEX_STATE_IDLE; }
         Check(heard, "while sprinting (noise 20 m) it is heard through the wall and wakes");
         Finish();
     }

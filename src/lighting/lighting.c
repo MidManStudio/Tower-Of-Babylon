@@ -16,17 +16,27 @@
 
 static Fixture  g_fix[LIGHT_MAX_FIXTURES];
 static int      g_nFix = 0;
-static uint16_t g_poolIdx[INFLUENCE_POOL];   // offset of the tile in g_tileI, z * MAP_MAX + x (row stride of the array, under 16,384)
+static uint16_t g_poolIdx[INFLUENCE_POOL];   // offset of the tile in g_sum (under 20,300)
 static float    g_poolW[INFLUENCE_POOL];
 static int      g_poolN = 0;
 
-static float g_tileI[MAP_MAX][MAP_MAX];           // summed light before the tone curve
+#define UP_LEVELS (LEVELS_MAX - 1)
+#define UP_CELLS  (STACK_SIDE_MAX * STACK_SIDE_MAX)
+#define BASE_CELLS (MAP_MAX * MAP_MAX)
+static float g_sum[BASE_CELLS + UP_LEVELS * UP_CELLS];   // summed light before the tone curve: the floor (z * MAP_MAX + x), then each deck level
 static float g_tile[MAP_MAX][MAP_MAX];            // 0 to 1
 static float g_corner[MAP_MAX + 1][MAP_MAX + 1];
 static bool  g_open[MAP_MAX][MAP_MAX];            // an open tile: not a wall
 static int   g_panelAt[MAP_MAX][MAP_MAX];         // index of the fixture whose panel hangs over the tile, or -1
 static int   g_w = 0, g_h = 0;                 // the size of the floor built for; nothing is lit before the first one
 static uint32_t g_seed = 1;
+// The stacked zone's decks (round R4): g_levels is 1 when there is none.
+static int   g_levels = 1, g_sx = 0, g_sz = 0, g_sw = 0, g_sh = 0;
+static bool  g_upOpen[UP_LEVELS][STACK_SIDE_MAX][STACK_SIDE_MAX];      // light passes (anything but a pillar)
+static bool  g_upHole[UP_LEVELS][STACK_SIDE_MAX][STACK_SIDE_MAX];      // light falls through to the level below
+static int   g_upPanel[UP_LEVELS][STACK_SIDE_MAX][STACK_SIDE_MAX];
+static float g_upTile[UP_LEVELS][STACK_SIDE_MAX][STACK_SIDE_MAX];
+static float g_upCorner[UP_LEVELS][STACK_SIDE_MAX + 1][STACK_SIDE_MAX + 1];
 
 // ---- hashing ---------------------------------------------------------------------------------
 static uint32_t Hash3(uint32_t a, uint32_t b, uint32_t c)
@@ -54,8 +64,15 @@ static float Patch(float px, float pz, uint32_t salt)
 
 // ---- tile line of sight --------------------------------------------------------------------------
 static bool Open(int x, int z) { return x >= 0 && x < g_w && z >= 0 && z < g_h && g_open[z][x]; }
+static bool OpenAt(int storey, int x, int z)
+{
+    if (storey == 0) return Open(x, z);
+    const int i = x - g_sx, j = z - g_sz;
+    return storey < g_levels && i >= 0 && j >= 0 && i < g_sw && j < g_sh && g_upOpen[storey - 1][j][i];
+}
+static float ToneOf(float sum) { return sum > 0.0f ? 1.0f - expf(-TONE_GAIN * sum) : 0.0f; }
 
-static bool LineOfSight(int x0, int z0, int x1, int z1)
+static bool LineOfSight(int storey, int x0, int z0, int x1, int z1)
 {
     int dx = abs(x1 - x0), dz = abs(z1 - z0);
     const int sx = x0 < x1 ? 1 : -1, sz = z0 < z1 ? 1 : -1;
@@ -65,9 +82,9 @@ static bool LineOfSight(int x0, int z0, int x1, int z1)
         int nx = x, nz = z;
         if (e2 > -dz) { err -= dz; nx += sx; }
         if (e2 < dx)  { err += dx; nz += sz; }
-        if (nx != x && nz != z && !Open(nx, z) && !Open(x, nz)) return false;   // squeezes through a diagonal pinch
+        if (nx != x && nz != z && !OpenAt(storey, nx, z) && !OpenAt(storey, x, nz)) return false;   // squeezes through a diagonal pinch
         x = nx; z = nz;
-        if (!Open(x, z)) return false;
+        if (!OpenAt(storey, x, z)) return false;
     }
     return true;
 }
@@ -82,14 +99,15 @@ static void AddInfluence(Fixture *fx)
     for (int dz = -fx->reach; dz <= fx->reach; ++dz) {
         for (int dx = -fx->reach; dx <= fx->reach; ++dx) {
             const int x = fx->tx + dx, z = fx->tz + dz;
-            if (!Open(x, z)) continue;
+            if (!OpenAt(fx->storey, x, z)) continue;
             const float h2 = (float)(dx * dx + dz * dz) * TILE_SIZE * TILE_SIZE;
             const float d2 = h2 + LIGHT_HEIGHT * LIGHT_HEIGHT;
             if (d2 >= rm2) continue;
-            if (!LineOfSight(fx->tx, fx->tz, x, z)) continue;
+            if (!LineOfSight(fx->storey, fx->tx, fx->tz, x, z)) continue;
             const float k = 1.0f - d2 / rm2;
             if (g_poolN >= INFLUENCE_POOL) return;
-            g_poolIdx[g_poolN] = (uint16_t)(z * MAP_MAX + x);
+            g_poolIdx[g_poolN] = (uint16_t)(fx->storey == 0 ? z * MAP_MAX + x
+                                                           : BASE_CELLS + (fx->storey - 1) * UP_CELLS + (z - g_sz) * STACK_SIDE_MAX + (x - g_sx));
             g_poolW[g_poolN] = k * k / w0;
             ++g_poolN;
             ++fx->count;
@@ -106,7 +124,7 @@ static LightMode PickMode(float dark, float own)
     return own < 0.92f ? LIGHT_DEAD : LIGHT_DIM;
 }
 
-static void AddFixture(int tx, int tz, bool panel, int reach, LightMode mode, uint32_t id)
+static void AddFixture(int storey, float ceilY, int tx, int tz, bool panel, int reach, LightMode mode, uint32_t id)
 {
     if (g_nFix >= LIGHT_MAX_FIXTURES) return;
     Fixture *fx = &g_fix[g_nFix++];
@@ -118,8 +136,19 @@ static void AddFixture(int tx, int tz, bool panel, int reach, LightMode mode, ui
     fx->phase = Hash01(g_seed, id, 11u) * 100.0f;
     fx->level = 0.0f;
     fx->reach = reach;
+    fx->storey = storey;
+    fx->ceilY = ceilY;
     AddInfluence(fx);
-    if (panel) g_panelAt[tz][tx] = g_nFix - 1;
+    if (panel) { if (storey == 0) g_panelAt[tz][tx] = g_nFix - 1; else g_upPanel[storey - 1][tz - g_sz][tx - g_sx] = g_nFix - 1; }
+}
+
+static LightMode ModeFor(int tx, int tz, uint32_t id)
+{
+    // Value noise sits near the middle, so stretch it: the extremes are what make a patch clearly dark or clearly lit.
+    float patch = 0.5f + (Patch((float)tx, (float)tz, 0x51u) - 0.5f) * 2.1f;
+    patch = patch < 0.0f ? 0.0f : (patch > 1.0f ? 1.0f : patch);
+    const float dark = 0.88f * patch + 0.12f * Hash01(g_seed, id, 3u);
+    return PickMode(dark, Hash01(g_seed, id, 5u));
 }
 
 void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
@@ -133,6 +162,17 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
     g_seed = (f->seed ^ ((uint32_t)floorNumber * 2654435761u)) | 1u;
     for (int z = 0; z < g_h; ++z)
         for (int x = 0; x < g_w; ++x) g_open[z][x] = Floor_LightOpen(f, 0, x, z);        // light passes over a cover wall
+    g_levels = Floor_Levels(f);
+    g_sx = f->stack.x0; g_sz = f->stack.z0;
+    g_sw = g_levels > 1 ? f->stack.x1 - g_sx + 1 : 0;
+    g_sh = g_levels > 1 ? f->stack.z1 - g_sz + 1 : 0;
+    for (int k = 1; k < g_levels; ++k)
+        for (int j = 0; j < g_sh; ++j)
+            for (int i = 0; i < g_sw; ++i) {
+                g_upOpen[k - 1][j][i] = Floor_LightOpen(f, k, g_sx + i, g_sz + j);
+                g_upHole[k - 1][j][i] = Floor_Deck(f, k, g_sx + i, g_sz + j) == DECK_HOLE;
+                g_upPanel[k - 1][j][i] = -1;
+            }
 
     // Panels hang over open tiles that have a ceiling, one lattice cell each. A lattice point that falls
     // in a wall moves to a neighbouring open tile, or is left out.
@@ -147,12 +187,11 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
                 if (!moved) continue;
             }
             if (tx >= sh.wallX && (tz <= sh.upAlcoveZ1 || tz >= sh.downAlcoveZ0)) continue;     // alcoves have no ceiling
+            // Where deck 1 has a hole there is no ceiling for this level's panel: the light of the level above falls down it.
+            if (Floor_InStack(f, tx, tz) && Floor_Deck(f, 1, tx, tz) == DECK_HOLE) continue;
+            const float ceilY = Floor_InStack(f, tx, tz) ? LEVEL_HEIGHT - DECK_THICK : Floor_RoofY(f);
             const uint32_t id = (uint32_t)(lz * 64 + lx);
-            // Value noise sits near the middle, so stretch it: the extremes are what make a patch clearly dark or clearly lit.
-            float patch = 0.5f + (Patch((float)tx, (float)tz, 0x51u) - 0.5f) * 2.1f;
-            patch = patch < 0.0f ? 0.0f : (patch > 1.0f ? 1.0f : patch);
-            const float dark = 0.88f * patch + 0.12f * Hash01(g_seed, id, 3u);
-            LightMode m = PickMode(dark, Hash01(g_seed, id, 5u));
+            LightMode m = ModeFor(tx, tz, id);
             // The ground around both stair doors is always lit, so arriving on a floor is never blind.
             const int d1 = abs(tx - sh.upApproachX) + abs(tz - sh.upApproachZ);
             const int d2 = abs(tx - sh.downApproachX) + abs(tz - sh.downApproachZ);
@@ -160,13 +199,26 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
             // Two lattice points shifted onto the same or neighbouring tiles (beside a wall, as the zone borders are): one panel there.
             if (g_panelAt[tz][tx] >= 0 || (tx > 0 && g_panelAt[tz][tx - 1] >= 0) || (tx + 1 < g_w && g_panelAt[tz][tx + 1] >= 0) ||
                 (tz > 0 && g_panelAt[tz - 1][tx] >= 0) || (tz + 1 < g_h && g_panelAt[tz + 1][tx] >= 0)) continue;
-            AddFixture(tx, tz, true, LIGHT_REACH_TILES, m, id);
+            AddFixture(0, ceilY, tx, tz, true, LIGHT_REACH_TILES, m, id);
         }
     }
 
+    // The decks: the same lattice over the stacked zone, one set under each ceiling.
+    for (int k = 1; k < g_levels; ++k)
+        for (int tz = g_sz; tz < g_sz + g_sh; ++tz)
+            for (int tx = g_sx; tx < g_sx + g_sw; ++tx) {
+                if (tx % LIGHT_LATTICE_TILES != 2 || tz % LIGHT_LATTICE_TILES != 2 || !OpenAt(k, tx, tz)) continue;
+                if (k + 1 < g_levels && g_upHole[k][tz - g_sz][tx - g_sx]) continue;       // no ceiling here
+                const float ceilY = k + 1 < g_levels ? (float)(k + 1) * LEVEL_HEIGHT - DECK_THICK : (float)g_levels * LEVEL_HEIGHT;
+                const uint32_t id = 20000u + (uint32_t)(k * 16384 + tz * 128 + tx);
+                AddFixture(k, ceilY, tx, tz, true, LIGHT_REACH_TILES, ModeFor(tx, tz, id), id);
+            }
+
     // One steady lamp over each stair alcove, with no panel because the alcove is open to the shaft.
-    AddFixture(sh.upPadX, sh.upPadZ, false, 6, LIGHT_ON, 9001u);
-    AddFixture(sh.downPadX, sh.downPadZ, false, 6, LIGHT_ON, 9002u);
+    AddFixture(0, Floor_RoofY(f), sh.upPadX, sh.upPadZ, false, 6, LIGHT_ON, 9001u);
+    AddFixture(0, Floor_RoofY(f), sh.downPadX, sh.downPadZ, false, 6, LIGHT_ON, 9002u);
+    memset(g_upTile, 0, sizeof g_upTile);
+    memset(g_upCorner, 0, sizeof g_upCorner);
     memset(g_tile, 0, sizeof g_tile);
     memset(g_corner, 0, sizeof g_corner);
 }
@@ -204,10 +256,41 @@ static float Animate(const Fixture *f, float t)
     }
 }
 
+// The decks' tiles and corners, and the light that falls through the holes onto the level below. Runs between the floor's tiles and
+// the floor's corners.
+static void UpdateDecks(void)
+{
+    if (g_levels < 2) return;
+    for (int k = 1; k < g_levels; ++k)
+        for (int j = 0; j < g_sh; ++j)
+            for (int i = 0; i < g_sw; ++i) g_upTile[k - 1][j][i] = ToneOf(g_sum[BASE_CELLS + (k - 1) * UP_CELLS + j * STACK_SIDE_MAX + i]);
+    for (int k = g_levels - 1; k >= 1; --k)             // from the top down, so a hole under a hole passes it on
+        for (int j = 0; j < g_sh; ++j)
+            for (int i = 0; i < g_sw; ++i) {
+                if (!g_upHole[k - 1][j][i]) continue;
+                float *below = k == 1 ? &g_tile[g_sz + j][g_sx + i] : &g_upTile[k - 2][j][i];
+                const float falls = 0.7f * g_upTile[k - 1][j][i];
+                if (falls > *below) *below = falls;
+            }
+    for (int k = 1; k < g_levels; ++k)
+        for (int j = 0; j <= g_sh; ++j)
+            for (int i = 0; i <= g_sw; ++i) {
+                float sum = 0.0f;
+                int n = 0;
+                for (int dz = -1; dz <= 0; ++dz)
+                    for (int dx = -1; dx <= 0; ++dx) {
+                        if (!OpenAt(k, g_sx + i + dx, g_sz + j + dz)) continue;
+                        sum += g_upTile[k - 1][j + dz][i + dx];
+                        ++n;
+                    }
+                g_upCorner[k - 1][j][i] = n ? sum / (float)n : 0.0f;
+            }
+}
+
 void Lighting_Update(float t)
 {
-    memset(g_tileI, 0, sizeof g_tileI);
-    float *flat = &g_tileI[0][0];
+    memset(g_sum, 0, sizeof g_sum);
+    float *flat = g_sum;
     for (int i = 0; i < g_nFix; ++i) {
         Fixture *f = &g_fix[i];
         f->level = Clamp01(Animate(f, t) * 1.05f) ;
@@ -216,9 +299,9 @@ void Lighting_Update(float t)
     }
     for (int z = 0; z < g_h; ++z)
         for (int x = 0; x < g_w; ++x) {
-            const float I = g_tileI[z][x];
-            g_tile[z][x] = I > 0.0f ? 1.0f - expf(-TONE_GAIN * I) : 0.0f;
+            g_tile[z][x] = ToneOf(g_sum[z * MAP_MAX + x]);
         }
+    UpdateDecks();
     // Corner light is the mean of the open tiles around the corner.
     for (int cj = 0; cj <= g_h; ++cj)
         for (int ci = 0; ci <= g_w; ++ci) {
@@ -258,9 +341,10 @@ void Lighting_UpdateAround(float t, float viewerX, float viewerZ)
     const int pad = 2 * LIGHT_MAX_REACH;
     const int cx0 = xa - pad < 0 ? 0 : xa - pad, cx1 = xb + pad > g_w - 1 ? g_w - 1 : xb + pad;
     const int cz0 = za - pad < 0 ? 0 : za - pad, cz1 = zb + pad > g_h - 1 ? g_h - 1 : zb + pad;
-    for (int z = cz0; z <= cz1; ++z) memset(&g_tileI[z][cx0], 0, (size_t)(cx1 - cx0 + 1) * sizeof(float));
+    for (int z = cz0; z <= cz1; ++z) memset(&g_sum[z * MAP_MAX + cx0], 0, (size_t)(cx1 - cx0 + 1) * sizeof(float));
+    if (g_levels > 1) memset(&g_sum[BASE_CELLS], 0, (size_t)(g_levels - 1) * UP_CELLS * sizeof(float));
 
-    float *flat = &g_tileI[0][0];
+    float *flat = g_sum;
     for (int i = 0; i < g_nFix; ++i) {
         Fixture *f = &g_fix[i];
         if (f->tx + f->reach < xa || f->tx - f->reach > xb || f->tz + f->reach < za || f->tz - f->reach > zb) continue;
@@ -269,10 +353,8 @@ void Lighting_UpdateAround(float t, float viewerX, float viewerZ)
         for (int k = f->first; k < f->first + f->count; ++k) flat[g_poolIdx[k]] += g_poolW[k] * f->level;
     }
     for (int z = za; z <= zb; ++z)
-        for (int x = xa; x <= xb; ++x) {
-            const float I = g_tileI[z][x];
-            g_tile[z][x] = I > 0.0f ? 1.0f - expf(-TONE_GAIN * I) : 0.0f;
-        }
+        for (int x = xa; x <= xb; ++x) g_tile[z][x] = ToneOf(g_sum[z * MAP_MAX + x]);
+    UpdateDecks();
     for (int cj = z0; cj <= z1 + 1; ++cj)
         for (int ci = x0; ci <= x1 + 1; ++ci) {
             float sum = 0.0f;
@@ -294,6 +376,22 @@ float Lighting_Corner(int ci, int cj)
     return g_corner[cj][ci];
 }
 
+float Lighting_CornerAt(int storey, int ci, int cj)
+{
+    if (storey <= 0) return Lighting_Corner(ci, cj);
+    const int i = ci - g_sx, j = cj - g_sz;
+    if (storey >= g_levels || i < 0 || j < 0 || i > g_sw || j > g_sh) return 0.0f;
+    return g_upCorner[storey - 1][j][i];
+}
+
+float Lighting_TileAt(int storey, int tx, int tz)
+{
+    if (storey <= 0) return Lighting_Tile(tx, tz);
+    const int i = tx - g_sx, j = tz - g_sz;
+    if (storey >= g_levels || i < 0 || j < 0 || i >= g_sw || j >= g_sh) return 0.0f;
+    return g_upTile[storey - 1][j][i];
+}
+
 float Lighting_Tile(int tx, int tz)
 {
     return Open(tx, tz) ? g_tile[tz][tx] : 0.0f;
@@ -304,8 +402,15 @@ float Lighting_AtPoint(Vector3 p)
     const float gx = p.x / TILE_SIZE + 0.5f, gz = p.z / TILE_SIZE + 0.5f;
     const int ci = (int)floorf(gx), cj = (int)floorf(gz);
     const float fx = gx - (float)ci, fz = gz - (float)cj;
-    const float a = Lighting_Corner(ci, cj), b = Lighting_Corner(ci + 1, cj);
-    const float c = Lighting_Corner(ci, cj + 1), d = Lighting_Corner(ci + 1, cj + 1);
+    // Over the stacked zone the height says which level's light this is.
+    int storey = 0;
+    const int tx = (int)floorf(p.x / TILE_SIZE + 0.5f) - g_sx, tz = (int)floorf(p.z / TILE_SIZE + 0.5f) - g_sz;
+    if (g_levels > 1 && tx >= 0 && tz >= 0 && tx < g_sw && tz < g_sh && p.y > 0.0f) {
+        storey = (int)((p.y + 0.3f) / LEVEL_HEIGHT);
+        if (storey >= g_levels) storey = g_levels - 1;
+    }
+    const float a = Lighting_CornerAt(storey, ci, cj), b = Lighting_CornerAt(storey, ci + 1, cj);
+    const float c = Lighting_CornerAt(storey, ci, cj + 1), d = Lighting_CornerAt(storey, ci + 1, cj + 1);
     return (a + (b - a) * fx) * (1.0f - fz) + (c + (d - c) * fx) * fz;
 }
 
@@ -338,6 +443,15 @@ void Lighting_SetAllModes(LightMode m)
 }
 
 // ---- panels ----------------------------------------------------------------------------------------
+const Fixture *Lighting_PanelAt(int storey, int tx, int tz)
+{
+    if (storey <= 0) return Lighting_PanelOnTile(tx, tz);
+    const int i = tx - g_sx, j = tz - g_sz;
+    if (storey >= g_levels || i < 0 || j < 0 || i >= g_sw || j >= g_sh) return NULL;
+    const int n = g_upPanel[storey - 1][j][i];
+    return n >= 0 ? &g_fix[n] : NULL;
+}
+
 const Fixture *Lighting_PanelOnTile(int tx, int tz)
 {
     if (tx < 0 || tx >= g_w || tz < 0 || tz >= g_h) return NULL;

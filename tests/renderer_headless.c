@@ -22,6 +22,7 @@
 #include "config/game_config.h"
 #include "flashlight/flashlight.h"
 #include "lighting/lighting.h"
+#include "floorgen/fg_levels.h"
 #include <string.h>
 
 #define MAX_REC 400000
@@ -383,6 +384,85 @@ int main(void)
     Draw((Vector3){ g_floor.startX, 1.8f, g_floor.startZ }, -1.0f, 0.0f);
     printf("    (%d quads, start %.1f %.1f)\n", g_nQuads, g_floor.startX, g_floor.startZ);
     Check(g_nQuads > 100, "a second floor draws too");
+
+    printf("The stacked zone (round R4)\n");
+    {
+        int found = 0;
+        for (int n = 2; n < 3000 && !found; ++n) {        // a zone with deck tiles far from its one hole
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 64, 64);
+            const Stack *t = &g_floor.stack;
+            if (t->levels == 2 && t->connectorCount == 1 && ((t->x1 - t->x0 >= 22 && t->conn[0].x0 - t->x0 >= 10) || (t->z1 - t->z0 >= 22 && t->conn[0].z0 - t->z0 >= 10))) found = n;
+        }
+        Check(found != 0, "(a floor with two levels, one stair and a long zone was found)");
+        if (found) {
+            Lighting_BuildForFloor(&g_floor, found);
+            Lighting_Update(3.0f);
+            const Stack *s = &g_floor.stack;
+            const Connector *c = &s->conn[0];
+            float hx0 = ((float)c->x0 - 0.5f) * TILE_SIZE, hx1 = ((float)c->x1 + 0.5f) * TILE_SIZE, hz0 = ((float)c->z0 - 0.5f) * TILE_SIZE, hz1 = ((float)c->z1 + 0.5f) * TILE_SIZE;
+            const float near = (float)(5 + 1) * TILE_SIZE;                 // THROUGH_HOLE_TILES, the half tile and the half tile a quad's middle is off by
+            const float cx = (hx0 + hx1) * 0.5f, cz = (hz0 + hz1) * 0.5f;
+            const float zx0 = ((float)s->x0 - 0.5f) * TILE_SIZE, zx1 = ((float)s->x1 + 0.5f) * TILE_SIZE, zz0 = ((float)s->z0 - 0.5f) * TILE_SIZE, zz1 = ((float)s->z1 + 0.5f) * TILE_SIZE;
+            int x, z;
+            FgStack_EndTile(c, false, 1, &x, &z);
+            const Vector3 foot = { (float)x * TILE_SIZE, 1.8f, (float)z * TILE_SIZE };
+            static const float FX[4] = { 1, -1, 0, 0 }, FZ[4] = { 0, 0, 1, -1 };
+
+            Draw(foot, FX[c->dir], FZ[c->dir]);
+            int finite = 1, treads = 0, edges = 0, decksNear = 0, decksFar = 0, ceilings = 0, farTiles = 0;
+            for (int i = 0; i < g_nQuads; ++i) {
+                const Quad *q = &g_quads[i];
+                const Vector3 m = Centre(q);
+                for (int k = 0; k < 4; ++k) if (!isfinite(q->p[k].x) || !isfinite(q->p[k].y) || !isfinite(q->p[k].z)) finite = 0;
+                if (Horizontal(q) && m.y > 0.2f && m.y < 5.9f && m.x > hx0 - 0.1f && m.x < hx1 + 0.1f && m.z > hz0 - 0.1f && m.z < hz1 + 0.1f) ++treads;
+                if (Horizontal(q) && fabsf(m.y - (LEVEL_HEIGHT - DECK_THICK)) < 0.01f) ++ceilings;
+                if (!Horizontal(q) && fabsf(m.y - (LEVEL_HEIGHT - DECK_THICK * 0.5f)) < 0.01f && fabsf(q->p[0].y - q->p[2].y) > 0.3f &&
+                    m.x > hx0 - 0.02f && m.x < hx1 + 0.02f && m.z > hz0 - 0.02f && m.z < hz1 + 0.02f) ++edges;      // 0.4 m of cut edge, on the hole's own outline
+                const int inZone = m.x > zx0 && m.x < zx1 && m.z > zz0 && m.z < zz1;          // (the rest of the floor's ceiling is at 6 m too)
+                if (inZone && Horizontal(q) && fabsf(m.y - LEVEL_HEIGHT) < 0.01f) {
+                    const float dx = fmaxf(fmaxf(hx0 - m.x, m.x - hx1), 0.0f), dz = fmaxf(fmaxf(hz0 - m.z, m.z - hz1), 0.0f);
+                    if (fmaxf(dx, dz) <= near) ++decksNear; else ++decksFar;
+                }
+            }
+            Check(finite, "from the foot of the stair every corner of every quad is a number");
+            Check(treads >= 20, "the stair's treads are drawn (a horizontal quad of every step, inside the hole's footprint)");
+            Check(ceilings > 20, "the underside of the deck is drawn as the ceiling of level 0, at 5.6 m");
+            Check(edges >= 4, "and the cut edge of the deck round the hole (0.4 m of face under the walking surface)");
+            for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) {
+                const float dx = fmaxf(fmaxf(hx0 - (float)xx * TILE_SIZE, (float)xx * TILE_SIZE - hx1), 0.0f), dz = fmaxf(fmaxf(hz0 - (float)zz * TILE_SIZE, (float)zz * TILE_SIZE - hz1), 0.0f);
+                if (fmaxf(dx, dz) > near + 2.0f * TILE_SIZE) ++farTiles;
+            }
+            Check(farTiles > 20, "(the zone has deck tiles far from the hole)");
+            Check(decksFar == 0 && decksNear > 0, "from level 0 the top of the deck is drawn only near the hole: it is seen through the hole, nowhere else");
+
+            const Vector3 up = { foot.x, LEVEL_HEIGHT + 1.8f, foot.z };
+            g_nQuads = 0; DrawFloorMapView(&g_floor, up, (Vector3){ FX[c->dir], 0.0f, FZ[c->dir] }, 0.0f);      // (Draw() puts the eye at 1.8 m: this one is on the deck)
+            int tops = 0, roofs = 0, lowFar = 0;
+            for (int i = 0; i < g_nQuads; ++i) {
+                const Quad *q = &g_quads[i];
+                const Vector3 m = Centre(q);
+                const int inZone = m.x > zx0 && m.x < zx1 && m.z > zz0 && m.z < zz1;
+                if (inZone && Horizontal(q) && fabsf(m.y - LEVEL_HEIGHT) < 0.01f) ++tops;
+                if (Horizontal(q) && fabsf(m.y - 2.0f * LEVEL_HEIGHT) < 0.01f) ++roofs;
+                if (inZone && Horizontal(q) && fabsf(m.y) < 0.01f && fmaxf(fmaxf(fmaxf(hx0 - m.x, m.x - hx1), 0.0f), fmaxf(fmaxf(hz0 - m.z, m.z - hz1), 0.0f)) > near) ++lowFar;
+            }
+            Check(tops > 30, "from the deck the deck's top is drawn");
+            Check(roofs > 20, "and the roof of the zone at 12 m");
+            Check(lowFar == 0, "and level 0 only where it is seen through the hole");
+            // (the viewers above look along the stair; this one stands in the far corner of the zone and looks at the hole)
+            const float qx = ((float)s->x0 + 3.0f) * TILE_SIZE, qz = ((float)s->z0 + 3.0f) * TILE_SIZE;
+            g_nQuads = 0; DrawFloorMapView(&g_floor, (Vector3){ qx, 1.8f, qz }, (Vector3){ cx - qx, 0.0f, cz - qz }, 0.0f);
+            int farTops = 0;
+            for (int i = 0; i < g_nQuads; ++i) {
+                const Vector3 m = Centre(&g_quads[i]);
+                const int inZone = m.x > zx0 && m.x < zx1 && m.z > zz0 && m.z < zz1;
+                const float dx = fmaxf(fmaxf(hx0 - m.x, m.x - hx1), 0.0f), dz = fmaxf(fmaxf(hz0 - m.z, m.z - hz1), 0.0f);
+                if (inZone && Horizontal(&g_quads[i]) && fabsf(m.y - LEVEL_HEIGHT) < 0.01f && fmaxf(dx, dz) > near) ++farTops;
+            }
+            Check(farTops == 0, "from the zone's far corner, looking at the hole, still no deck top away from it");
+            Check(g_nQuads < 40000, "(a view from a deck is a few thousand quads, not a floor's worth)");
+        }
+    }
 
     if (getenv("RENDER_DUMP")) {
         // RENDER_VIEW="floor x z fx fz time" picks the view (default: floor 1 from the arrival, looking south)

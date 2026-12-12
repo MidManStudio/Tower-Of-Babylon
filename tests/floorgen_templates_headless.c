@@ -107,7 +107,8 @@ static int RecipeOk(const FgRecipeData *r)
 {
     return r->bossEvery >= 2 && r->bossEvery <= 1000 && r->safeFirst >= 1 && r->safeFirst <= 1000 && r->safeOneIn >= 1 && r->safeOneIn <= 1000
         && r->missionFirst >= 1 && r->missionFirst <= 1000 && r->smallMax >= 0 && r->smallMax <= 4 && r->mediumMax >= 0 && r->mediumMax <= 4
-        && r->largeMax >= 0 && r->largeMax <= 4 && r->specialMax >= 0 && r->specialMax <= 4;
+        && r->largeMax >= 0 && r->largeMax <= 4 && r->specialMax >= 0 && r->specialMax <= 4
+        && r->stackFirst >= 1 && r->stackOneIn >= 1;
 }
 
 // FNV-1a, written again from the description in fg_template.h (the numbers as 4 bytes each, then each room's id and a zero, kind, weight,
@@ -116,9 +117,10 @@ static uint32_t Fnv(uint32_t h, unsigned b) { return (h ^ (b & 255u)) * 16777619
 static uint32_t FnvStr(uint32_t h, const char *s) { for (; *s; ++s) h = Fnv(h, (unsigned char)*s); return Fnv(h, 0); }
 static uint32_t HashAgain(const FgRecipeData *r, const FgTemplateSet *set)
 {
-    const int v[8] = { r->bossEvery, r->safeFirst, r->safeOneIn, r->missionFirst, r->smallMax, r->mediumMax, r->largeMax, r->specialMax };
+    const int v[15] = { r->bossEvery, r->safeFirst, r->safeOneIn, r->missionFirst, r->smallMax, r->mediumMax, r->largeMax, r->specialMax,
+                        r->stackFirst, r->stackOneIn, r->levels3PerMille, r->levels4PerMille, r->holes2PerMille, r->holes3PerMille, r->holes4PerMille };
     uint32_t h = 2166136261u;
-    for (int i = 0; i < 8; ++i) for (int k = 0; k < 4; ++k) h = Fnv(h, (unsigned)v[i] >> (8 * k));
+    for (int i = 0; i < 15; ++i) for (int k = 0; k < 4; ++k) h = Fnv(h, (unsigned)v[i] >> (8 * k));
     for (int i = 0; i < set->n; ++i) {
         const FgTemplate *t = &set->t[i];
         h = FnvStr(h, t->id);

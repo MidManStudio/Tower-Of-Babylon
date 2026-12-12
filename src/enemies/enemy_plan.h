@@ -37,13 +37,24 @@ static inline int EnemyTileOf(float world) { return (int)floorf((world + TILE_SI
 // A cylinder of the given radius is blocked if any corner of its bounding square lies in a solid tile.
 static inline bool EnemyWalk_Blocked(const FloorMap *map, float x, float z, float r)
 {
-    return Floor_Solid(map, 0, EnemyTileOf(x - r), EnemyTileOf(z - r)) || Floor_Solid(map, 0, EnemyTileOf(x + r), EnemyTileOf(z - r)) ||
-           Floor_Solid(map, 0, EnemyTileOf(x - r), EnemyTileOf(z + r)) || Floor_Solid(map, 0, EnemyTileOf(x + r), EnemyTileOf(z + r));
+    return Floor_GroundBlocked(map, EnemyTileOf(x - r), EnemyTileOf(z - r)) || Floor_GroundBlocked(map, EnemyTileOf(x + r), EnemyTileOf(z - r)) ||
+           Floor_GroundBlocked(map, EnemyTileOf(x - r), EnemyTileOf(z + r)) || Floor_GroundBlocked(map, EnemyTileOf(x + r), EnemyTileOf(z + r));
 }
 
 // The height of an eye above the feet: a standing player's (player_controller.h: 0.63 m; lying it is 0.40) and, the same, a creature's. One
 // number for both so that what sees over a wall is seen over it too.
 #define ENEMY_EYE_STAND 0.63f
+
+// Does a sight line that runs between heights lo and hi over tile (x, z) hit anything there? A wall stops it below its top; in the
+// stacked zone the deck slabs and the walls on them do too (round R4).
+static inline bool EnemyWalk_ColumnBlocks(const FloorMap *map, int x, int z, float lo, float hi)
+{
+    if (map->stack.levels < 2) return Floor_Solid(map, 0, x, z) && lo < Floor_WallTopY(map, 0, x, z);
+    FloorSpan span[2 * LEVELS_MAX];
+    const int n = Floor_Spans(map, x, z, span);
+    for (int i = 0; i < n; ++i) if (lo < span[i].y1 && hi > span[i].y0) return true;
+    return false;
+}
 
 // Can an eye at `from` see an eye at `to`? Both are points in the world (y is the height of the eye). The line is walked tile by tile in
 // the plan view; a tile that is a wall stops it unless the line is higher than the wall's top (Floor_WallTopY) all the way across the tile,
@@ -55,7 +66,10 @@ static inline bool EnemyWalk_LineOfSightEyes(const FloorMap *map, Vector3 from, 
     const float dx = (to.x - from.x) / TILE_SIZE, dz = (to.z - from.z) / TILE_SIZE;
     const float len = sqrtf(dx * dx + dz * dz);
     int cx = (int)floorf(ox), cz = (int)floorf(oz);
-    if (len < 1e-4f) return !Floor_Solid(map, 0, cx, cz) || from.y >= Floor_WallTopY(map, 0, cx, cz);
+    if (len < 1e-4f) {
+        if (map->stack.levels >= 2) return !EnemyWalk_ColumnBlocks(map, cx, cz, fminf(from.y, to.y), fmaxf(from.y, to.y));
+        return !Floor_Solid(map, 0, cx, cz) || from.y >= Floor_WallTopY(map, 0, cx, cz);
+    }
     const float ux = dx / len, uz = dz / len;
     const float rise = (to.y - from.y) / len;                                     // metres of height per tile of the plan
     const int stepX = ux > 0.0f ? 1 : -1, stepZ = uz > 0.0f ? 1 : -1;
@@ -65,10 +79,8 @@ static inline bool EnemyWalk_LineOfSightEyes(const FloorMap *map, Vector3 from, 
     float tIn = 0.0f;
     for (;;) {
         const float tOut = fminf(fminf(tMaxX, tMaxZ), len);
-        if (Floor_Solid(map, 0, cx, cz)) {
-            const float lower = from.y + rise * tIn < from.y + rise * tOut ? from.y + rise * tIn : from.y + rise * tOut;   // the lowest the line is in this tile
-            if (lower < Floor_WallTopY(map, 0, cx, cz)) return false;
-        }
+        const float yIn = from.y + rise * tIn, yOut = from.y + rise * tOut;          // the heights the line has in this tile
+        if (EnemyWalk_ColumnBlocks(map, cx, cz, fminf(yIn, yOut), fmaxf(yIn, yOut))) return false;
         if (tOut >= len) return true;
         if (tMaxX < tMaxZ) { cx += stepX; tMaxX += tDeltaX; } else { cz += stepZ; tMaxZ += tDeltaZ; }
         tIn = tOut;

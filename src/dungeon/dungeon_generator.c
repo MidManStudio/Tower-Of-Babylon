@@ -14,6 +14,7 @@
 #include "../floorgen/fg_cover.h"
 #include "../floorgen/fg_zones.h"
 #include "../floorgen/fg_fixed.h"
+#include "../floorgen/fg_levels.h"
 #include "../floorgen/fg_probe.h"
 #include "../floorgen/fg_skeleton.h"
 #include "../floorgen/fg_data_baked.h"
@@ -638,6 +639,82 @@ static bool FillOne(Ctx *c, int zi, int want, int lounges, uint64_t seed64, uint
     return false;
 }
 
+// ---- the stacked zone (round R4) -----------------------------------------------------------------------------------------
+
+static int ZoneArea(const Zone *q) { return (q->x1 - q->x0 + 1) * (q->z1 - q->z0 + 1); }
+
+// The zone that gets the extra levels, with its connectors planned in f->stack; -1 when this floor has none. Only a normal zone
+// with no socket qualifies (never a start room, the console, a mission site, a special room or the safe zone).
+static int ChooseStack(Ctx *c, uint64_t seed64, uint32_t attempt)
+{
+    FloorMap *f = c->f;
+    if (c->recUse.stackLevels < 2) return -1;
+    int cand[ZONES_MAX], n = 0;
+    for (int i = 0; i < f->zoneCount; ++i) {
+        if (f->zones[i].kind != ZONE_NORMAL || i == f->safeZone - 1 || !FgStack_ZoneFits(&f->zones[i])) continue;
+        bool taken = false;
+        for (int k = 0; k < f->socketCount; ++k) if (f->sockets[k].kind != 0 && f->sockets[k].zone == i) taken = true;
+        if (!taken) cand[n++] = i;
+    }
+    FgPcg32 rng;
+    FgStream(&rng, seed64, FG_STREAM_LEVELS, 0, attempt);
+    for (int i = n - 1; i > 0; --i) { const int j = FgRng_Int(&rng, 0, i), t = cand[i]; cand[i] = cand[j]; cand[j] = t; }
+    for (int i = 1; i < n; ++i)             // the largest first (the shuffle decides between equals): room for cover up there
+        for (int j = i; j > 0 && ZoneArea(&f->zones[cand[j]]) > ZoneArea(&f->zones[cand[j - 1]]); --j) { const int t = cand[j]; cand[j] = cand[j - 1]; cand[j - 1] = t; }
+    int keep[2][2] = { { c->sh.upApproachX, c->sh.upApproachZ }, { c->sh.downApproachX, c->sh.downApproachZ } };
+    static Stack trial;
+    int best = -1, bestLevels = 0;
+    for (int i = 0; i < n && bestLevels < c->recUse.stackLevels; ++i) {       // the first zone that takes every level asked, else the best
+        const int got = FgStack_Plan(&trial, &f->zones[cand[i]], cand[i], c->recUse.stackLevels, c->recUse.stackHoles, keep, OPEN_RADIUS_TILES, &rng);
+        if (got > bestLevels) { bestLevels = got; best = cand[i]; f->stack = trial; }
+    }
+    return best;
+}
+
+// Level 0 of the stacked zone, then its decks. The ground stairs stand as reserved walls while the layout is built, so that every
+// later pass keeps its lanes round them; FinishStairs turns them into marked floor.
+static void FillAtrium(Ctx *c, int zi, uint64_t seed64, uint32_t attempt)
+{
+    FloorMap *f = c->f;
+    Zone *q = &f->zones[zi];
+    for (int i = 0; i < f->stack.connectorCount; ++i) {
+        const Connector *s = &f->stack.conn[i];
+        if (s->from != 0) continue;
+        int x0, z0, x1, z1;
+        FgStack_StairTiles(s, &x0, &z0, &x1, &z1);
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) { SetWall(c, x, z, WALL_PARTITION); f->grid[z][x].flags |= CELL_RESERVED | CELL_STAIR; }
+    }
+    for (int z = q->z0; z <= q->z1; ++z)
+        for (int x = q->x0; x <= q->x1; ++x)
+            if (FgStack_Pillar(&f->stack, x, z) && !c->prot[z][x] && f->grid[z][x].type == TILE_FLOOR) {
+                SetWall(c, x, z, WALL_PILLAR);
+                f->grid[z][x].flags |= CELL_RESERVED;           // the decks stand on it
+            }
+    FillOne(c, zi, ZONE_FILL_LOUNGE, LoungeWant(q) / 2 + 1, seed64, attempt);
+    FgPcg32 rng;
+    FgStream(&rng, seed64, FG_STREAM_LEVELS, 1, attempt);
+    FgStack_Decks(f, &rng);
+    q->fill = ZONE_FILL_ATRIUM;
+    MarkProt(c, q->x0, q->z0, q->x1, q->z1);
+}
+
+// The ground stairs become floor again, marked. Returns how many tiles that was.
+static int FinishStairs(Ctx *c)
+{
+    FloorMap *f = c->f;
+    int n = 0;
+    for (int i = 0; i < f->stack.connectorCount; ++i) {
+        const Connector *s = &f->stack.conn[i];
+        if (s->from != 0) continue;
+        int x0, z0, x1, z1;
+        FgStack_StairTiles(s, &x0, &z0, &x1, &z1);
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) if (f->grid[z][x].type == TILE_WALL) { SetOpen(c, x, z); ++n; }
+    }
+    return n;
+}
+
 // Stage "fill": the safe zone and the boss arena, then every normal zone: a room from its socket when it has one, then a type rolled from the
 // zone's own stream (a hall cannot fail). A zone with a fill or a room is closed to the halls, partitions and pillars of the later passes.
 // The fallback attempt has neither fills nor rooms.
@@ -649,9 +726,11 @@ static void FillZones(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
     for (int i = 0; i < f->zoneCount; ++i) f->zones[i].fill = ZONE_FILL_HALL;
     if (fallback) return;
     const int safeIdx = f->safeZone - 1;
+    const int stackZone = ChooseStack(c, seed64, attempt);
     for (int i = 0; i < f->zoneCount; ++i) {
         Zone *q = &f->zones[i];
         if (q->kind != ZONE_NORMAL) continue;
+        if (i == stackZone) { FillAtrium(c, i, seed64, attempt); continue; }
         FgPcg32 rng;
         int safeSock = -1, roomSock = -1;
         for (int k = 0; k < f->socketCount; ++k) {
@@ -1224,7 +1303,7 @@ static const char *CoverError(const FloorMap *f)
             if (c->cover && (c->flags & CELL_SOCKET) && !InRoom(f, x, z)) return "a cover wall on a socket tile that is not in a room";
         }
     for (int i = 0; i < f->zoneCount; ++i) {
-        if (f->zones[i].fill > ZONE_FILL_ARENA) return "a zone with an unknown fill";
+        if (f->zones[i].fill > ZONE_FILL_ATRIUM) return "a zone with an unknown fill";
         if (f->zones[i].fill != ZONE_FILL_HALL && f->zones[i].kind != ZONE_NORMAL) return "a fill on a zone that is not a normal one";
     }
     return NULL;
@@ -1273,6 +1352,17 @@ static const char *RoomError(const FloorMap *f)
     return NULL;
 }
 
+// Levels (round R4): the stacked zone is sound, and only it is called an atrium.
+static const char *LevelError(const FloorMap *f)
+{
+    int atriums = 0;
+    for (int i = 0; i < f->zoneCount; ++i) if (f->zones[i].fill == ZONE_FILL_ATRIUM) ++atriums;
+    if (f->stack.levels == 0) return atriums ? "an atrium without levels" : NULL;
+    if (atriums != 1) return "the map does not have one atrium";
+    if (f->floorKind == FLOOR_KIND_BOSS) return "a boss map with levels";
+    return FgStack_Error(f);
+}
+
 bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
 {
     Metrics m;
@@ -1281,6 +1371,7 @@ bool ValidateFloorMap(const FloorMap *f, char *why, size_t whySize)
     if (!err) err = SkeletonError(f);
     if (!err) err = CoverError(f);
     if (!err) err = RoomError(f);
+    if (!err) err = LevelError(f);
     if (err && why && whySize) snprintf(why, whySize, "%s", err);
     return err == NULL;
 }
@@ -1357,6 +1448,7 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     uint32_t t = FgClockMicros();
 
     StampShell(f);
+    memset(&f->stack, 0, sizeof f->stack);
     StageEnd(f, GEN_STAGE_SHELL, t);
 
     t = FgClockMicros();
@@ -1402,7 +1494,8 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     for (int z = 0; z < f->h; ++z) for (int x = 0; x < f->w; ++x) if (f->grid[z][x].type == TILE_WALL && f->grid[z][x].cover) ++f->coverTiles;
 
     t = FgClockMicros();
-    Measure(f, m);
+    Measure(f, m);                        // with the ground stairs still standing as walls: the route it measures is a walking one
+    m->openTiles += FinishStairs(&c);
     f->pathLength = m->pathLength;
     f->openTiles = m->openTiles;
     f->walkableFraction = (float)m->openTiles / (float)c.hallArea;   // FLOAT-OK: display only, never read by the layout

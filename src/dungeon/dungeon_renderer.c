@@ -16,6 +16,7 @@
 #define VIEW_CONE_DEG     55.0f   // half angle of the cone of tiles drawn: the camera's diagonal half field of view is 53 degrees at full sprint
 #define CULL_MIN_M        6.0f    // closer than this nothing is culled
 #define DARK_BELOW        3       // a quad whose four corners are all under this (of 255) in every channel is not drawn: it is black
+#define THROUGH_HOLE_TILES 5      // another level of the stacked zone is drawn only this near a hole: it is seen through holes only
 
 // Face brightness by direction, so neighbouring faces read as separate surfaces.
 #define SHADE_PLUS_Z      1.00f
@@ -35,6 +36,8 @@ static const Color FLOOR_CARPET   = { 122, 104, 66, 255 };
 static const Color FLOOR_UP_ALCOVE   = { 96, 128, 98, 255 };
 static const Color FLOOR_DOWN_ALCOVE = { 96, 104, 140, 255 };
 static const Color CEILING_TILE   = { 150, 146, 128, 255 };
+static const Color COL_DECK_EDGE  = { 118, 108, 86, 255 };    // the cut edge of a deck round a hole
+static const Color COL_STAIR      = { 142, 134, 112, 255 };
 
 #define WALL_FOOT_LIGHT   0.72f   // light at the foot of a wall compared with the top, where the lamps are
 #define AO_PER_SOLID      0.10f   // floor and ceiling corners darken by this for each wall tile touching them
@@ -82,6 +85,9 @@ static void EmitQuad(const Vector3 p[4], const Color c[4], Vector3 outward)
     rlEnd();
 }
 
+// The level of the stacked zone being drawn: 0 the floor itself. Light, corner shading and walls are read from this level (round R4).
+static int g_lvl = 0;
+
 // Is a face of tile (x, z) to be seen: is any of its four neighbours lower than it (open ground, or a cover wall beside a taller one)?
 static bool Exposed(const FloorMap *f, int x, int z)
 {
@@ -91,7 +97,7 @@ static bool Exposed(const FloorMap *f, int x, int z)
 
 // Number of full wall tiles among the four tiles that meet at corner (ci, cj). A cover wall is not counted: it is far below the ceiling and
 // does not close a corner in.
-static bool FullWall(const FloorMap *f, int x, int z) { return Floor_WallClass(f, 0, x, z) == WALL_CLASS_FULL; }
+static bool FullWall(const FloorMap *f, int x, int z) { return Floor_WallClass(f, g_lvl, x, z) == WALL_CLASS_FULL; }
 static int SolidAround(const FloorMap *f, int ci, int cj)
 {
     return (int)FullWall(f, ci - 1, cj - 1) + (int)FullWall(f, ci, cj - 1) + (int)FullWall(f, ci - 1, cj) + (int)FullWall(f, ci, cj);
@@ -194,7 +200,7 @@ static void DrawSurfaceTile(const FloorMap *f, int x, int z, float y, Color albe
         const float wx = CornerX(ci[i]), wz = CornerX(cj[i]);
         const float ao = 1.0f - AO_PER_SOLID * (float)SolidAround(f, ci[i], cj[i]);
         p[i] = (Vector3){ wx, y, wz };
-        c[i] = Surface(albedo, shade, Lighting_Corner(ci[i], cj[i]) + Glow(wx, y, wz), ao, wx, wz);
+        c[i] = Surface(albedo, shade, Lighting_CornerAt(g_lvl, ci[i], cj[i]) + Glow(wx, y, wz), ao, wx, wz);
     }
     if (Dark(c, p)) return;
     EmitQuad(p, c, (Vector3){ 0.0f, up ? 1.0f : -1.0f, 0.0f });
@@ -257,7 +263,7 @@ static void DrawCeilingWithPanel(const FloorMap *f, int x, int z, float y, const
     Color tile[4];
     for (int i = 0; i < 4; ++i) {
         const float ao = 1.0f - AO_PER_SOLID * (float)SolidAround(f, ci[i], cj[i]);
-        tile[i] = Surface(CEILING_TILE, SHADE_CEILING, Lighting_Corner(ci[i], cj[i]) + Glow(CornerX(ci[i]), y, CornerX(cj[i])), ao, CornerX(ci[i]), CornerX(cj[i]));
+        tile[i] = Surface(CEILING_TILE, SHADE_CEILING, Lighting_CornerAt(g_lvl, ci[i], cj[i]) + Glow(CornerX(ci[i]), y, CornerX(cj[i])), ao, CornerX(ci[i]), CornerX(cj[i]));
     }
     const Rect T = { CornerX(x), CornerX(z), CornerX(x + 1), CornerX(z + 1) };
     const float hl = (fx->alongX ? LIGHT_PANEL_LEN : LIGHT_PANEL_WID) * 0.5f, hw = (fx->alongX ? LIGHT_PANEL_WID : LIGHT_PANEL_LEN) * 0.5f;
@@ -285,7 +291,7 @@ static void DrawCeilingWithPanel(const FloorMap *f, int x, int z, float y, const
 static void DrawWallFace(const FloorMap *f, int i0, int j0, int i1, int j1, float y0, float y1, Vector3 outward, Color albedo, float shade)
 {
     const float x0 = CornerX(i0), z0 = CornerX(j0), x1 = CornerX(i1), z1 = CornerX(j1);
-    const float l0 = Lighting_Corner(i0, j0), l1 = Lighting_Corner(i1, j1);
+    const float l0 = Lighting_CornerAt(g_lvl, i0, j0), l1 = Lighting_CornerAt(g_lvl, i1, j1);
     const float a0 = SolidAround(f, i0, j0) == 3 ? AO_CONCAVE_WALL : 1.0f;
     const float a1 = SolidAround(f, i1, j1) == 3 ? AO_CONCAVE_WALL : 1.0f;
     const Vector3 p[4] = { { x0, y0, z0 }, { x1, y0, z1 }, { x1, y1, z1 }, { x0, y1, z0 } };
@@ -303,13 +309,13 @@ static void DrawWallFace(const FloorMap *f, int i0, int j0, int i1, int j1, floa
 static void DrawWallFaces(const FloorMap *f, int x, int z, float y0, float y1, Color base)
 {
     const float top = y1 - y0;
-    float nb = Floor_WallTopY(f, 0, x + 1, z);
+    float nb = Floor_WallTopY(f, g_lvl, x + 1, z);
     if (nb < top) DrawWallFace(f, x + 1, z, x + 1, z + 1, y0 + nb, y1, (Vector3){ 1, 0, 0 }, base, SHADE_PLUS_X);
-    nb = Floor_WallTopY(f, 0, x - 1, z);
+    nb = Floor_WallTopY(f, g_lvl, x - 1, z);
     if (nb < top) DrawWallFace(f, x, z, x, z + 1, y0 + nb, y1, (Vector3){ -1, 0, 0 }, base, SHADE_MINUS_X);
-    nb = Floor_WallTopY(f, 0, x, z + 1);
+    nb = Floor_WallTopY(f, g_lvl, x, z + 1);
     if (nb < top) DrawWallFace(f, x, z + 1, x + 1, z + 1, y0 + nb, y1, (Vector3){ 0, 0, 1 }, base, SHADE_PLUS_Z);
-    nb = Floor_WallTopY(f, 0, x, z - 1);
+    nb = Floor_WallTopY(f, g_lvl, x, z - 1);
     if (nb < top) DrawWallFace(f, x, z, x + 1, z, y0 + nb, y1, (Vector3){ 0, 0, -1 }, base, SHADE_MINUS_Z);
 }
 
@@ -318,6 +324,155 @@ static Color FloorColour(int x, int z)
     if (x >= 37 && x <= 43 && z >= 1 && z <= 7)   return FLOOR_UP_ALCOVE;
     if (x >= 37 && x <= 43 && z >= 37 && z <= 43) return FLOOR_DOWN_ALCOVE;
     return FLOOR_CARPET;
+}
+
+// ---- the stacked zone (round R4) -------------------------------------------------------------------------------------------
+static bool NearHole(const FloorMap *f, int x, int z)
+{
+    for (int i = 0; i < f->stack.connectorCount; ++i) {
+        const Connector *c = &f->stack.conn[i];
+        if (x >= c->x0 - THROUGH_HOLE_TILES && x <= c->x1 + THROUGH_HOLE_TILES && z >= c->z0 - THROUGH_HOLE_TILES && z <= c->z1 + THROUGH_HOLE_TILES) return true;
+    }
+    return false;
+}
+
+// The face on one side of tile (x, z), from y0 to y1, seen from that side's neighbour (dir 0..3 as DIR_*), or from the tile
+// itself when `inward`.
+static void DrawSide(const FloorMap *f, int x, int z, int dir, float y0, float y1, bool inward, Color base)
+{
+    static const float SHADE[4] = { SHADE_PLUS_X, SHADE_MINUS_X, SHADE_PLUS_Z, SHADE_MINUS_Z };
+    static const Vector3 OUT[4] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    const int i0 = dir == DIR_EAST ? x + 1 : x, j0 = dir == DIR_SOUTH ? z + 1 : z;
+    const int i1 = dir == DIR_WEST ? x : x + 1, j1 = dir == DIR_NORTH ? z : z + 1;
+    const Vector3 n = inward ? (Vector3){ -OUT[dir].x, 0.0f, -OUT[dir].z } : OUT[dir];
+    DrawWallFace(f, i0, j0, i1, j1, y0, y1, n, base, SHADE[dir]);
+}
+
+// What the stacked zone adds on one tile of its interior or border: deck tops and undersides, what stands on the decks, the cut
+// edges round the holes, the ceilings, and the border walls above 6 m. The floor and the walls of level 0 are drawn by DrawView.
+static void DrawStackTile(const FloorMap *f, int x, int z, int viewLevel, float yOffset)
+{
+    static const int DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+    const int levels = Floor_Levels(f);
+    const float wx = (float)x * TILE_SIZE, wz = (float)z * TILE_SIZE;
+    const bool fallen = g_collapseR >= 0.0f && hypotf(wx - g_collapseX, wz - g_collapseZ) > g_collapseR;
+
+    if (!Floor_InStack(f, x, z)) {                              // the border
+        for (int d = 0; d < 4; ++d) {
+            const int nx = x + DX[d], nz = z + DZ[d];
+            if (!Floor_InStack(f, nx, nz)) continue;
+            for (int k = 1; k < levels; ++k) {
+                if (k != viewLevel && !NearHole(f, nx, nz)) continue;
+                const float y = yOffset + (float)k * LEVEL_HEIGHT;
+                if (!InView(wx, y + 3.0f, wz, 3.4f)) continue;
+                g_lvl = k;
+                DrawSide(f, x, z, d, y, y + LEVEL_HEIGHT, false, COL_WALL_SHELL);
+            }
+            // The edge of deck 1 above an opening in the border: the portal's ceiling is higher than the deck's underside.
+            const float top = yOffset + LEVEL_HEIGHT;
+            if (!Floor_Solid(f, 0, x, z) && Floor_Deck(f, 1, nx, nz) != DECK_HOLE && InView(wx, top, wz, 1.6f)) {
+                g_lvl = 0;
+                DrawSide(f, x, z, d, top - DECK_THICK, top, true, COL_DECK_EDGE);
+            }
+        }
+        g_lvl = 0;
+        return;
+    }
+
+    const bool near = NearHole(f, x, z);
+    for (int k = 0; k < levels; ++k) {
+        const bool shown = k == viewLevel || near;
+        const float y = yOffset + (float)k * LEVEL_HEIGHT;
+        const int cell = k > 0 ? Floor_Deck(f, k, x, z) : DECK_OPEN;
+        g_lvl = k;
+        if (k > 0 && cell != DECK_HOLE) {
+            if (shown && cell == DECK_OPEN && !fallen && InView(wx, y, wz, 1.5f)) DrawSurfaceTile(f, x, z, y, FLOOR_CARPET, SHADE_FLOOR, true);
+            if (shown && cell == DECK_PILLAR && InView(wx, y + 3.0f, wz, 3.4f)) DrawWallFaces(f, x, z, y, y + LEVEL_HEIGHT, COL_WALL_PILLAR);
+            if (shown && (cell == DECK_LOW || cell == DECK_MID)) {
+                const float h = Floor_WallTopY(f, k, x, z);
+                if (InView(wx, y + h * 0.5f, wz, 1.6f)) {
+                    DrawWallFaces(f, x, z, y, y + h, COL_WALL_COVER);
+                    DrawSurfaceTile(f, x, z, y + h, COL_WALL_COVER, SHADE_FLOOR, true);
+                }
+            }
+            for (int d = 0; d < 4; ++d)                         // the cut edges round a hole
+                if (Floor_InStack(f, x + DX[d], z + DZ[d]) && Floor_Deck(f, k, x + DX[d], z + DZ[d]) == DECK_HOLE && InView(wx, y, wz, 1.6f))
+                    DrawSide(f, x, z, d, y - DECK_THICK, y, false, COL_DECK_EDGE);
+        }
+        // The ceiling of this level: the underside of the next deck, or the zone's roof.
+        const bool roof = k + 1 >= levels;
+        if (!shown || Floor_WallClass(f, k, x, z) == WALL_CLASS_FULL || (!roof && Floor_Deck(f, k + 1, x, z) == DECK_HOLE)) continue;
+        const float cy = yOffset + (float)(k + 1) * LEVEL_HEIGHT - (roof ? 0.0f : DECK_THICK);
+        if (!InView(wx, cy, wz, 1.5f)) continue;
+        const Fixture *panel = Lighting_PanelAt(k, x, z);
+        if (panel) DrawCeilingWithPanel(f, x, z, cy, panel);
+        else       DrawSurfaceTile(f, x, z, cy, CEILING_TILE, SHADE_CEILING, false);
+    }
+    g_lvl = 0;
+}
+
+// The light of a level at a world point: the four corners round it, blended.
+static float LevelLight(int level, float wx, float wz)
+{
+    const float gx = wx / TILE_SIZE + 0.5f, gz = wz / TILE_SIZE + 0.5f;
+    const int ci = (int)floorf(gx), cj = (int)floorf(gz);
+    const float fx = gx - (float)ci, fz = gz - (float)cj;
+    const float a = Lighting_CornerAt(level, ci, cj), b = Lighting_CornerAt(level, ci + 1, cj);
+    const float c = Lighting_CornerAt(level, ci, cj + 1), d = Lighting_CornerAt(level, ci + 1, cj + 1);
+    return (a + (b - a) * fx) * (1.0f - fz) + (c + (d - c) * fx) * fz;
+}
+
+static void DrawLitQuad(int level, const Vector3 p[4], Vector3 outward, Color albedo, float shade)
+{
+    Color c[4];
+    for (int i = 0; i < 4; ++i)
+        c[i] = Surface(albedo, shade, LevelLight(level, p[i].x, p[i].z) + Glow(p[i].x, p[i].y, p[i].z), 1.0f, p[i].x, p[i].z);
+    if (!Dark(c, p)) EmitQuad(p, c, outward);
+}
+
+// A connector stair: the tread and riser of every step, its two sides, and the back under the upper deck.
+static void DrawConnector(const Connector *cn, float yOffset)
+{
+    const bool alongX = cn->dir == DIR_EAST || cn->dir == DIR_WEST;
+    const float up = (cn->dir == DIR_EAST || cn->dir == DIR_SOUTH) ? 1.0f : -1.0f;     // which way the stair climbs along its axis
+    for (int i = 0; i < STAIR_STEPS; ++i) {
+        float lo[3], hi[3];
+        Floor_StairStep(cn, i, lo, hi);
+        const float y0 = lo[1] + yOffset, y1 = hi[1] + yOffset, below = y1 - FLOOR_STAIR_RISE;
+        if (!InView((lo[0] + hi[0]) * 0.5f, y1, (lo[2] + hi[2]) * 0.5f, 3.5f)) continue;
+        const int k = cn->from;
+        const Vector3 tread[4] = { { lo[0], y1, lo[2] }, { hi[0], y1, lo[2] }, { hi[0], y1, hi[2] }, { lo[0], y1, hi[2] } };
+        DrawLitQuad(k, tread, (Vector3){ 0, 1, 0 }, COL_STAIR, SHADE_FLOOR);
+        if (alongX) {
+            const float front = up > 0.0f ? lo[0] : hi[0];
+            const Vector3 riser[4] = { { front, below, lo[2] }, { front, below, hi[2] }, { front, y1, hi[2] }, { front, y1, lo[2] } };
+            DrawLitQuad(k, riser, (Vector3){ -up, 0, 0 }, COL_STAIR, SHADE_MINUS_X);
+            for (int side = 0; side < 2; ++side) {
+                const float z = side ? hi[2] : lo[2];
+                const Vector3 q[4] = { { lo[0], y0, z }, { hi[0], y0, z }, { hi[0], y1, z }, { lo[0], y1, z } };
+                DrawLitQuad(k, q, (Vector3){ 0, 0, side ? 1.0f : -1.0f }, COL_STAIR, side ? SHADE_PLUS_Z : SHADE_MINUS_Z);
+            }
+            if (i == STAIR_STEPS - 1) {
+                const float back = up > 0.0f ? hi[0] : lo[0];
+                const Vector3 q[4] = { { back, y0, lo[2] }, { back, y0, hi[2] }, { back, y1, hi[2] }, { back, y1, lo[2] } };
+                DrawLitQuad(k, q, (Vector3){ up, 0, 0 }, COL_STAIR, SHADE_PLUS_X);
+            }
+        } else {
+            const float front = up > 0.0f ? lo[2] : hi[2];
+            const Vector3 riser[4] = { { lo[0], below, front }, { hi[0], below, front }, { hi[0], y1, front }, { lo[0], y1, front } };
+            DrawLitQuad(k, riser, (Vector3){ 0, 0, -up }, COL_STAIR, SHADE_MINUS_Z);
+            for (int side = 0; side < 2; ++side) {
+                const float x = side ? hi[0] : lo[0];
+                const Vector3 q[4] = { { x, y0, lo[2] }, { x, y0, hi[2] }, { x, y1, hi[2] }, { x, y1, lo[2] } };
+                DrawLitQuad(k, q, (Vector3){ side ? 1.0f : -1.0f, 0, 0 }, COL_STAIR, side ? SHADE_PLUS_X : SHADE_MINUS_X);
+            }
+            if (i == STAIR_STEPS - 1) {
+                const float back = up > 0.0f ? hi[2] : lo[2];
+                const Vector3 q[4] = { { lo[0], y0, back }, { hi[0], y0, back }, { hi[0], y1, back }, { lo[0], y1, back } };
+                DrawLitQuad(k, q, (Vector3){ 0, 0, up }, COL_STAIR, SHADE_PLUS_Z);
+            }
+        }
+    }
 }
 
 static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
@@ -329,6 +484,8 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
     g_fadeEnd = maxDist - 1.5f;   // a surface dropped at maxDist is already fully black at its nearest vertex
     const float ceilY = yOffset + Floor_RoofY(floor);
     const float midY = yOffset + Floor_RoofY(floor) * 0.5f;
+    const int viewLevel = Floor_InStack(floor, vx, vz) ? Floor_LevelOfY(floor, viewer.y - yOffset) : 0;
+    g_lvl = 0;
 
     for (int z = vz - DRAW_RADIUS_TILES; z <= vz + DRAW_RADIUS_TILES; ++z) {
         if (z < 0 || z >= Floor_Depth(floor)) continue;
@@ -338,6 +495,14 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
             const float dx = tx - viewer.x, dz = tz - viewer.z;
             const float d = sqrtf(dx * dx + dz * dz);
             if (d > maxDist) continue;
+
+            // On a deck nothing outside the stacked zone can be seen; its own tiles get their upper levels here.
+            const bool ring = Floor_InStackRing(floor, x, z);
+            if (viewLevel > 0 && !ring) continue;
+            if (ring) {
+                if (d - 1.5f <= g_fadeEnd) DrawStackTile(floor, x, z, viewLevel, yOffset);
+                if (viewLevel > 0 && !NearHole(floor, x, z)) continue;     // level 0 is out of sight under the deck here
+            }
 
             const int cls = Floor_WallClass(floor, 0, x, z);
             if (cls == WALL_CLASS_FULL) {
@@ -362,13 +527,19 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
                         DrawSurfaceTile(floor, x, z, yOffset + top, COL_WALL_COVER, SHADE_FLOOR, true);
                     }
                 }
-                if (Floor_HasCeiling(floor, x, z) && InView(tx, ceilY, tz, 1.5f)) {
+                if (Floor_HasCeiling(floor, x, z) && !Floor_InStack(floor, x, z) && InView(tx, ceilY, tz, 1.5f)) {      // (the zone's ceilings: DrawStackTile)
                     const Fixture *panel = Lighting_PanelOnTile(x, z);
                     if (panel) DrawCeilingWithPanel(floor, x, z, ceilY, panel);
                     else       DrawSurfaceTile(floor, x, z, ceilY, CEILING_TILE, SHADE_CEILING, false);
                 }
             }
         }
+    }
+
+    for (int i = 0; i < floor->stack.connectorCount; ++i) {
+        const Connector *cn = &floor->stack.conn[i];
+        const float cx = (float)(cn->x0 + cn->x1) * 0.5f * TILE_SIZE, cz = (float)(cn->z0 + cn->z1) * 0.5f * TILE_SIZE;
+        if (hypotf(cx - viewer.x, cz - viewer.z) <= maxDist) DrawConnector(cn, yOffset);
     }
 }
 

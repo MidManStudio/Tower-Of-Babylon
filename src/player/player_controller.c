@@ -19,7 +19,7 @@
 
 // Distance from (x, z) to the nearest wall tile, looking no further than reach.
 // Tiles outside the map count as walls.
-static float NearestWallDist(const FloorMap *map, float x, float z, float reach) {
+static float NearestWallDist(const FloorMap *map, float x, float z, float y, float height, float reach) {
     const float h = TILE_SIZE * 0.5f;
     const int x0 = (int)floorf((x - reach + h) / TILE_SIZE);
     const int x1 = (int)floorf((x + reach + h) / TILE_SIZE);
@@ -29,7 +29,7 @@ static float NearestWallDist(const FloorMap *map, float x, float z, float reach)
 
     for (int tz = z0; tz <= z1; ++tz) {
         for (int tx = x0; tx <= x1; ++tx) {
-            if (!Floor_Solid(map, 0, tx, tz)) continue;                  // outside the floor counts as wall
+            if (!Floor_BodyBlocked(map, tx, tz, y, height)) continue;    // outside the floor counts as wall; levels (round R4)
             const float cx = (float)tx * TILE_SIZE;
             const float cz = (float)tz * TILE_SIZE;
             const float px = fminf(fmaxf(x, cx - h), cx + h);
@@ -45,19 +45,23 @@ static float NearestWallDist(const FloorMap *map, float x, float z, float reach)
 
 // A move into the wall clearance is refused, unless the body is already inside it and the
 // move does not bring it closer (so a player placed near a wall can still walk away).
-static bool WallBlocked(const FloorMap *map, Vector3 from, Vector3 to) {
-    const float dTo = NearestWallDist(map, to.x, to.z, WALL_CLEARANCE);
+static bool WallBlocked(const FloorMap *map, Vector3 from, Vector3 to, float height) {
+    const float dTo = NearestWallDist(map, to.x, to.z, to.y, height, WALL_CLEARANCE);
     if (dTo >= WALL_CLEARANCE) return false;
-    const float dFrom = NearestWallDist(map, from.x, from.z, WALL_CLEARANCE);
+    const float dFrom = NearestWallDist(map, from.x, from.z, to.y, height, WALL_CLEARANCE);
     return dTo < dFrom - 0.0001f;
 }
 
 static bool CheckCollisions(Vector3 from, Vector3 pos, const FloorMap *map, float radius, float height) {
-    if (WallBlocked(map, from, pos)) {
+    if (WallBlocked(map, from, pos, height)) {
         return true;
     }
 
     if (Staircase_Blocked(pos.x, pos.z, STAIR_CLEARANCE_RADIUS, pos.y, height)) {
+        return true;
+    }
+
+    if (Floor_StairBlocked(map, pos.x, pos.z, STAIR_CLEARANCE_RADIUS, pos.y, height)) {     // a connector stair (round R4)
         return true;
     }
 
@@ -100,11 +104,11 @@ Vector3 PlayerViewUp(Vector3 forward, float leanBlend)
 }
 
 // How far the eye may move along dir (a unit vector on the floor) from pos before it would come within PLAYER_LEAN_CAM_CLEAR of a wall.
-static float LeanRoom(const FloorMap *map, Vector3 pos, float dx, float dz)
+static float LeanRoom(const FloorMap *map, Vector3 pos, float height, float dx, float dz)
 {
     float room = 0.0f;
     for (float d = 0.05f; d <= PLAYER_LEAN_SHIFT + 0.001f; d += 0.05f) {
-        if (NearestWallDist(map, pos.x + dx * d, pos.z + dz * d, PLAYER_LEAN_CAM_CLEAR) < PLAYER_LEAN_CAM_CLEAR) break;
+        if (NearestWallDist(map, pos.x + dx * d, pos.z + dz * d, pos.y, height, PLAYER_LEAN_CAM_CLEAR) < PLAYER_LEAN_CAM_CLEAR) break;
         room = d;
     }
     return room;
@@ -112,13 +116,13 @@ static float LeanRoom(const FloorMap *map, Vector3 pos, float dx, float dz)
 
 // Metres from (x, z) along dir (a unit vector on the floor) to the first wall, looking no further than reach. Outside the map is wall.
 // A tile is TILE_SIZE (2 m) across, so a 0.1 m step cannot jump over one.
-static float SightDist(const FloorMap *map, float x, float z, float dx, float dz, float reach)
+static float SightDist(const FloorMap *map, float x, float z, float y, float height, float dx, float dz, float reach)
 {
     const float h = TILE_SIZE * 0.5f;
     for (float d = 0.1f; d < reach; d += 0.1f) {
         const int tx = (int)floorf((x + dx * d + h) / TILE_SIZE);
         const int tz = (int)floorf((z + dz * d + h) / TILE_SIZE);
-        if (Floor_Solid(map, 0, tx, tz)) return d;
+        if (Floor_BodyBlocked(map, tx, tz, y, height)) return d;
     }
     return reach;
 }
@@ -140,23 +144,23 @@ static void UpdateAutoLean(PlayerController *player, bool sprintIntent, float dt
         const float fx = sinf(player->yaw), fz = cosf(player->yaw);
         const float rx = sinf(player->yaw - 1.5708f), rz = cosf(player->yaw - 1.5708f);
         const float px = player->position.x, pz = player->position.z;
-        player->leanRoom[0] = LeanRoom(map, player->position, -rx, -rz);
-        player->leanRoom[1] = LeanRoom(map, player->position,  rx,  rz);
+        player->leanRoom[0] = LeanRoom(map, player->position, player->height, -rx, -rz);
+        player->leanRoom[1] = LeanRoom(map, player->position, player->height,  rx,  rz);
 
         // (1) The corner: an opening ahead that leaning shows.
-        const float ahead = SightDist(map, px, pz, fx, fz, PLAYER_LEAN_SIGHT);
+        const float ahead = SightDist(map, px, pz, player->position.y, player->height, fx, fz, PLAYER_LEAN_SIGHT);
         const bool cornerNear = !sprintIntent && ahead <= PLAYER_LEAN_NEAR_LET_GO;
         float gl = 0.0f, gr = 0.0f;
         if (cornerNear) {
             const float sl = fminf(PLAYER_LEAN_SHIFT, player->leanRoom[0]), sr = fminf(PLAYER_LEAN_SHIFT, player->leanRoom[1]);
-            gl = sl > 0.10f ? SightDist(map, px - rx * sl, pz - rz * sl, fx, fz, PLAYER_LEAN_SIGHT) - ahead : 0.0f;
-            gr = sr > 0.10f ? SightDist(map, px + rx * sr, pz + rz * sr, fx, fz, PLAYER_LEAN_SIGHT) - ahead : 0.0f;
+            gl = sl > 0.10f ? SightDist(map, px - rx * sl, pz - rz * sl, player->position.y, player->height, fx, fz, PLAYER_LEAN_SIGHT) - ahead : 0.0f;
+            gr = sr > 0.10f ? SightDist(map, px + rx * sr, pz + rz * sr, player->position.y, player->height, fx, fz, PLAYER_LEAN_SIGHT) - ahead : 0.0f;
         }
         const bool cornerOn = ahead <= PLAYER_LEAN_NEAR_WALL && (gr >= PLAYER_LEAN_GAIN_ON || gl >= PLAYER_LEAN_GAIN_ON);
 
         // (2) The wall beside: close on one side and not on the other, so lean away from it (a wall on the left: lean right).
-        const float wallL = SightDist(map, px, pz, -rx, -rz, PLAYER_LEAN_SIDE_REACH);
-        const float wallR = SightDist(map, px, pz,  rx,  rz, PLAYER_LEAN_SIDE_REACH);
+        const float wallL = SightDist(map, px, pz, player->position.y, player->height, -rx, -rz, PLAYER_LEAN_SIDE_REACH);
+        const float wallR = SightDist(map, px, pz, player->position.y, player->height,  rx,  rz, PLAYER_LEAN_SIDE_REACH);
         int sideDir = 0;
         if (wallL <= PLAYER_LEAN_SIDE_NEAR && wallR > PLAYER_LEAN_SIDE_NEAR && player->leanRoom[1] >= PLAYER_LEAN_SIDE_ROOM) sideDir = 1;
         else if (wallR <= PLAYER_LEAN_SIDE_NEAR && wallL > PLAYER_LEAN_SIDE_NEAR && player->leanRoom[0] >= PLAYER_LEAN_SIDE_ROOM) sideDir = -1;
@@ -185,8 +189,8 @@ static void UpdateAutoLean(PlayerController *player, bool sprintIntent, float dt
     if (player->leanBlend < target) { player->leanBlend += rate; if (player->leanBlend > target) player->leanBlend = target; }
     else if (player->leanBlend > target) { player->leanBlend -= rate; if (player->leanBlend < target) player->leanBlend = target; }
     if (!looked && player->leanBlend != 0.0f) {                                // easing out: the camera still needs the room to each side
-        player->leanRoom[0] = LeanRoom(map, player->position, -sinf(player->yaw - 1.5708f), -cosf(player->yaw - 1.5708f));
-        player->leanRoom[1] = LeanRoom(map, player->position,  sinf(player->yaw - 1.5708f),  cosf(player->yaw - 1.5708f));
+        player->leanRoom[0] = LeanRoom(map, player->position, player->height, -sinf(player->yaw - 1.5708f), -cosf(player->yaw - 1.5708f));
+        player->leanRoom[1] = LeanRoom(map, player->position, player->height,  sinf(player->yaw - 1.5708f),  cosf(player->yaw - 1.5708f));
     }
 }
 
@@ -211,7 +215,9 @@ static void SyncPlayerCamera(PlayerController *player) {
     // The eye never goes lower than PLAYER_CAM_MIN_HEIGHT above the floor under it, however low the slide, the dive or lying would put it:
     // closer than that the near plane cuts the floor away and the view looks out under it.
     {
-        const float floorY = Staircase_GroundHeight(player->camera.position.x, player->camera.position.z, player->position.y);
+        // (The deck or connector step under the body counts too: groundY, never above the feet.)
+        const float floorY = fmaxf(Staircase_GroundHeight(player->camera.position.x, player->camera.position.z, player->position.y),
+                                   fminf(player->groundY, player->position.y));
         if (player->camera.position.y < floorY + PLAYER_CAM_MIN_HEIGHT) player->camera.position.y = floorY + PLAYER_CAM_MIN_HEIGHT;
     }
     // The shake is only in the view; the player's real yaw and pitch are untouched.
@@ -230,6 +236,7 @@ static void SyncPlayerCamera(PlayerController *player) {
 
 void InitPlayerController(PlayerController *player, float startX, float startZ) {
     player->position = (Vector3){ startX, 0.0f, startZ };
+    player->groundY = 0.0f;
     player->velocityY = 0.0f;
     player->radius = 0.35f;
     player->height = 1.8f;
@@ -387,7 +394,8 @@ bool PlayerTryDive(PlayerController *player, Vector2 moveDelta)
     player->diveDir = (Vector3){ fwd.x * f + rgt.x * r, 0.0f, fwd.z * f + rgt.z * r };
     // The arc lands after PLAYER_DIVE_SECS on level ground wherever in the jump it was asked: from the height h the upward speed that does
     // it solves h + v T - g T^2 / 2 = 0.
-    const float ground = Staircase_GroundHeight(player->position.x, player->position.z, player->position.y);
+    const float ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+                               fminf(player->groundY, player->position.y));
     const float h = player->position.y > ground ? player->position.y - ground : 0.0f;
     player->velocityY = (0.5f * PLAYER_GRAVITY * PLAYER_DIVE_SECS * PLAYER_DIVE_SECS - h) / PLAYER_DIVE_SECS;
     player->isGrounded = false;                                        // from the ground this is the take-off: the feet leave the floor now
@@ -466,6 +474,7 @@ bool DamagePlayer(PlayerController *player, float amount, Vector3 from) {
 
 void TeleportPlayer(PlayerController *player, Vector3 pos, float yaw) {
     player->position = pos;
+    player->groundY = pos.y;
     player->moveVel = (Vector3){ 0.0f, 0.0f, 0.0f };
     player->knock = (Vector3){ 0.0f, 0.0f, 0.0f };
     player->velocityY = 0.0f;
@@ -678,16 +687,20 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
 
     // 3. Gravity & Vertical Physics. Ground is the floor or the top of a stair step.
     float gravity = PLAYER_GRAVITY;
-    float ground = Staircase_GroundHeight(player->position.x, player->position.z, player->position.y);
+    float ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+                         Floor_DeckGround(map, player->position.x, player->position.z, player->position.y));
 
     if (player->isGrounded && player->velocityY <= 0.0f && player->position.y - ground <= STEP_UP_MAX) {
         // Stay glued to the surface: climbs a step, and follows a flight down without a hop.
         player->position.y = ground;
         player->velocityY = 0.0f;
     } else {
+        const float wasY = player->position.y;
         player->velocityY -= gravity * dt;
         player->position.y += player->velocityY * dt;
-        ground = Staircase_GroundHeight(player->position.x, player->position.z, player->position.y);
+        // Decks are thin: they are looked for from where the feet were, so a fast fall cannot pass through one.
+        ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+                       Floor_DeckGround(map, player->position.x, player->position.z, wasY));
         if (player->position.y <= ground) {
             player->position.y = ground;
             player->velocityY = 0.0f;
@@ -696,6 +709,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
             player->isGrounded = false;
         }
     }
+    player->groundY = ground;
     if (player->sliding && !player->isGrounded) EndSlide(player);       // off a step and into the air
     if (player->isGrounded) player->jumpedSprinting = false;            // a dive belongs to the jump it was started in
     // The dive lands into its roll, and the roll ends after its time (a dive that has somehow not landed long after it should have still lets go).

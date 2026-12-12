@@ -12,6 +12,26 @@
 
 static int TileOfWorld(float w) { return Floor_TileOfWorld(w); }
 
+// The boxes of one column: its walls and, in the stacked zone, its decks (floor_access.h, Floor_Spans).
+static int ColumnBoxes(const FloorMap *f, int tx, int tz, Vector3 mn[2 * LEVELS_MAX], Vector3 mx[2 * LEVELS_MAX])
+{
+    FloorSpan sp[2 * LEVELS_MAX];
+    const int n = Floor_Spans(f, tx, tz, sp);
+    for (int i = 0; i < n; ++i) {
+        mn[i] = (Vector3){ (float)tx * TILE_SIZE - HALF, sp[i].y0 == FLOOR_BELOW ? 0.0f : sp[i].y0, (float)tz * TILE_SIZE - HALF };
+        mx[i] = (Vector3){ (float)tx * TILE_SIZE + HALF, sp[i].y1, (float)tz * TILE_SIZE + HALF };
+    }
+    return n;
+}
+
+// True when the plan rectangle ax0..ax1, az0..az1 touches the footprint of a connector's stair.
+static bool NearStair(const Connector *c, float ax0, float ax1, float az0, float az1)
+{
+    float x0, x1, z0, z1;
+    Floor_StairRect(c, &x0, &x1, &z0, &z1);
+    return ax1 >= x0 && ax0 <= x1 && az1 >= z0 && az0 <= z1;
+}
+
 static bool InsideMapXZ(const FloorMap *f, float x, float z)
 {
     return x >= -HALF && x <= ((float)Floor_Width(f) - 0.5f) * TILE_SIZE && z >= -HALF && z <= ((float)Floor_Depth(f) - 0.5f) * TILE_SIZE;
@@ -56,10 +76,14 @@ bool Dungeon_Raycast(const FloorMap *f, Vector3 o, Vector3 d, float maxDist, Dun
             bestT = t; bestN = (Vector3){ 0.0f, 1.0f, 0.0f }; found = true;
         }
     }
-    const float roofY = Floor_RoofY(f);
-    if (d.y > 1e-6f && o.y <= roofY + 1e-4f) {
+    // The roof: 6 m everywhere but over the stacked zone, whose own roof is higher.
+    const bool stacked = f->stack.levels >= 2;
+    for (int i = 0; i < (stacked ? 2 : 1) && d.y > 1e-6f; ++i) {
+        const float roofY = i == 0 ? Floor_RoofY(f) : (float)Floor_Levels(f) * LEVEL_HEIGHT;
+        if (o.y > roofY + 1e-4f) continue;
         const float t = (roofY - o.y) / d.y;
-        if (t >= 0.0f && t < bestT && Floor_HasCeiling(f, TileOfWorld(o.x + d.x * t), TileOfWorld(o.z + d.z * t))) {
+        const int tx = TileOfWorld(o.x + d.x * t), tz = TileOfWorld(o.z + d.z * t);
+        if (t >= 0.0f && t < bestT && Floor_HasCeiling(f, tx, tz) && Floor_InStack(f, tx, tz) == (i == 1)) {
             bestT = t; bestN = (Vector3){ 0.0f, -1.0f, 0.0f }; found = true;
         }
     }
@@ -74,12 +98,23 @@ bool Dungeon_Raycast(const FloorMap *f, Vector3 o, Vector3 d, float maxDist, Dun
 
     for (int tz = z0; tz <= z1; ++tz)
         for (int tx = x0; tx <= x1; ++tx) {
-            if (!Floor_Solid(f, 0, tx, tz)) continue;
-            const Vector3 bmin = { (float)tx * TILE_SIZE - HALF, 0.0f, (float)tz * TILE_SIZE - HALF };
-            const Vector3 bmax = { (float)tx * TILE_SIZE + HALF, Floor_WallTopY(f, 0, tx, tz), (float)tz * TILE_SIZE + HALF };
-            float t; Vector3 n;
-            if (RayBox(o, d, bmin, bmax, &t, &n) && t < bestT) { bestT = t; bestN = n; found = true; }
+            Vector3 mn[2 * LEVELS_MAX], mx[2 * LEVELS_MAX];
+            const int n = ColumnBoxes(f, tx, tz, mn, mx);
+            for (int i = 0; i < n; ++i) {
+                float t; Vector3 nn;
+                if (RayBox(o, d, mn[i], mx[i], &t, &nn) && t < bestT) { bestT = t; bestN = nn; found = true; }
+            }
         }
+
+    for (int c = 0; c < f->stack.connectorCount; ++c) {            // the connector stairs
+        const Connector *cn = &f->stack.conn[c];
+        if (!NearStair(cn, fminf(o.x, ex), fmaxf(o.x, ex), fminf(o.z, ez), fmaxf(o.z, ez))) continue;
+        for (int i = 0; i < STAIR_STEPS; ++i) {
+            float lo[3], hi[3], t; Vector3 nn;
+            Floor_StairStep(cn, i, lo, hi);
+            if (RayBox(o, d, (Vector3){ lo[0], lo[1], lo[2] }, (Vector3){ hi[0], hi[1], hi[2] }, &t, &nn) && t < bestT) { bestT = t; bestN = nn; found = true; }
+        }
+    }
 
     {   // the flight of stairs in the up alcove is solid too
         float ts; Vector3 ns;
@@ -92,6 +127,35 @@ bool Dungeon_Raycast(const FloorMap *f, Vector3 o, Vector3 d, float maxDist, Dun
         hit->t = bestT;
         hit->normal = bestN;
         hit->point = (Vector3){ o.x + d.x * bestT, o.y + d.y * bestT, o.z + d.z * bestT };
+    }
+    return true;
+}
+
+// Moves the sphere out of one box. A box that stands on the floor has no face underneath to leave by.
+static bool PushOutBox(Vector3 *c, float r, Vector3 mn, Vector3 mx)
+{
+    const float px = fminf(fmaxf(c->x, mn.x), mx.x);
+    const float py = fminf(fmaxf(c->y, mn.y), mx.y);
+    const float pz = fminf(fmaxf(c->z, mn.z), mx.z);
+    const float dx = c->x - px, dy = c->y - py, dz = c->z - pz;
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r * r) return false;
+    if (d2 > 1e-10f) {
+        const float d = sqrtf(d2), k = (r - d) / d;
+        c->x += dx * k; c->y += dy * k; c->z += dz * k;
+    } else {
+        // Centre is inside the box: leave through the nearest face.
+        const float exits[6] = { c->x - mn.x, mx.x - c->x, c->z - mn.z, mx.z - c->z, mx.y - c->y, mn.y > 0.0f ? c->y - mn.y : 1e30f };
+        int best = 0;
+        for (int i = 1; i < 6; ++i) if (exits[i] < exits[best]) best = i;
+        switch (best) {
+            case 0: c->x = mn.x - r; break;
+            case 1: c->x = mx.x + r; break;
+            case 2: c->z = mn.z - r; break;
+            case 3: c->z = mx.z + r; break;
+            case 4: c->y = mx.y + r; break;
+            default: c->y = mn.y - r; break;
+        }
     }
     return true;
 }
@@ -109,34 +173,19 @@ static bool PushOutPass(const FloorMap *f, Vector3 *c, float r)
 
     for (int tz = z0; tz <= z1; ++tz)
         for (int tx = x0; tx <= x1; ++tx) {
-            if (!Floor_Solid(f, 0, tx, tz)) continue;
-            const float topY = Floor_WallTopY(f, 0, tx, tz);
-            const float mnx = (float)tx * TILE_SIZE - HALF, mxx = (float)tx * TILE_SIZE + HALF;
-            const float mnz = (float)tz * TILE_SIZE - HALF, mxz = (float)tz * TILE_SIZE + HALF;
-            const float px = fminf(fmaxf(c->x, mnx), mxx);
-            const float py = fminf(fmaxf(c->y, 0.0f), topY);
-            const float pz = fminf(fmaxf(c->z, mnz), mxz);
-            const float dx = c->x - px, dy = c->y - py, dz = c->z - pz;
-            const float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 >= r * r) continue;
-            if (d2 > 1e-10f) {
-                const float d = sqrtf(d2), k = (r - d) / d;
-                c->x += dx * k; c->y += dy * k; c->z += dz * k;
-            } else {
-                // Centre is inside the box: leave through the nearest face.
-                const float exits[5] = { c->x - mnx, mxx - c->x, c->z - mnz, mxz - c->z, topY - c->y };
-                int best = 0;
-                for (int i = 1; i < 5; ++i) if (exits[i] < exits[best]) best = i;
-                switch (best) {
-                    case 0: c->x = mnx - r; break;
-                    case 1: c->x = mxx + r; break;
-                    case 2: c->z = mnz - r; break;
-                    case 3: c->z = mxz + r; break;
-                    default: c->y = topY + r; break;
-                }
-            }
-            moved = true;
+            Vector3 mn[2 * LEVELS_MAX], mx[2 * LEVELS_MAX];
+            const int n = ColumnBoxes(f, tx, tz, mn, mx);
+            for (int i = 0; i < n; ++i) if (PushOutBox(c, r, mn[i], mx[i])) moved = true;
         }
+    for (int k = 0; k < f->stack.connectorCount; ++k) {
+        const Connector *cn = &f->stack.conn[k];
+        if (!NearStair(cn, c->x - r, c->x + r, c->z - r, c->z + r)) continue;
+        for (int i = 0; i < STAIR_STEPS; ++i) {
+            float lo[3], hi[3];
+            Floor_StairStep(cn, i, lo, hi);
+            if (PushOutBox(c, r, (Vector3){ lo[0], lo[1], lo[2] }, (Vector3){ hi[0], hi[1], hi[2] })) moved = true;
+        }
+    }
     return moved;
 }
 
@@ -156,22 +205,37 @@ bool Dungeon_PushOutSphere(const FloorMap *f, Vector3 *c, float r)
     return moved;
 }
 
+static float BoxDistance(Vector3 p, Vector3 mn, Vector3 mx)
+{
+    const float px = fminf(fmaxf(p.x, mn.x), mx.x), py = fminf(fmaxf(p.y, mn.y), mx.y), pz = fminf(fmaxf(p.z, mn.z), mx.z);
+    return sqrtf((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py) + (p.z - pz) * (p.z - pz));
+}
+
 float Dungeon_SurfaceDistance(const FloorMap *f, Vector3 p)
 {
     float best = fabsf(p.y);
-    if (Floor_HasCeiling(f, TileOfWorld(p.x), TileOfWorld(p.z))) best = fminf(best, fabsf(Floor_RoofY(f) - p.y));
+    if (Floor_HasCeiling(f, TileOfWorld(p.x), TileOfWorld(p.z))) best = fminf(best, fabsf(Floor_CeilY(f, p.x, p.z, p.y) - p.y));
 
     const int x0 = TileOfWorld(p.x) - 2, x1 = TileOfWorld(p.x) + 2, z0 = TileOfWorld(p.z) - 2, z1 = TileOfWorld(p.z) + 2;
     for (int tz = z0 < 0 ? 0 : z0; tz <= z1 && tz < Floor_Depth(f); ++tz)
         for (int tx = x0 < 0 ? 0 : x0; tx <= x1 && tx < Floor_Width(f); ++tx) {
-            if (!Floor_Solid(f, 0, tx, tz)) continue;
-            const float topY = Floor_WallTopY(f, 0, tx, tz);
-            const float px = fminf(fmaxf(p.x, (float)tx * TILE_SIZE - HALF), (float)tx * TILE_SIZE + HALF);
-            const float py = fminf(fmaxf(p.y, 0.0f), topY);
-            const float pz = fminf(fmaxf(p.z, (float)tz * TILE_SIZE - HALF), (float)tz * TILE_SIZE + HALF);
-            const float d = sqrtf((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py) + (p.z - pz) * (p.z - pz));
+            Vector3 mn[2 * LEVELS_MAX], mx[2 * LEVELS_MAX];
+            const int n = ColumnBoxes(f, tx, tz, mn, mx);
+            for (int i = 0; i < n; ++i) {
+                const float d = BoxDistance(p, mn[i], mx[i]);
+                if (d < best) best = d;
+            }
+        }
+    for (int c = 0; c < f->stack.connectorCount; ++c) {
+        const Connector *cn = &f->stack.conn[c];
+        if (!NearStair(cn, p.x - 4.0f, p.x + 4.0f, p.z - 4.0f, p.z + 4.0f)) continue;
+        for (int i = 0; i < STAIR_STEPS; ++i) {
+            float lo[3], hi[3];
+            Floor_StairStep(cn, i, lo, hi);
+            const float d = BoxDistance(p, (Vector3){ lo[0], lo[1], lo[2] }, (Vector3){ hi[0], hi[1], hi[2] });
             if (d < best) best = d;
         }
+    }
     const float sd = Stair_SurfaceDistance(p);
     return sd < best ? sd : best;
 }

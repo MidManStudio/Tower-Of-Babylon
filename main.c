@@ -155,6 +155,8 @@ static void DoSoloCheat(SoloCheatOp op)
         case SCO_RIFLE:      GameSim_CheatGiveWeapon(&g_sim, WEAPON_RIFLE); break;
         case SCO_TO_CONSOLE: GameSim_CheatToConsole(&g_sim); break;
         case SCO_TO_DOOR:    GameSim_CheatToDoor(&g_sim); break;
+        case SCO_TO_STAIR:   GameSim_CheatToStair(&g_sim); break;
+        case SCO_NEXT_STACK: SoloCheat_Select(GameSim_NextStackedFloor(&g_sim, SoloCheat_Floor()), SoloCheat_Size()); break;
         case SCO_GO:         GameSim_JumpToFloor(&g_sim, SoloCheat_Floor(), SoloCheat_Size()); SoloCheat_Close(); break;     // the lights are rebuilt by the SIMEV_FLOOR it queues
         default: break;
     }
@@ -759,6 +761,7 @@ static void Frame(void)
                     FgRecipe rec;
                     GenerateRecipeFor(SoloCheat_Floor(), g_sim.window.towerSeed, &rec);
                     cv.recBoss = rec.kind == FLOOR_KIND_BOSS; cv.recSafe = rec.safe; cv.recRooms = rec.missionS + rec.missionM + rec.missionL + rec.special;
+                    cv.recLevels = rec.stackLevels;
                 }
                 SoloCheat_Draw(&cv);
             }

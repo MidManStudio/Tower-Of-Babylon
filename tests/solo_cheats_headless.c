@@ -10,7 +10,7 @@
 // the clamps hold. (4) The cheats: god mode, infinite stamina, double speed, infinite ammo, a full heal, killing every ghoul, each weapon, the console and the stairs door.
 // Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/sim/game_sim.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
+//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/ui/weapon_wheel.c src/sim/game_sim.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
 // Run:
 //   ./solo_cheats_headless
 #ifdef SOLO_CHEATS_HEADLESS_TEST
@@ -113,7 +113,7 @@ int main(void)
         const UiRect b = SoloCheat_Button(), p = SoloCheat_Panel(), st = HudLayout_StatsButton(), inv = { 698, 8, 92, 36 };
         Check(b.x >= 0 && b.y >= 0 && b.x + b.w <= TC_SCREEN_W && b.y + b.h <= TC_SCREEN_H && b.w >= 60.0f && b.h >= 28.0f, "the CHEAT button is inside the screen and big enough to hit");
         Check(!UiRect_Overlaps(b, st) && !UiRect_Overlaps(b, inv) && !UiRect_Overlaps(b, L->stickZone), "it is apart from the STATS button, the INV button and the stick zone");
-        const UiCircle round[] = { L->jump, L->use, L->swap, L->light, L->slide, L->reload, L->drop, L->med, L->stim, L->firePad, L->dive };
+        const UiCircle round[] = { L->jump, L->use, L->wheel, L->light, L->slide, L->reload, L->drop, L->heal, L->healSwap, L->firePad, L->dive };
         int onControl = 0;
         for (int i = 0; i < (int)(sizeof round / sizeof round[0]); ++i) if (UiCircle_OverlapsRect(round[i], b) || UiCircle_OverlapsRect(round[i], p)) ++onControl;
         Check(onControl == 0, "neither the button nor the open panel covers a touch control (you can still move, shoot and jump with it open)");
@@ -128,11 +128,11 @@ int main(void)
             if (page == 0) { for (int i = 1; i <= SCO_PAGE_OPS; ++i) rects[n++] = SoloCheat_Row(i); }
             else {
                 for (int row = 0; row < 2; ++row) { for (int k = 0; k < 5; ++k) rects[n++] = SoloCheat_StepBtn(row, k); for (int k = 0; k < SOLO_PRESETS; ++k) rects[n++] = SoloCheat_Preset(row, k); }
-                rects[n++] = SoloCheat_Go(); rects[n++] = SoloCheat_Info(); rects[n++] = SoloCheat_Now();
+                rects[n++] = SoloCheat_Go(); rects[n++] = SoloCheat_NextStack(); rects[n++] = SoloCheat_Info(); rects[n++] = SoloCheat_Now();
             }
             for (int i = 0; i < n; ++i) {
                 if (rects[i].x < p.x || rects[i].y < p.y || rects[i].x + rects[i].w > p.x + p.w || rects[i].y + rects[i].h > p.y + p.h) inside = 0;
-                if (i < 3 + (page == 0 ? SCO_PAGE_OPS : 0) + (page == 1 ? 10 + 2 * SOLO_PRESETS + 1 : 0) && (rects[i].w < 36.0f || rects[i].h < 24.0f)) ++small;       // everything a finger taps
+                if (i < 3 + (page == 0 ? SCO_PAGE_OPS : 0) + (page == 1 ? 10 + 2 * SOLO_PRESETS + 2 : 0) && (rects[i].w < 36.0f || rects[i].h < 24.0f)) ++small;       // everything a finger taps
                 for (int j = i + 1; j < n; ++j) if (UiRect_Overlaps(rects[i], rects[j])) { ++overlap; printf("      overlap on page %d: %d and %d\n", page, i, j); }
             }
         }
@@ -160,10 +160,10 @@ int main(void)
         TapRect(SoloCheat_Button(), &op);
         int allOps = 1;
         for (int i = 1; i <= SCO_PAGE_OPS; ++i) { op = SCO_NONE; if (!TapRect(SoloCheat_Row(i), &op) || op != (SoloCheatOp)i) allOps = 0; }
-        Check(SoloCheat_Page() == SCP_CHEATS && allOps, "on the CHEATS page each of the 12 buttons gives its own op");
+        Check(SoloCheat_Page() == SCP_CHEATS && allOps, "on the CHEATS page each of the 13 buttons gives its own op");
         Check(SoloCheat_IsSwitch(SCO_GOD) && SoloCheat_IsSwitch(SCO_FAST) && !SoloCheat_IsSwitch(SCO_HEAL) && !SoloCheat_IsSwitch(SCO_PIPE), "the first four are switches");
         int labels = 1;
-        for (int i = 1; i <= SCO_GO; ++i) if (SoloCheat_Label(i)[0] == 0) labels = 0;
+        for (int i = 1; i < SCO_COUNT; ++i) if (SoloCheat_Label(i)[0] == 0) labels = 0;
         Check(labels && SoloCheat_Label(0)[0] == 0, "every op has a label");
         const UiRect go = SoloCheat_Go();
         op = SCO_NONE; TapRect(go, &op);
