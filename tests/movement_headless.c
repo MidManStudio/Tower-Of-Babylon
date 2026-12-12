@@ -1129,6 +1129,12 @@ int main(void)
         Check(a.stimLeft == 0.0f && a.stamina >= PLAYER_STAMINA_MAX - 0.01f, "when it ends the bar is full, and it never went past the top");
         Check(fabsf(a.health.hp - (50.0f + STIM_HEAL)) < 0.2f, "and STIM_HEAL health has come back, no more");
         Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "once it is over another can be used");
+        PlayerStopStim(&a);
+        Check(a.stimLeft == 0.0f && a.stimTotal == 0.0f && a.stimStaminaRate == 0.0f && a.stimHealRate == 0.0f, "stopping it (a session's player who goes down) clears the seconds and the rates");
+        const float stBefore = a.stamina, hpBefore = a.health.hp;
+        Run(&a, (Vector2){ 0, 0 }, false, 1.0f);
+        Check(a.stamina - stBefore < 40.0f && fabsf(a.health.hp - hpBefore) < 0.01f, "and nothing is filled or healed after it (only the normal regeneration)");
+        Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "a stopped one frees the next");
 
         // Sprinting nearly empty: the stim fills it faster than the sprint drains it, and the sprint is never interrupted.
         PlayerController b = Place(40.0f, 20.0f, 0.0f);

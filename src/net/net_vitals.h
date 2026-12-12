@@ -51,6 +51,8 @@ bool NetVitals_Damage(NetVitals *v, const VitalsConfig *c, float amount);
 bool NetVitals_Kill(NetVitals *v);
 // A medkit or the like: extra health, up to the cap. Only for a player who is alive. True when it added any.
 bool NetVitals_GiveExtra(NetVitals *v, const VitalsConfig *c, float amount);
+// Health (not extra) comes back, up to the full health: a stim shot's. Only for a player who is alive. True when it added any.
+bool NetVitals_Heal(NetVitals *v, const VitalsConfig *c, float amount);
 // One step of dt seconds. A standing player's health comes back to full after regenDelay without a hit. A downed player bleeds, and heals while
 // `beingHealed` (a teammate in range holding USE), otherwise loses that progress at twice the rate. Returns NETV_EV_REVIVED or NETV_EV_BLED_OUT.
 int  NetVitals_Tick(NetVitals *v, const VitalsConfig *c, float dt, bool beingHealed);
@@ -69,7 +71,7 @@ static inline NetCmd NetVitals_Allow(NetCmd cmd, uint8_t status)
 {
     if (status == NETV_ALIVE || status >= NETV_STATUS_COUNT) return cmd;
     cmd.buttons = 0;
-    cmd.equip = cmd.useItem = 0;                                                  // nor takes a weapon in hand or uses an item (the wheel and the heal button are presses too)
+    cmd.equip = cmd.useItem = cmd.dropSlot = 0;                                   // nor takes a weapon in hand, uses an item or puts one down (the wheel, the heal button and the inventory are presses too)
     if (status == NETV_AUDIENCE) { cmd.moveX = 0; cmd.moveY = 0; return cmd; }
     if (cmd.moveX > NET_DOWNED_STICK) cmd.moveX = NET_DOWNED_STICK; else if (cmd.moveX < -NET_DOWNED_STICK) cmd.moveX = -NET_DOWNED_STICK;
     if (cmd.moveY > NET_DOWNED_STICK) cmd.moveY = NET_DOWNED_STICK; else if (cmd.moveY < -NET_DOWNED_STICK) cmd.moveY = -NET_DOWNED_STICK;

@@ -158,12 +158,14 @@ static void Button(Rectangle r, const char *label, Color fill)
     DrawText(label, (int)(r.x + (r.width - (float)MeasureText(label, 16)) * 0.5f), (int)r.y + 7, 16, WHITE);
 }
 
-void InvUI_DrawOpenButton(const Inventory *inv, bool pressedDown)
+void InvUI_DrawOpenButtonAt(const Inventory *inv, Rectangle r, bool pressedDown)
 {
-    DrawRectangleRec(OPEN_BTN, Fade(pressedDown ? BLUE : DARKGRAY, 0.7f));
-    DrawRectangleLinesEx(OPEN_BTN, 1.0f, WHITE);
-    DrawText(TextFormat("INV %d/%d", Inventory_UsedSlots(inv), INV_SLOTS), (int)OPEN_BTN.x + 10, (int)OPEN_BTN.y + 10, 16, WHITE);
+    DrawRectangleRec(r, Fade(pressedDown ? BLUE : DARKGRAY, 0.7f));
+    DrawRectangleLinesEx(r, 1.0f, WHITE);
+    DrawText(TextFormat("INV %d/%d", Inventory_UsedSlots(inv), INV_SLOTS), (int)r.x + 10, (int)(r.y + (r.height - 16.0f) / 2.0f), 16, WHITE);
 }
+
+void InvUI_DrawOpenButton(const Inventory *inv, bool pressedDown) { InvUI_DrawOpenButtonAt(inv, OPEN_BTN, pressedDown); }
 
 void InvUI_Draw(const Inventory *inv, const InvLoadout *lo)
 {
@@ -201,7 +203,8 @@ void InvUI_Draw(const Inventory *inv, const InvLoadout *lo)
         DrawText(ItemKind_Name(Item_Kind(s->item)), dx, PANEL_Y + 74, 14, (Color){ 170, 170, 180, 255 });
         if (s->count > 1) DrawText(TextFormat("Carrying %d", s->count), dx, PANEL_Y + 92, 14, (Color){ 170, 170, 180, 255 });
         Wrapped(Item_Description(s->item), dx, PANEL_Y + 116, 150, 14, LIGHTGRAY);
-        if (Item_Usable(s->item)) Button(MAIN_BTN, "USE", (Color){ 24, 110, 50, 235 });
+        if (Item_Usable(s->item) && ((lo->noUseMask >> s->item) & 1u)) Button(MAIN_BTN, "NOT YET", (Color){ 60, 60, 66, 235 });
+        else if (Item_Usable(s->item)) Button(MAIN_BTN, "USE", (Color){ 24, 110, 50, 235 });
         else if (Item_Equippable(s->item)) {
             // Three states: in the bag (equip it, or swap it for the weapon in hand when both places are taken), equipped (take it
             // in hand), in hand (put it away: it stays in the bag).

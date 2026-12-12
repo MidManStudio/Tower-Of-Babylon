@@ -13,6 +13,8 @@
 // The screen of a networked game, for now: who is in it, how to reach it, and how the connection is doing. LEAVE is the one button (top right,
 // where BACK is on the other screens).
 static inline UiRect SessionUI_Leave(void) { return (UiRect){ 698.0f, 8.0f, 94.0f, 30.0f }; }
+// The session's INV button: left of LEAVE (which stays where BACK is), clear of the heal button under it (docs/inventory.md).
+static inline UiRect SessionUI_Inv(void) { return (UiRect){ 494.0f, 8.0f, 92.0f, 30.0f }; }
 
 // Draws it (clearing the background itself), between BeginDrawing and EndDrawing.
 void SessionUI_Draw(const NetSession *s, bool showKeys);

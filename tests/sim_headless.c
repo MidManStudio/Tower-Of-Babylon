@@ -82,6 +82,9 @@ int main(void)
             Check(t.useItem == 11, "and two items to use: the newest wins");
             t = SimCmd_Take(&c);
             Check(t.equip == 0 && t.useItem == 0, "and everything is taken");
+            c.dropSlot = 3;                                          // (a session's inventory screen sets it on the latch directly: single play puts things down at once)
+            t = SimCmd_Take(&c);
+            Check(t.dropSlot == 3 && SimCmd_Take(&c).dropSlot == 0, "a bag slot to put down is taken once, like the other one-off asks");
             SimCmd_Add(&c, &pickFists); SimCmd_Add(&c, &none);
             t = SimCmd_Take(&c);
             Check(t.equip == 1, "a pick of the fists (weapon id 0, sent as 1) is not nothing");

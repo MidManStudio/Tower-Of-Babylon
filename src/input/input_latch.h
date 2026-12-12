@@ -18,6 +18,7 @@ typedef struct {
     bool    jump, fire, use, swap, light, slide, reload, dive, drop;     // pressed at any time since the last tick (fire: held at any time)
     int     equip;      // the last weapon asked for since the last tick (weapon id + 1; 0 none): the weapon wheel's pick
     int     useItem;    // the last item asked to be used (item id; 0 none): the heal button
+    int     dropSlot;   // the last bag slot asked to be put down (slot + 1; 0 none): a session's inventory screen (single play drops at once)
     bool    fireHeld;                  // held at the last frame
 } SimCmd;
 

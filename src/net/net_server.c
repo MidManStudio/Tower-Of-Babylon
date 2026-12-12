@@ -9,6 +9,7 @@
 
 #include "../dungeon/dungeon_generator.h"
 #include "../enemies/enemy_plan.h"
+#include "../inventory/bag_rules.h"
 #include "../gvex/gvex_world.h"
 #include "net_gear.h"
 #include "net_modes.h"
@@ -18,12 +19,20 @@
 
 // The wire's limits are written without the weapon and pickup headers (net_proto.h); these say they still match them.
 typedef char NetGearIdMatchesWeapons[(WEAPON_COUNT - 1 == NET_GEAR_MAX_ID) ? 1 : -1];
-typedef char NetAmmoMaxMatchesWeapons[(AMMO_MAX == NET_AMMO_MAX) ? 1 : -1];
+typedef char NetBagMatchesInventory[(NET_BAG_SLOTS == INV_SLOTS && NET_ITEM_ID_MAX == ITEM_COUNT - 1) ? 1 : -1];
 typedef char NetRemoteWeaponFits[(WEAPON_COUNT - 1 <= NET_GEAR_MAX_ID && NET_GEAR_MAX_ID <= 7) ? 1 : -1];     // the weapon id is three bits of a remote's flags
 typedef char NetTeamsMatchPlayers[(NET_TEAMS_MAX == NET_MAX_PLAYERS && NET_MODE_MAX <= 8) ? 1 : -1];     // a team table has a place for every possible player (net_modes.h)
 typedef char NetItemKindMatchesPickups[((int)PICKUP_STIM == NET_ITEM_KIND_MAX) ? 1 : -1];
 #include "../platform/platform.h"
 #include "net_driver.h"
+
+// A floor's things for a session: the weapons, their rounds, and what goes in a bag (medkits, stims, a flashlight and batteries).
+static void StockFloor(NetServer *s)
+{
+    PickupPool_Clear(&s->items);
+    // (a floor flashlight holds no charge yet: the flashlight does not work in a session until docs/parity.md step 3, which sets it from the flashlight's own config; the server does not link the flashlight)
+    PickupPool_SpawnForFloor(&s->items, &s->map, s->floorNumber, 0u, PICKUPS_SESSION);     // where the single-player game would put them (a player starts with the hands only)
+}
 
 static void Send(NetTransport *tp, const NetMsg *m, bool reliable)
 {
@@ -39,8 +48,7 @@ void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
     s->floorSeed = floorSeed;
     s->floorNumber = floorNumber;
     GenerateFloorMap(&s->map, floorNumber, floorSeed);
-    PickupPool_Clear(&s->items);
-    PickupPool_SpawnForFloor(&s->items, &s->map, floorNumber, 0u, PICKUPS_WEAPONS_AND_AMMO);   // the weapons of this floor, where the single-player game would put them (a session starts with the hands only), and the rounds for them
+    StockFloor(s);
 #if TOWER_GVEX
     s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
 #endif
@@ -82,8 +90,7 @@ bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
     case CHEAT_GIVE_SHOTGUN: return NetGear_Grant(&cl->arsenal, WEAPON_SHOTGUN);
     case CHEAT_GIVE_RIFLE:   return NetGear_Grant(&cl->arsenal, WEAPON_RIFLE);
     case CHEAT_RESTOCK:
-        PickupPool_Clear(&s->items);
-        PickupPool_SpawnForFloor(&s->items, &s->map, s->floorNumber, 0u, PICKUPS_WEAPONS_AND_AMMO);
+        StockFloor(s);
         return true;
 #if TOWER_GVEX
     case CHEAT_KILL_ALL: {
@@ -188,7 +195,7 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
     Arsenal_Init(&cl->arsenal);                                                       // hands only: a player starts with nothing else
     NetVitals_Init(&cl->vit, VitalsConfig_Get());                                      // standing, at full health
-    memset(cl->bag, 0, sizeof cl->bag);                                                // and no rounds in the bag
+    Inventory_Init(&cl->inv); cl->torchSecs = 0;                                       // and an empty bag
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->cheat = 0;
     {
@@ -355,11 +362,36 @@ static int StepCreatures(NetServer *s, NetMonster *out)
 // The player's hands for this tick: the fire button works the arsenal (the same timing as the single-player game: a windup, then the blow connects, then a
 // cooldown), and when a blow connects it is judged against the creatures as the puncher's screen showed them and does its damage and knockback.
 // Hands only for now; a player at the eye height of a standing one (height * 0.4, as the single-player camera starts).
+// USE of something in the bag (NetCmd.useItem: the heal button, or USE in the inventory screen): the first slot that holds it, under single play's rules
+// (inventory/bag_rules.h): a second stim shot while one works is refused and kept. A medkit gives EXTRA health here (a session's health, docs/vitals.md) and is kept when
+// the extra health is full; the flashlight and batteries do nothing in a session yet. A client that asks for what it does not carry gets nothing.
+static void UseFromBag(NetServerClient *cl, ItemId item)
+{
+    const int slot = BagRules_FirstSlot(&cl->inv, item);
+    if (slot < 0) return;
+    bool used = false;
+    switch (BagRules_Use(item)) {
+        case BAGUSE_TIMED: used = PlayerTryStim(&cl->player, Item_EffectSecs(item), Item_StaminaRate(item), Item_HealAmount(item)); break;
+        case BAGUSE_HEAL:  used = NetVitals_GiveExtra(&cl->vit, VitalsConfig_Get(), Item_HealAmount(item)); break;
+        default: break;
+    }
+    if (used) Inventory_RemoveAt(&cl->inv, slot, 1);
+}
+
 // What a player asks for with a button press (docs/items.md): USE takes the nearest weapon on the floor within reach, SWAP changes the weapon in hand, DROP puts it down.
 // The server checks every one against the floor as it is; a client that asks for what is not there gets nothing.
 static void RunGear(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 {
-    if (cmd->buttons & NET_BTN_USE)  NetGear_Pickup(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
+    if (cmd->buttons & NET_BTN_USE) {
+        const int i = PickupPool_NearestWeapon(&s->items, cl->player.position, PICKUP_REACH);          // the nearest thing that is not a box of rounds
+        const Pickup *pk = i >= 0 ? PickupPool_Get(&s->items, i) : NULL;
+        if (pk && Pickup_Weapon(pk->kind) == WEAPON_HANDS) {                                            // not a weapon: into the bag, when it fits
+            ItemId item; int count;
+            if (BagRules_Take(&cl->inv, &s->items, i, &item, &count) && item == ITEM_FLASHLIGHT) cl->torchSecs = count;
+        } else NetGear_Pickup(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
+    }
+    if (cmd->dropSlot)                                                                                 // DROP in the inventory screen: that slot onto the floor
+        BagRules_Drop(&cl->inv, (int)cmd->dropSlot - 1, &s->items, &s->map, cl->player.position, sinf(cl->player.yaw), cosf(cl->player.yaw), cl->torchSecs);
     if (cmd->buttons & NET_BTN_SWAP) Arsenal_Cycle(&cl->arsenal);
     if (cmd->equip) {                                                                                  // the weapon wheel: that weapon in hand, if it is held (the fists always are)
         const int w = (int)cmd->equip - 1;
@@ -498,15 +530,16 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     Arsenal *a = &cl->arsenal;
     const WeaponDef *held = Weapon_Def(a->current);
     const bool gun = held->kind == WEAPON_KIND_GUN;
-    const bool bagged = gun && held->ammo > AMMO_NONE && held->ammo < AMMO_TYPE_COUNT;           // a kind of rounds that has a bag
+    const WeaponId heldNow = a->current;
     const bool infinite = gun && (cl->cheat & NET_CHEAT_INF_AMMO) != 0;                             // the cheat panel's INFINITE AMMO (docs/cheats.md)
-    a->ammo = bagged ? cl->bag[held->ammo] : 0;
+    a->ammo = BagRules_Reserve(&cl->inv, heldNow);                                                // the rounds in the bag of this gun's kind (0 for the hands and the pipe)
     if (infinite) { a->ammo = AMMO_MAX; if (held->magSize > 0) a->mag[a->current] = held->magSize; }
     const float spreadBefore = Arsenal_SpreadDeg(a);                                              // a shot uses the spread from before it heated the gun
+    const int reserveBefore = a->ammo;
     if (gun && (cmd->buttons & NET_BTN_RELOAD)) Arsenal_StartReload(a);                            // (the bag is set just above: a reload draws on it)
     ArsenalEvents ev;
     Arsenal_Update(a, NET_TICK_SECS, (cmd->buttons & NET_BTN_FIRE) != 0, &ev);
-    if (bagged && !infinite) cl->bag[held->ammo] = a->ammo;                                         // what the reload took out
+    if (!infinite) BagRules_Spend(&cl->inv, heldNow, reserveBefore, a->ammo);                       // what the reload took out
     if (infinite && held->magSize > 0) a->mag[a->current] = held->magSize;                          // and what the shot spent comes back
     if (ev.shot && ev.def) {
         ++cl->shotsFired;
@@ -555,7 +588,7 @@ static void Respawn(NetServer *s, NetServerClient *cl)
     NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
     Arsenal_Init(&cl->arsenal);
     NetVitals_Init(&cl->vit, VitalsConfig_Get());
-    memset(cl->bag, 0, sizeof cl->bag);
+    Inventory_Init(&cl->inv); cl->torchSecs = 0;
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->outT = 0.0f;
 }
@@ -605,20 +638,26 @@ void NetServer_Tick(NetServer *s, double nowMs)
         } else if (cl->repeats < NET_MAX_REPEAT) {                                           // did not arrive: go on as before, minus one-off presses
             cmd = cl->lastCmd;
             cmd.buttons = (uint16_t)(cmd.buttons & ~(NET_BTN_JUMP | NET_BTN_USE | NET_BTN_SWAP | NET_BTN_LIGHT | NET_BTN_SLIDE | NET_BTN_DIVE | NET_BTN_RELOAD));
-            cmd.equip = cmd.useItem = 0;                                                     // (one-off presses: not repeated)
+            cmd.equip = cmd.useItem = cmd.dropSlot = 0;                                      // (one-off presses: not repeated)
             ++cl->repeats; ++cl->ticksRepeated;
         } else {                                                                              // silent for too long: stop, keeping the aim
-            cmd = cl->lastCmd; cmd.moveX = 0; cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = 0;
+            cmd = cl->lastCmd; cmd.moveX = 0; cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = cmd.dropSlot = 0;
             ++cl->ticksNeutral;
         }
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
         cl->buttons = cmd.buttons;
+        if (cmd.useItem) UseFromBag(cl, (ItemId)cmd.useItem);                               // before the step, as single play does it: a stim shot works from this tick on
+        const float stimBefore = cl->player.stimLeft;
         NetSim_StepWith(&cl->player, &cmd, &s->map, cl->cheat);                             // under the cheats that are on for this player (none unless the server allows them)
+        if (cl->player.stimLeft < stimBefore)                                               // a stim shot's health comes back to the session's health, not to the controller's
+            NetVitals_Heal(&cl->vit, VitalsConfig_Get(), cl->player.stimHealRate * (stimBefore - cl->player.stimLeft));
         RunGear(s, cl, &cmd);
-        if (cl->vit.status == NETV_ALIVE) NetGear_CollectAmmo(cl->bag, &s->items, cl->player.position);       // rounds on the floor are picked up by walking over them
+        if (cl->vit.status == NETV_ALIVE) BagRules_CollectAmmo(&cl->inv, &s->items, cl->player.position, NULL);   // rounds on the floor are picked up by walking over them
         RunHands(s, cl, &cmd);
     }
     TickVitals(s);
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i)                                                // a stim shot ends where its player goes down
+        if (s->c[i].used && s->c[i].welcomed && s->c[i].vit.status != NETV_ALIVE) PlayerStopStim(&s->c[i].player);
     PickupPool_Update(&s->items, NET_TICK_SECS);
 #if TOWER_GVEX
     NetMonster mons[NET_MAX_MONSTERS];
@@ -655,9 +694,14 @@ void NetServer_Tick(NetServer *s, double nowMs)
             NetGear_Wire(&cl->arsenal, o);
             {
                 const WeaponDef *hd = Weapon_Def(cl->arsenal.current);
-                const bool bagged = hd->kind == WEAPON_KIND_GUN && hd->ammo > AMMO_NONE && hd->ammo < AMMO_TYPE_COUNT;
-                const int bag = !bagged ? 0 : ((cl->cheat & NET_CHEAT_INF_AMMO) ? AMMO_MAX : cl->bag[hd->ammo]);
-                o->ammo = (uint8_t)(bag < 0 ? 0 : (bag > AMMO_MAX ? AMMO_MAX : bag));
+                const bool infinite = hd->kind == WEAPON_KIND_GUN && hd->ammo != AMMO_NONE && (cl->cheat & NET_CHEAT_INF_AMMO) != 0;
+                const int reserve = infinite ? AMMO_MAX : BagRules_Reserve(&cl->inv, cl->arsenal.current);
+                o->ammo = (uint8_t)(reserve > 255 ? 255 : reserve);
+            }
+            for (int k = 0; k < NET_BAG_SLOTS; ++k) {                                             // and the whole bag, for their inventory screen and heal button
+                const InvSlot *sl = &cl->inv.slots[k];
+                o->bagItem[k] = (uint8_t)sl->item;
+                o->bagCount[k] = (uint8_t)(sl->count > 255 ? 255 : sl->count);
             }
             o->cheat = cl->cheat;
             o->hits = cl->hitSeq; o->kills = cl->killSeq;

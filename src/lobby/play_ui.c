@@ -57,6 +57,11 @@ static void DrawItem(const NetClientItem *it, double nowMs)
         case PICKUP_PISTOL:  col = (Color){ 70, 75, 95, 255 };    size = (Vector3){ 0.30f, 0.12f, 0.08f }; break;
         case PICKUP_SHOTGUN: col = (Color){ 200, 115, 50, 255 };  size = (Vector3){ 0.75f, 0.10f, 0.10f }; break;
         case PICKUP_RIFLE:   col = (Color){ 95, 140, 75, 255 };   size = (Vector3){ 0.80f, 0.09f, 0.09f }; break;
+        case PICKUP_MEDKIT:     col = (Color){ 225, 60, 60, 255 };   size = (Vector3){ 0.32f, 0.20f, 0.24f }; break;
+        case PICKUP_STIM:       col = (Color){ 90, 220, 230, 255 };  size = (Vector3){ 0.28f, 0.07f, 0.07f }; break;
+        case PICKUP_FLASHLIGHT: col = (Color){ 235, 220, 140, 255 }; size = (Vector3){ 0.30f, 0.09f, 0.09f }; break;
+        case PICKUP_BATTERY:    col = (Color){ 70, 170, 90, 255 };   size = (Vector3){ 0.10f, 0.20f, 0.10f }; break;
+        case PICKUP_AMMO: case PICKUP_SHELLS: case PICKUP_RIFLE_AMMO: col = (Color){ 190, 160, 70, 255 }; size = (Vector3){ 0.22f, 0.12f, 0.16f }; break;
         default:             col = (Color){ 200, 200, 200, 255 }; break;
     }
     const float t = (float)(nowMs / 1000.0), bob = 0.30f + 0.06f * sinf(t * 2.0f + (float)it->id);
@@ -270,7 +275,7 @@ void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs)
     }
 }
 
-void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
+void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, QuickUse *quick, bool bagOpen)
 {
     const NetClient *c = &s->client;
     const PlayerController *p = &c->player;
@@ -294,7 +299,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
     DrawRectangleLines((int)lv.x, (int)lv.y, (int)lv.w, (int)lv.h, leaveArmed ? RED : LIGHTGRAY);
     DrawText("LEAVE", (int)(lv.x + (lv.w - (float)MeasureText("LEAVE", 16)) / 2.0f), (int)lv.y + 7, 16, WHITE);
     if (showKeys) {
-        const char *k = leaveArmed ? "PRESS TAB AGAIN TO LEAVE" : "TAB: LEAVE";
+        const char *k = leaveArmed ? "PRESS BACKSPACE AGAIN TO LEAVE" : "TAB: BAG   BACKSPACE: LEAVE";
         DrawText(k, 790 - MeasureText(k, 12), 44, 12, leaveArmed ? RED : Fade(WHITE, 0.6f));
     }
 
@@ -348,9 +353,12 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         wv.ammo = g->ammo;                                                                           // the reserve in the bag
         wv.weaponWears = d->durability > 0; wv.weaponCondition = (float)g->cond / 255.0f;
         HudWeapon_Draw(&wv);
-        NetClientItem near;
-        if (NetClient_ItemInReach(c, PICKUP_REACH, &near)) {
-            const char *t = TextFormat("USE: PICK UP %s", Pickup_Label((PickupKind)near.kind));
+        NetClientItem near; bool full;
+        const bool here = SessionPickup_Near(c, &near, &full);
+        const ItemId refused = SessionPickup_AmmoRefused(c);
+        if (here || refused != ITEM_NONE) {
+            const char *t = !here ? TextFormat("%s FULL", Item_Name(refused))
+                                  : (full ? "BAG FULL" : TextFormat("USE: PICK UP %s", Pickup_Label((PickupKind)near.kind)));
             DrawText(t, 400 - MeasureText(t, 16) / 2, 326, 16, Fade(WHITE, 0.6f + 0.3f * sinf((float)GetTime() * 5.0f)));
         }
         uint8_t downedId;
@@ -367,7 +375,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed)
         hv.alive = p->health.isAlive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
-        SessionTouchView_Fill(c, GetTime() * 1000.0, &hv);                        // USE (pick up / revive), SWAP and RELOAD: the same answer the touch input uses (touch_view.h)
+        SessionTouchView_Fill(c, GetTime() * 1000.0, quick, bagOpen, &hv);        // USE (pick up / revive), the weapon button, RELOAD and the heal button: the same answer the touch input uses (touch_view.h)
         hv.tooTiredToSlide = p->stamina < STAMINA_SLIDE_COST; hv.tooTiredToDive = p->exhausted || p->stamina < STAMINA_DIVE_COST;
         HudControls_Draw(&hv);
     }

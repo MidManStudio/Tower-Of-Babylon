@@ -52,6 +52,14 @@ bool NetVitals_Kill(NetVitals *v)
     return true;
 }
 
+bool NetVitals_Heal(NetVitals *v, const VitalsConfig *c, float amount)
+{
+    if (v->status != NETV_ALIVE || !(amount > 0.0f) || v->hp >= c->maxHealth) return false;
+    v->hp += amount;
+    if (v->hp > c->maxHealth) v->hp = c->maxHealth;
+    return true;
+}
+
 bool NetVitals_GiveExtra(NetVitals *v, const VitalsConfig *c, float amount)
 {
     if (v->status != NETV_ALIVE || !(amount > 0.0f) || v->extra >= c->maxExtra) return false;

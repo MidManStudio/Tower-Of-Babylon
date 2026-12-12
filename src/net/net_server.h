@@ -11,6 +11,7 @@
 #include "net_transport.h"
 #include "../dungeon/dungeon_types.h"
 #include "../weapons/weapons.h"
+#include "../inventory/inventory.h"
 #include "net_vitals.h"
 #include "net_modes.h"
 #include "net_cheat.h"
@@ -41,7 +42,8 @@ typedef struct {
     uint8_t     cheat;               // the cheats that are on for this player (NET_CHEAT_*): only ever set when the server allows cheats (docs/cheats.md)
     uint16_t    buttons;             // the buttons of the command this tick, after what a downed player may send was taken out of it (NetVitals_Allow): the heal looks at USEHELD
     Arsenal     arsenal;             // what the player holds and how its attacks are timed (weapons.h): hands only for now; the fire button works it (RunHands, net_server.c)
-    int         bag[AMMO_TYPE_COUNT];  // the rounds the player carries for each kind of gun (the reserve a reload draws on): filled by walking over ammo boxes (docs/net_shots.md, S3c)
+    Inventory   inv;                 // the player's bag, the same one single play has (inventory/inventory.h: slots, stacks from items.mdix): the rounds a reload draws on are in it, with medkits, stims and the rest. Weapons are in the arsenal, not here
+    int         torchSecs;           // the charge of the flashlight in the bag (what its pickup held), for putting it down again
     float       gunNoiseT, gunNoiseM;  // the last shot is still heard by creatures for this many seconds, this many metres away
     uint8_t     hitSeq, killSeq;       // counters that wrap: attacks of this player (a blow or a shot) that hurt a creature, and that killed one (the owner state's hits and kills: the hit marker)
     unsigned    shotsFired, shotsHit;  // guns' pulls of the trigger that fired, and bodies hit by them (for the tests and for tuning)

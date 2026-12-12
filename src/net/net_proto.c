@@ -33,7 +33,7 @@ NetCmd NetCmd_Make(float moveX, float moveY, float yawRad, float pitchRad, uint1
     c.pitch = (int16_t)lroundf(pitchRad / PITCH_MAX * 32767.0f);
     c.buttons = buttons;
     c.viewLag = 0;
-    c.equip = c.useItem = 0;
+    c.equip = c.useItem = c.dropSlot = 0;
     return c;
 }
 
@@ -49,8 +49,8 @@ void NetCmd_Move(const NetCmd *c, float *x, float *y)
 float NetCmd_Yaw(const NetCmd *c) { return (float)c->yaw / 65536.0f * TWO_PI; }
 float NetCmd_Pitch(const NetCmd *c) { return (float)c->pitch / 32767.0f * PITCH_MAX; }
 
-static void PutCmd(NetW *w, const NetCmd *c) { NetW_I8(w, c->moveX); NetW_I8(w, c->moveY); NetW_U16(w, c->yaw); NetW_I16(w, c->pitch); NetW_U16(w, c->buttons); NetW_U8(w, c->viewLag); NetW_U8(w, c->equip); NetW_U8(w, c->useItem); }
-static void GetCmd(NetR *r, NetCmd *c) { c->moveX = NetR_I8(r); c->moveY = NetR_I8(r); c->yaw = NetR_U16(r); c->pitch = NetR_I16(r); c->buttons = NetR_U16(r); c->viewLag = NetR_U8(r); c->equip = NetR_U8(r); c->useItem = NetR_U8(r); }
+static void PutCmd(NetW *w, const NetCmd *c) { NetW_I8(w, c->moveX); NetW_I8(w, c->moveY); NetW_U16(w, c->yaw); NetW_I16(w, c->pitch); NetW_U16(w, c->buttons); NetW_U8(w, c->viewLag); NetW_U8(w, c->equip); NetW_U8(w, c->useItem); NetW_U8(w, c->dropSlot); }
+static void GetCmd(NetR *r, NetCmd *c) { c->moveX = NetR_I8(r); c->moveY = NetR_I8(r); c->yaw = NetR_U16(r); c->pitch = NetR_I16(r); c->buttons = NetR_U16(r); c->viewLag = NetR_U8(r); c->equip = NetR_U8(r); c->useItem = NetR_U8(r); c->dropSlot = NetR_U8(r); }
 
 static void PutOwner(NetW *w, const NetOwnerState *o)
 {
@@ -62,6 +62,8 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     NetW_U8(w, o->hp); NetW_U8(w, o->extra); NetW_U8(w, o->status); NetW_U8(w, o->bleed); NetW_U8(w, o->heal);
     NetW_U8(w, o->w0); NetW_U8(w, o->w1); NetW_U8(w, o->cur); NetW_U8(w, o->mag); NetW_U8(w, o->cond);
     NetW_U8(w, o->cheat); NetW_U8(w, o->ammo); NetW_U8(w, o->hits); NetW_U8(w, o->kills);
+    NetW_F32(w, o->stimLeft); NetW_F32(w, o->stimTotal); NetW_F32(w, o->stimStaminaRate);
+    for (int i = 0; i < NET_BAG_SLOTS; ++i) { NetW_U8(w, o->bagItem[i]); NetW_U8(w, o->bagCount[i]); }
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -74,7 +76,13 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     o->hp = NetR_U8(r); o->extra = NetR_U8(r); o->status = NetR_U8(r); o->bleed = NetR_U8(r); o->heal = NetR_U8(r);
     o->w0 = NetR_U8(r); o->w1 = NetR_U8(r); o->cur = NetR_U8(r); o->mag = NetR_U8(r); o->cond = NetR_U8(r);
     o->cheat = NetR_U8(r); o->ammo = NetR_U8(r); o->hits = NetR_U8(r); o->kills = NetR_U8(r);
-    return o->ammo <= NET_AMMO_MAX && o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
+    o->stimLeft = NetR_F32(r); o->stimTotal = NetR_F32(r); o->stimStaminaRate = NetR_F32(r);
+    if (!isfinite(o->stimLeft) || !isfinite(o->stimTotal) || !isfinite(o->stimStaminaRate) || o->stimLeft < 0.0f || o->stimTotal < 0.0f || o->stimStaminaRate < 0.0f) return false;
+    for (int i = 0; i < NET_BAG_SLOTS; ++i) {
+        o->bagItem[i] = NetR_U8(r); o->bagCount[i] = NetR_U8(r);
+        if (o->bagItem[i] > NET_ITEM_ID_MAX || (o->bagItem[i] == 0) != (o->bagCount[i] == 0)) return false;   // an empty slot holds nothing; a held one holds some
+    }
+    return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
 }
 
 void NetFx_SetOrigin(NetFxShot *s, float x, float y, float z)

@@ -3,7 +3,7 @@
 // a server and up to four clients moving players with the game's own movement, client prediction, reconciliation against the server,
 // the clock lead, interpolation of other players, and what the server does with commands that are late, early, doubled, forged or
 // flooding. No window, no raylib calls, no real network. Run from the project root:
-//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
+//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
 #ifdef NET_HEADLESS_TEST
 
 #include <math.h>
@@ -168,12 +168,14 @@ int main(void)
         msgs[2].kind = NET_MSG_DISCONNECT; msgs[2].u.disc.reason = NET_DISC_FULL;
         msgs[3].kind = NET_MSG_INPUT; msgs[3].u.input.tick = 1000; msgs[3].u.input.ackServerTick = 990; msgs[3].u.input.count = 4;
         for (int i = 0; i < 4; ++i) msgs[3].u.input.cmds[i] = NetCmd_Make(0.5f, -0.5f, (float)i, 0.1f, (uint16_t)(i * 211));
-        for (int i = 0; i < 4; ++i) { msgs[3].u.input.cmds[i].equip = (uint8_t)(i * 3); msgs[3].u.input.cmds[i].useItem = (uint8_t)(i == 2 ? 11 : 0); }     // the weapon wheel's pick and the heal button's item ride in each command (protocol 13)
+        for (int i = 0; i < 4; ++i) { msgs[3].u.input.cmds[i].equip = (uint8_t)(i * 3); msgs[3].u.input.cmds[i].useItem = (uint8_t)(i == 2 ? 11 : 0); msgs[3].u.input.cmds[i].dropSlot = (uint8_t)(i == 1 ? 5 : 0); }     // the weapon wheel's pick, the heal button's item (protocol 13) and the bag slot to put down (14) ride in each command
         msgs[4].kind = NET_MSG_SNAPSHOT; msgs[4].u.snap.serverTick = 555; msgs[4].u.snap.started = 1; msgs[4].u.snap.margin = -3;
         msgs[4].u.snap.owner = (NetOwnerState){ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, NET_OWN_GROUNDED | NET_OWN_SLIDING | NET_OWN_DIVING | NET_OWN_LYING | NET_OWN_JUMPED_SPRINTING };
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
         msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200; msgs[4].u.snap.owner.ammo = 57; msgs[4].u.snap.owner.hits = 250; msgs[4].u.snap.owner.kills = 3;
         msgs[4].u.snap.owner.cheat = NET_CHEAT_GOD | NET_CHEAT_FAST;
+        msgs[4].u.snap.owner.stimLeft = 2.5f; msgs[4].u.snap.owner.stimTotal = 4.0f; msgs[4].u.snap.owner.stimStaminaRate = 70.0f;
+        msgs[4].u.snap.owner.bagItem[0] = 9; msgs[4].u.snap.owner.bagCount[0] = 255; msgs[4].u.snap.owner.bagItem[1] = NET_ITEM_ID_MAX; msgs[4].u.snap.owner.bagCount[1] = 1; msgs[4].u.snap.owner.bagItem[11] = 1; msgs[4].u.snap.owner.bagCount[11] = 99;
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
@@ -200,14 +202,14 @@ int main(void)
         {   // a command carries its two asks (protocol 13, docs/quick_use.md)
             NetMsg back; uint8_t b2[NET_MTU];
             const size_t n3 = NetProto_Encode(&msgs[3], b2, sizeof b2);
-            Check(n3 > 0 && NetProto_Decode(b2, n3, &back) && back.u.input.cmds[1].equip == 3 && back.u.input.cmds[3].equip == 9 && back.u.input.cmds[2].useItem == 11 && back.u.input.cmds[0].useItem == 0 && back.u.input.cmds[0].equip == 0,
-                  "each command's equip and useItem come back as they went");
+            Check(n3 > 0 && NetProto_Decode(b2, n3, &back) && back.u.input.cmds[1].equip == 3 && back.u.input.cmds[3].equip == 9 && back.u.input.cmds[2].useItem == 11 && back.u.input.cmds[1].dropSlot == 5 && back.u.input.cmds[3].dropSlot == 0 && back.u.input.cmds[0].useItem == 0 && back.u.input.cmds[0].equip == 0,
+                  "each command's equip, useItem and dropSlot come back as they went");
             NetMsg plain = msgs[3];
-            for (int i = 0; i < 4; ++i) plain.u.input.cmds[i].equip = plain.u.input.cmds[i].useItem = 0;
+            for (int i = 0; i < 4; ++i) plain.u.input.cmds[i].equip = plain.u.input.cmds[i].useItem = plain.u.input.cmds[i].dropSlot = 0;
             const size_t n3p = NetProto_Encode(&plain, b2, sizeof b2);
-            Check(n3p == n3 && n3 == 56u, "an Input is the same 56 bytes whether the asks are there or not (two bytes a command, four commands)");
+            Check(n3p == n3 && n3 == 60u, "an Input is the same 60 bytes whether the asks are there or not (three bytes a command, four commands)");
             NetCmd c = NetCmd_Make(0.0f, 1.0f, 0.5f, 0.0f, 0);
-            Check(c.equip == 0 && c.useItem == 0, "a command made without them asks for nothing");
+            Check(c.equip == 0 && c.useItem == 0 && c.dropSlot == 0, "a command made without them asks for nothing");
             msgs[3].u.input.cmds[0].equip = 255; msgs[3].u.input.cmds[0].useItem = 255;
             const size_t n3b = NetProto_Encode(&msgs[3], b2, sizeof b2);
             Check(n3b > 0 && NetProto_Decode(b2, n3b, &back) && back.u.input.cmds[0].equip == 255 && back.u.input.cmds[0].useItem == 255, "the whole byte is carried (the server is the one that judges whether an id means anything)");
@@ -231,7 +233,7 @@ int main(void)
             Check(NetProto_Decode(bb, nb, &back) && back.u.snap.remote[0].team == NET_TEAMS_MAX - 1, "the last team is fine");
         }
         printf("    (sizes: Hello %zu, Welcome %zu, Disconnect %zu, Input %zu, Snapshot with 3 others %zu, with none %zu bytes)\n", lens[0], lens[1], lens[2], lens[3], lens[4], lens[5]);
-        Check(lens[3] < 64 && lens[4] < 200 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
+        Check(lens[3] < 64 && lens[4] < 260 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
 
         int cut = 1;                                                       // every shorter prefix of every message is refused
         for (int i = 0; i < 6; ++i) {
@@ -253,7 +255,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills), and the first one's flags byte
+        const int OWN_BAG_BYTES = 12 + 24, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot and 12 slots of the bag), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte: weapon 7 (and the audience bit)
@@ -277,7 +279,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - 9, OWN_CUR = NREM_AT - 7, OWN_CHEAT = NREM_AT - 4, OWN_AMMO = NREM_AT - 3, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 24, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
@@ -286,10 +288,31 @@ int main(void)
             Check(!NetProto_Decode(buf, lens[4], &o), "a cheat flag that is not one of the four is refused"); memcpy(buf, save, lens[4]);
             buf[OWN_CHEAT] = NET_CHEAT_ALL;
             Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.cheat == NET_CHEAT_ALL, "and all four are fine"); memcpy(buf, save, lens[4]);
-            buf[OWN_AMMO] = NET_AMMO_MAX + 1;
-            Check(!NetProto_Decode(buf, lens[4], &o), "a bag of more rounds than a bag holds is refused"); memcpy(buf, save, lens[4]);
-            buf[OWN_AMMO] = NET_AMMO_MAX;
-            Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.ammo == NET_AMMO_MAX, "and a full bag is fine"); memcpy(buf, save, lens[4]);
+            buf[OWN_AMMO] = 255;
+            Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.ammo == 255, "the reserve is the whole count in the bag, any byte of it (several stacks hold more than 99)"); memcpy(buf, save, lens[4]);
+            {   // the bag and the stim shot in the owner's state (protocol 14)
+                Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.bagItem[0] == 9 && o.u.snap.owner.bagCount[0] == 255 && o.u.snap.owner.bagItem[1] == NET_ITEM_ID_MAX && o.u.snap.owner.bagItem[11] == 1 && o.u.snap.owner.bagCount[11] == 99 && o.u.snap.owner.bagItem[2] == 0 && o.u.snap.owner.bagCount[2] == 0, "the bag comes back slot by slot");
+                Check(o.u.snap.owner.stimLeft == 2.5f && o.u.snap.owner.stimTotal == 4.0f && o.u.snap.owner.stimStaminaRate == 70.0f, "and the stim shot at work with it");
+                buf[OWN_BAG + 2 * 3] = NET_ITEM_ID_MAX + 1; buf[OWN_BAG + 2 * 3 + 1] = 1;
+                Check(!NetProto_Decode(buf, lens[4], &o), "an item that does not exist in the bag is refused"); memcpy(buf, save, lens[4]);
+                buf[OWN_BAG + 2 * 3] = 0; buf[OWN_BAG + 2 * 3 + 1] = 4;
+                Check(!NetProto_Decode(buf, lens[4], &o), "an empty slot that holds some is refused"); memcpy(buf, save, lens[4]);
+                buf[OWN_BAG + 2 * 3] = 5; buf[OWN_BAG + 2 * 3 + 1] = 0;
+                Check(!NetProto_Decode(buf, lens[4], &o), "and an item with none of it"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_STIM, &nan, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "a stim shot with a NaN is refused"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_STIM + 4, &nan, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "and a NaN length"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_STIM + 8, &nan, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "and a NaN rate"); memcpy(buf, save, lens[4]);
+                const float neg = -0.5f;
+                memcpy(buf + OWN_STIM, &neg, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "seconds left below nothing are refused"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_STIM + 4, &neg, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "and a total"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_STIM + 8, &neg, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "and a rate"); memcpy(buf, save, lens[4]);
+            }
             buf[N_ITEM] = NET_ITEMS_SENT + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "more items than a snapshot lists is refused"); memcpy(buf, save, lens[4]);
             buf[ITEM0_KIND] = NET_ITEM_KIND_MAX + 1;
@@ -589,6 +612,23 @@ int main(void)
         }
         Check(worst < 1e-5f && a.lying == b.lying && a.rolling == b.rolling, "a player put back from that state goes on exactly like the original: through the landing, the roll and the lying down");
         Check(NetSim_Error(&a, &o) > 5.0f, "(and a state that differs in the dive is a large error: it is a different second from now)");
+        {   // a stim shot at work travels in the owner's state, so the prediction runs it as the server does (protocol 14)
+            PlayerController s1; NetSim_Spawn(&s1, fm.startX, fm.startZ);
+            PlayerTryStim(&s1, 4.0f, 70.0f, 15.0f);
+            NetSim_Step(&s1, &go, &fm);
+            NetOwnerState so; NetSim_Capture(&s1, &so);
+            Check(so.stimLeft > 3.9f && so.stimLeft < 4.0f && so.stimTotal == 4.0f && so.stimStaminaRate == 70.0f, "the owner's state carries what is left of the shot, its length and its stamina rate");
+            PlayerController s2; NetSim_Spawn(&s2, fm.startX, fm.startZ);
+            NetSim_Apply(&s2, &so);
+            Check(s2.stimLeft == so.stimLeft && s2.stimTotal == 4.0f && s2.stimStaminaRate == 70.0f && s2.stimHealRate == 0.0f, "put back, the prediction has the shot (and no health to heal: that is the server's)");
+            s1.stamina = 10.0f; s2.stamina = 10.0f;
+            for (int i = 0; i < 30; ++i) { NetSim_Step(&s1, &go, &fm); NetSim_Step(&s2, &go, &fm); }
+            Check(fabsf(s1.stamina - s2.stamina) < 1e-3f && s2.stamina > 10.0f, "and it fills the stamina the same way as the original");
+            PlayerController s4; NetSim_Spawn(&s4, fm.startX, fm.startZ);
+            NetSim_Apply(&s4, &so); PlayerStopStim(&s4);                                  // the prediction that does not know of the shot
+            NetOwnerState so2 = so; so2.stimLeft = 0.0f;
+            Check(NetSim_Error(&s4, &so) > 5.0f && NetSim_Error(&s4, &so2) < 0.5f, "a shot the server has and the prediction has not is a large error (a different stamina soon); with none on both sides there is none");
+        }
         PlayerController c; NetSim_Spawn(&c, fm.startX, fm.startZ);
         NetOwnerState oc; NetSim_Capture(&c, &oc);
         PlayerController d2 = c; d2.lying = true; d2.lieStick = (Vector2){ 0.5f, 0.5f };

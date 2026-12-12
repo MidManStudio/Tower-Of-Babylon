@@ -13,6 +13,7 @@
 #include "../projectiles/projectiles.h"
 #include "../weapons/gunfire.h"
 #include "../weapons/pickups.h"
+#include "../inventory/bag_rules.h"
 #include "../enemies/enemy_manager.h"
 #include "../floor/floor_game.h"
 #include "../swarm/swarm_config.h"
@@ -42,27 +43,6 @@ static void Snd(GameSim *s, SimSound sound, int arg) { SimEvents_PushSound(&s->e
 static GameSim *g_hitSim = NULL;
 
 // ---- items and pickups -------------------------------------------------------------------------------
-static ItemId ItemForPickup(PickupKind k)
-{
-    if (k == PICKUP_FLASHLIGHT) return ITEM_FLASHLIGHT;
-    if (k == PICKUP_BATTERY) return ITEM_BATTERY;
-    if (k == PICKUP_STIM) return ITEM_STIM;
-    if (Pickup_IsAmmo(k)) return Item_ForAmmo(Pickup_AmmoType(k));
-    if (k == PICKUP_MEDKIT) return ITEM_MEDKIT;
-    return Item_ForWeapon(Pickup_Weapon(k));          // the pipe and the guns
-}
-
-static PickupKind PickupForItem(ItemId it)
-{
-    if (it == ITEM_MEDKIT) return PICKUP_MEDKIT;
-    if (it == ITEM_FLASHLIGHT) return PICKUP_FLASHLIGHT;
-    if (it == ITEM_BATTERY) return PICKUP_BATTERY;
-    if (it == ITEM_STIM) return PICKUP_STIM;
-    if (Item_AmmoType(it) != AMMO_NONE) return Pickup_ForAmmo(Item_AmmoType(it));
-    if (Item_Equippable(it)) return Pickup_ForWeapon(Item_Weapon(it));
-    return PICKUP_AMMO;
-}
-
 static void SpawnFloorPickups(GameSim *s, const FloorMap *map, int floorNumber)
 {
     unsigned owned = 0;                                // which weapons the player carries, so a weapon already owned turns into its ammo
@@ -226,13 +206,11 @@ static void DropSlotImpl(GameSim *s, int slot)
 {
     if (slot < 0 || slot >= INV_SLOTS || s->inv.slots[slot].item == ITEM_NONE) return;
     const ItemId item = s->inv.slots[slot].item;
-    const int count = s->inv.slots[slot].count;
-    if (s->player.position.y > 0.3f) { Say(s, "CANNOT DROP HERE"); return; }   // pickups lie on the ground floor, not on the stairs
     float fx, fz;
     GameSim_FlatForward(s, &fx, &fz);
-    const int dropCount = item == ITEM_FLASHLIGHT ? (int)(s->torch.charge + 0.5f) : count;     // a dropped flashlight keeps its charge (seconds)
-    if (!Pickups_Drop(s->map, s->player.position, fx, fz, PickupForItem(item), dropCount)) { Say(s, "NO ROOM TO DROP"); return; }
-    Inventory_RemoveAt(&s->inv, slot, count);
+    const BagDrop dropped = BagRules_Drop(&s->inv, slot, Pickups_Pool(), s->map, s->player.position, fx, fz, (int)(s->torch.charge + 0.5f));     // a dropped flashlight keeps its charge (seconds)
+    if (dropped == BAGDROP_STAIRS) { Say(s, "CANNOT DROP HERE"); return; }
+    if (dropped != BAGDROP_DONE) { Say(s, "NO ROOM TO DROP"); return; }
     if (item == ITEM_FLASHLIGHT) Flashlight_Init(&s->torch);
     if (Item_Equippable(item)) {
         const WeaponDef *gone = Weapon_Def(Item_Weapon(item));
@@ -278,10 +256,11 @@ static void UseTimed(GameSim *s, int slot, ItemId item)
 static void UseSlotImpl(GameSim *s, int slot)
 {
     const ItemId item = s->inv.slots[slot].item;
-    if (item == ITEM_FLASHLIGHT) { ToggleTorch(s); return; }
-    if (item == ITEM_BATTERY) { LoadBattery(s); return; }
-    if (Item_EffectSecs(item) > 0.0f) { UseTimed(s, slot, item); return; }
-    if (Item_HealAmount(item) > 0.0f) {
+    const BagUse use = BagRules_Use(item);
+    if (use == BAGUSE_TORCH) { ToggleTorch(s); return; }
+    if (use == BAGUSE_BATTERY) { LoadBattery(s); return; }
+    if (use == BAGUSE_TIMED) { UseTimed(s, slot, item); return; }
+    if (use == BAGUSE_HEAL) {
         if (HealPlayer(&s->player, Item_HealAmount(item))) {
             Inventory_RemoveAt(&s->inv, slot, 1);
             Inventory_Post(&s->inv, INV_EV_USED, item, 1);
@@ -314,10 +293,10 @@ void GameSim_DropSlot(GameSim *s, int slot)  { DropSlotImpl(s, slot);  DrainInve
 bool GameSim_UseItem(GameSim *s, ItemId item)
 {
     if (!s->player.health.isAlive || s->seq != SEQ_NONE) return false;
-    for (int i = 0; i < INV_SLOTS; ++i) {
-        if (s->inv.slots[i].item == item && s->inv.slots[i].count > 0) { GameSim_UseSlot(s, i); return true; }
-    }
-    return false;
+    const int i = BagRules_FirstSlot(&s->inv, item);
+    if (i < 0) return false;
+    GameSim_UseSlot(s, i);
+    return true;
 }
 
 void GameSim_UseSlot(GameSim *s, int slot)   { UseSlotImpl(s, slot);   DrainInventory(s); }
@@ -367,20 +346,9 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 
     // Ammo boxes are picked up by walking over them; a weapon or a medkit needs the USE button.
     if (s->seq == SEQ_NONE && s->player.health.isAlive) {
-        for (int box = 0; box < MAX_PICKUPS; ++box) {
-            const Pickup *pk = Pickups_Get(box);
-            if (!pk->active || !Pickup_IsAmmo(pk->kind) || pk->ignoreT > 0.0f) continue;
-            const float bx = s->player.position.x - pk->pos.x, bz = s->player.position.z - pk->pos.z;
-            if (bx * bx + bz * bz > AMMO_AUTO_REACH * AMMO_AUTO_REACH) continue;
-            const ItemId boxItem = Item_ForAmmo(Pickup_AmmoType(pk->kind));
-            const int rounds = pk->count;
-            if (!Inventory_CanAdd(&s->inv, boxItem, rounds)) {       // a full stack of one kind does not stop the other kinds being picked up
-                if (s->blockToastT <= 0.0f) { SayF(s, "%s FULL", Item_Name(boxItem)); s->blockToastT = 2.0f; }
-                continue;
-            }
-            Inventory_Add(&s->inv, boxItem, rounds);
-            Pickups_Take(box, NULL);
-        }
+        ItemId blocked;
+        BagRules_CollectAmmo(&s->inv, Pickups_Pool(), s->player.position, &blocked);
+        if (blocked != ITEM_NONE && s->blockToastT <= 0.0f) { SayF(s, "%s FULL", Item_Name(blocked)); s->blockToastT = 2.0f; }
     }
     int nearDoor, nearPickup; bool nearConsole;
     GameSim_FindNear(s, &nearDoor, &nearPickup, &nearConsole);
@@ -407,14 +375,9 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
         Snd(s, SIMSND_DOOR, 0);
     }
     if (cmd.use && nearDoor < 0 && nearPickup >= 0 && s->seq == SEQ_NONE && s->player.health.isAlive) {
-        const Pickup *pk = Pickups_Get(nearPickup);
-        const ItemId item = ItemForPickup(pk->kind);
-        const int count = pk->count;
-        const int addCount = item == ITEM_FLASHLIGHT ? 1 : count;       // a flashlight's count is the seconds of charge it holds
-        if (Inventory_CanAdd(&s->inv, item, addCount)) {
-            PickupKind got;
-            Pickups_Take(nearPickup, &got);
-            Inventory_Add(&s->inv, item, addCount);
+        ItemId item;
+        int count;
+        if (BagRules_Take(&s->inv, Pickups_Pool(), nearPickup, &item, &count)) {
             if (item == ITEM_FLASHLIGHT) { Flashlight_Give(&s->torch, (float)count); Say(s, "FLASHLIGHT. TAP LIGHT, OR PRESS L"); }
             // A new weapon goes straight into the hand when there is a free place for it. With both places taken it stays in the
             // bag, to be swapped in from the inventory screen.
@@ -480,8 +443,8 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     const AimFrame aim = Aim_FromCamera(&s->player.camera);
     ArsenalEvents weaponEv;
     // The inventory holds the rounds, of the kind the weapon in hand uses; the arsenal spends them.
-    const ItemId ammoItem = Item_ForAmmo(Weapon_Def(s->arsenal.current)->ammo);     // ITEM_NONE for the hands and the pipe
-    s->arsenal.ammo = ammoItem != ITEM_NONE ? Inventory_Count(&s->inv, ammoItem) : 0;
+    const WeaponId heldNow = s->arsenal.current;
+    s->arsenal.ammo = BagRules_Reserve(&s->inv, heldNow);
     const int ammoBefore = s->arsenal.ammo;
     const float spreadBefore = GameSim_SpreadDeg(s);                                // a shot uses the spread from before it heated the gun
     const WeaponDef *heldGun = Weapon_Def(s->arsenal.current);
@@ -490,7 +453,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     if (cmd.reload && !Arsenal_StartReload(&s->arsenal)) SayWhyNoReload(s);         // (the reserve is set just above: a reload draws on it)
     Arsenal_Update(&s->arsenal, dt, cmd.fire, &weaponEv);
     if (infAmmo) { if (heldGun->magSize > 0) s->arsenal.mag[s->arsenal.current] = heldGun->magSize; else s->arsenal.ammo = ammoBefore; }     // nothing was spent
-    if (ammoItem != ITEM_NONE && s->arsenal.ammo < ammoBefore) Inventory_Remove(&s->inv, ammoItem, ammoBefore - s->arsenal.ammo);
+    BagRules_Spend(&s->inv, heldNow, ammoBefore, s->arsenal.ammo);
     if (weaponEv.shot) { Gunfire_Shoot(weaponEv.def, &aim, s->map, spreadBefore, &s->shotRng); Snd(s, SIMSND_SHOT, weaponEv.def->id); }
     if (weaponEv.dryFire) Snd(s, SIMSND_DRYFIRE, 0);
     if (weaponEv.reloadStart) Snd(s, SIMSND_RELOAD, 0);

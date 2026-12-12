@@ -174,7 +174,8 @@ reset_project; run "midnet compile link" FAKE_NEEDED_EXTRA=libc++_shared.so TOWE
 check "the same with TOWER_MIDNET_REQUIRED=1 stops the build" bash -c "test $rc -ne 0 && grep -q 'libc++_shared.so' '$T/out.txt'"
 reset_project; run "midnet compile link" FAKE_LINK_FAIL_QUIC=1
 check "the link with QUIC fails: the sources are compiled again with -DTOWER_MIDNET=0 and linked without the library" bash -c "test $rc -eq 0 && grep -q 'WITHOUT QUIC' '$T/out.txt' && ! grep -- '-shared' '$T/log/cc.log' | tail -1 | grep -q libmid_net_quic.a && grep -- ' -c ' '$T/log/cc.log' | tail -1 | grep -q -- '-DTOWER_MIDNET=0' && test \$(grep -- ' -c ' '$T/log/cc.log' | grep -c -- '-DTOWER_MIDNET=1') -eq 4 && test \$(grep -- ' -c ' '$T/log/cc.log' | grep -c -- '-DTOWER_MIDNET=0') -eq 3"
-check "the linker's complaint is kept in build/android/midnet-link.log and the library is deleted" bash -c "grep -q '_Unwind_Resume' '$T/proj/build/android/midnet-link.log' && test ! -e '$T/proj/build/android/midnet/libmid_net_quic.a'"
+check "the linker's complaint is kept in build/android/link.log (the good retry after it does not wipe it) and the library is deleted" bash -c "grep -q '_Unwind_Resume' '$T/proj/build/android/link.log' && test ! -e '$T/proj/build/android/midnet/libmid_net_quic.a'"
+check "link.log says which link each part was (the failed one with QUIC, the good one without)" bash -c "grep -q 'link with QUIC: FAILED' '$T/proj/build/android/link.log' && grep -q 'link with neither QUIC nor gindema: linked' '$T/proj/build/android/link.log'"
 reset_project; run "midnet compile link" FAKE_LINK_FAIL_QUIC=1 TOWER_MIDNET_REQUIRED=1
 check "the link with QUIC fails and TOWER_MIDNET_REQUIRED=1: the build stops" bash -c "test $rc -ne 0 && grep -q 'linking the QUIC library failed' '$T/out.txt'"
 reset_project; run "midnet compile link" FAKE_NEEDED_EXTRA=libc++_shared.so TOWER_MIDNET=0
@@ -218,7 +219,7 @@ check "rustc not working inside mid-engine (toolchain file names one that is mis
 
 echo "== the script itself"
 check "bash -n" bash -n scripts/build_android.sh
-check "--help lists the midnet stage and its settings" bash -c "bash scripts/build_android.sh --help | grep -q 'raylib midnet bake compile link package' && bash scripts/build_android.sh --help | grep -q TOWER_MIDNET_REQUIRED"
+check "--help lists the midnet stage and its settings" bash -c "bash scripts/build_android.sh --help | grep -q 'raylib midnet gindema bake compile link package' && bash scripts/build_android.sh --help | grep -q TOWER_MIDNET_REQUIRED"
 check "an unknown stage name is refused" bash -c "! bash scripts/build_android.sh nonsense >/dev/null 2>&1"
 if command -v shellcheck >/dev/null 2>&1; then check "shellcheck (warnings)" shellcheck -S warning scripts/build_android.sh; else echo "  skip: shellcheck not installed"; fi
 exit $fail

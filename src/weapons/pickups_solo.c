@@ -18,6 +18,7 @@ static PickupPool g_pool = { .rng = 1 };
 #define g_pickups (g_pool.p)
 
 void Pickups_Clear(void)                                                              { PickupPool_Clear(&g_pool); }
+PickupPool *Pickups_Pool(void)                                                        { return &g_pool; }
 int  Pickups_Count(void)                                                              { return PickupPool_Count(&g_pool); }
 const Pickup *Pickups_Get(int i)                                                      { return PickupPool_Get(&g_pool, i); }
 void Pickups_SpawnForFloor(const FloorMap *f, int floorNumber, unsigned owned)        { g_pool.flashlightSecs = (int)Flashlight_Config()->startSecs; PickupPool_SpawnForFloor(&g_pool, f, floorNumber, owned, false); }

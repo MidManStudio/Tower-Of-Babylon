@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/quick_use.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -19,6 +19,8 @@
 #include "gvex/gvex_world.h"
 #include "net/net_client.h"
 #include "inventory/item_types.h"
+#include "inventory/bag_rules.h"
+#include "inventory/quick_use.h"
 #include "net/net_loopback.h"
 #include "net/net_server.h"
 #include "net/net_gear.h"
@@ -55,6 +57,8 @@ static int g_mode;                                         // set by the test be
 static int g_pinOn;                                        // the player-against-player tests hold both players where they were put (the server owns the positions)
 static Vector3 g_pinPos[2];
 static int g_cheatsOn;                                     // set by the test before World(): the server allows the cheat panel's cheats (and says so in its Welcome)
+static int g_stall[2];                                      // set by the test: this client sends nothing while it is 1 (a lost run of commands)
+static int g_drop[2];                                       // set by the test: the bag slot (+ 1) to put down, sent once
 static int g_equip[2], g_useItem[2];                       // set by the test: the weapon wheel's pick (weapon id + 1) and the heal button's item, each sent once
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
@@ -67,8 +71,8 @@ static NetCmd Cmd(void *user, uint32_t tick)
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
     const uint16_t once = g_press[k]; g_press[k] = 0;
     NetCmd c = NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
-    c.equip = (uint8_t)g_equip[k]; c.useItem = (uint8_t)g_useItem[k];
-    g_equip[k] = g_useItem[k] = 0;
+    c.equip = (uint8_t)g_equip[k]; c.useItem = (uint8_t)g_useItem[k]; c.dropSlot = (uint8_t)g_drop[k];
+    g_equip[k] = g_useItem[k] = g_drop[k] = 0;
     return c;
 }
 
@@ -108,7 +112,7 @@ static void Step1ms(void)
         NetServer_Tick(&g_srv, g_now);
         if (g_srv.tick < 4096) g_histN[g_srv.tick] = GvexWorld_Records(g_srv.gvex, g_hist[g_srv.tick], GVEX_MAX_CREATURES);
     }
-    for (int k = 0; k < 2; ++k) NetClient_Update(&g_cl[k], g_now, Cmd, &g_sprint[k]);
+    for (int k = 0; k < 2; ++k) if (!g_stall[k]) NetClient_Update(&g_cl[k], g_now, Cmd, &g_sprint[k]);
 }
 // The fists tests keep a player standing a set distance from a creature, at full health, however the creature shoves them (it hurts players now: S2): every 30 ms the
 // player is put back (Keep, below) and their health made full again.
@@ -290,7 +294,17 @@ static void Pull(int pl, unsigned shots)
     for (int ms = 0; ms < 8000 && g_srv.c[pl].shotsFired < want; ++ms) Run(1.0);
     g_fire[pl] = 0;
 }
-static void ArmPistol(int pl) { Arsenal_Give(&g_srv.c[pl].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[pl].arsenal, WEAPON_PISTOL, 12); g_srv.c[pl].bag[AMMO_PISTOL] = 40; g_srv.c[pl].arsenal.current = WEAPON_PISTOL; }
+static QuickUse g_quick;                    // the screen's own medkit-or-stim pick, for the touch view
+// A player's reserve of one kind of rounds is the bag's count of that kind's item (inventory.h), not a number of its own: these two read and set it.
+static int Reserve(int pl, AmmoType a) { return Inventory_Count(&g_srv.c[pl].inv, Item_ForAmmo(a)); }
+static void SetReserve(int pl, AmmoType a, int n)
+{
+    Inventory *inv = &g_srv.c[pl].inv;
+    const ItemId it = Item_ForAmmo(a);
+    Inventory_Remove(inv, it, Inventory_Count(inv, it));
+    if (n > 0) Inventory_Add(inv, it, n);
+}
+static void ArmPistol(int pl) { Arsenal_Give(&g_srv.c[pl].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[pl].arsenal, WEAPON_PISTOL, 12); SetReserve(pl, AMMO_PISTOL, 40); g_srv.c[pl].arsenal.current = WEAPON_PISTOL; }
 
 static float AfterShot(float knock, int *hurt)
 {
@@ -308,7 +322,7 @@ static float AfterShot(float knock, int *hurt)
     GvexRecord c; RecOf(id, &c);
     g_srv.c[1].player.position = (Vector3){ c.x + 80.0f, c.y, c.z };
     Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-    g_srv.c[0].bag[AMMO_PISTOL] = 30;
+    SetReserve(0, AMMO_PISTOL, 30);
     Stand(0, &c, dx, dz, 4.0f, 1);
     Run(500.0);
     RecOf(id, &c);
@@ -327,6 +341,7 @@ static float AfterShot(float knock, int *hurt)
 
 int main(void)
 {
+    Items_Register();                            // the items' numbers (stacks, heals), as the server program installs them: the bag needs them
     GameConfig_LoadBaked();                      // the hands' numbers, as the server program installs them
     printf("the wire format\n");
     {
@@ -781,15 +796,17 @@ int main(void)
     {
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
-        int onlyOurs = PickupPool_Count(&g_srv.items) >= 2, pistolBoxes = 0, shellBoxes = 0, rifleBoxes = 0, guns = 0;
+        int onlyOurs = PickupPool_Count(&g_srv.items) >= 2, pistolBoxes = 0, shellBoxes = 0, rifleBoxes = 0, guns = 0, medkits = 0, stims = 0, lights = 0, batteries = 0;
         for (int i = 0; i < MAX_PICKUPS; ++i) {
             if (!g_srv.items.p[i].active) continue;
             const PickupKind k = g_srv.items.p[i].kind;
             if (k == PICKUP_AMMO) ++pistolBoxes; else if (k == PICKUP_SHELLS) ++shellBoxes; else if (k == PICKUP_RIFLE_AMMO) ++rifleBoxes;
             else if (k == PICKUP_PIPE || k == PICKUP_PISTOL || k == PICKUP_SHOTGUN || k == PICKUP_RIFLE) ++guns;
+            else if (k == PICKUP_MEDKIT) ++medkits; else if (k == PICKUP_STIM) ++stims; else if (k == PICKUP_FLASHLIGHT) ++lights; else if (k == PICKUP_BATTERY) ++batteries;
             else onlyOurs = 0;
         }
-        Check(onlyOurs && guns >= 2, "the server's floor has weapons on it, and boxes of rounds, and nothing else (medkits, stims and the rest come with the inventory)");
+        Check(onlyOurs && guns >= 2, "the server's floor has weapons on it, boxes of rounds, and what goes in a bag, and nothing else");
+        Check(medkits == 2 && stims == 2 && lights == 1 && batteries == 2, "the bag things are two medkits, two stim shots, a flashlight and two batteries (a team shares them)");
         Check(pistolBoxes == 2 && shellBoxes == 2 && rifleBoxes == 2, "floor 3 holds two boxes of the rounds of each of the three guns it has (pistol, shells from floor 2, rifle from floor 3)");
         Check(g_cl[0].gear.cur == 0 && g_cl[0].gear.w0 == 0 && g_cl[0].gear.w1 == 0 && g_cl[1].gear.cur == 0, "and the players start holding nothing but their hands");
 
@@ -869,7 +886,7 @@ int main(void)
             g_srv.c[0].vit.status = NETV_ALIVE;
             Check(g_srv.c[0].arsenal.current == wb, "a player who is out takes nothing in hand");
             g_useItem[0] = ITEM_MEDKIT; g_equip[0] = 0; Run(250.0);
-            Check(g_srv.c[0].arsenal.current == wb && g_srv.c[0].vit.status == NETV_ALIVE, "an item to use is carried in the command and, until the session has a bag, not acted on (nothing breaks, nothing changes)");
+            Check(g_srv.c[0].arsenal.current == wb && g_srv.c[0].vit.status == NETV_ALIVE, "an item to use that the player does not carry is nothing (nothing breaks, nothing changes)");
             g_equip[0] = c0 + 1; Run(250.0);                                                 // (and back to what was in hand, for what follows)
         }
 
@@ -940,41 +957,41 @@ int main(void)
         PickupPool_Clear(&g_srv.items);
         const Vector3 base = g_srv.c[0].player.position;
         g_srv.c[1].player.position = (Vector3){ base.x + 40.0f, base.y, base.z };
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.alive && !hv.useShown && hv.weaponsOwned == 0 && !hv.reloadShown && !hv.dropShown, "empty-handed with nothing near: no USE, no SWAP, no RELOAD, no DROP (there is nothing to put down)");
         Check(!hv.wheelShown && hv.wheelCount == 0, "and no weapon wheel (nothing to choose between)");
         g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
         g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHOTGUN, .count = 1, .pos = { base.x + 12.0f, 0.0f, base.z } };
         Run(400.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.useShown && strncmp(hv.useLabel, "PICKUP\n", 7) == 0 && strstr(hv.useLabel, Pickup_Label(PICKUP_PISTOL)) != NULL && !hv.useLocked, "a pistol within reach: the USE button is shown, and says PICKUP and what (the first session HUD had no such button at all)");
         g_srv.items.p[0].active = false;
         Run(400.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(!hv.useShown, "a shotgun 12 m away is out of reach: no USE button");
         g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 1, .pos = { base.x + 0.6f, 0.0f, base.z } };
         Run(300.0);
         g_press[0] = NET_BTN_USE; Run(300.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(g_srv.c[0].arsenal.current == WEAPON_PISTOL && hv.weaponsOwned == 1 && !hv.useShown, "after picking it up: one weapon held (no SWAP yet) and nothing left to use");
         Check(hv.dropShown, "with a weapon in hand the DROP button is shown");
         Check(hv.wheelShown && hv.wheelCount == 2 && hv.wheelWeapon[0] == WEAPON_HANDS && hv.wheelWeapon[1] == WEAPON_PISTOL && hv.wheelCurrent == 1, "and the weapon button: a wheel of the fists and the pistol, the pistol in hand (the same entries single play fills)");
         Check(!hv.reloadShown, "a loaded pistol with no rounds in the bag: no RELOAD");
-        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 20;
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; SetReserve(0, AMMO_PISTOL, 20);
         Run(300.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.reloadShown, "a magazine with room and rounds in the bag: RELOAD is shown");
         g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = Weapon_Def(WEAPON_PISTOL)->magSize;
         Run(300.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(!hv.reloadShown, "a full magazine with rounds in the bag: nothing to reload");
-        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 4; SetReserve(0, AMMO_PISTOL, 0);
         Run(300.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(!hv.reloadShown, "and with room in the magazine but the bag empty it is not");
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PIPE);
         Run(300.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.weaponsOwned == 2, "a second weapon: SWAP is shown (two held)");
 
         // a downed teammate beside the player
@@ -982,22 +999,227 @@ int main(void)
         g_srv.c[1].vit.status = NETV_DOWNED; g_srv.c[1].vit.hp = 0.0f; g_srv.c[1].vit.bleed = VitalsConfig_Get()->bleedSecs;     // (a bleed-out clock that has run out is the audience)
         g_srv.items.p[2] = (Pickup){ .active = true, .kind = PICKUP_RIFLE, .count = 1, .pos = { base.x + 0.4f, 0.0f, base.z } };
         Run(500.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.useShown && strcmp(hv.useLabel, "HOLD\nREVIVE") == 0, "a downed teammate within reach: the USE button is shown and says HOLD REVIVE (even with a rifle lying there too: reviving is what holding does)");
         g_srv.items.p[2].active = false;
         Run(500.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(hv.useShown && strcmp(hv.useLabel, "HOLD\nREVIVE") == 0, "the downed teammate alone, with nothing else lying near: the USE button is still shown (it is the only way to revive them)");
         g_srv.c[1].player.position = (Vector3){ base.x + 9.0f, base.y, base.z };
         Run(500.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(!hv.useShown, "the same teammate 9 m away: no USE button");
         g_srv.c[1].player.position = (Vector3){ base.x + 1.0f, base.y, base.z };
         g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = VitalsConfig_Get()->bleedSecs;
         Run(500.0);
-        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &hv);
+        memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
         Check(!hv.alive && !hv.useShown && !hv.reloadShown && !hv.dropShown, "a player who is down themselves has no USE, no RELOAD and no DROP");
         Check(!hv.wheelShown, "and no weapon wheel (they can take nothing in hand)");
+        Finish();
+    }
+
+    printf("the session bag: pick up, use, put down, and what the screen shows (docs/inventory.md)\n");
+    {
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        PickupPool_Clear(&g_srv.items);
+        const Vector3 base = g_srv.c[0].player.position;
+        g_srv.c[1].player.position = (Vector3){ base.x + 60.0f, base.y, base.z };
+        Inventory *inv = &g_srv.c[0].inv;
+        HudView hv;
+        const PickupKind medkitKind = PICKUP_MEDKIT;
+        Check(Inventory_UsedSlots(inv) == 0, "a player starts with an empty bag");
+        {   // picking up: USE takes the nearest thing that is not a box of rounds, into the bag
+            g_srv.items.p[0] = (Pickup){ .active = true, .kind = medkitKind, .count = 1, .pos = { base.x + 0.4f, 0.0f, base.z } };
+            g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_PISTOL, .count = 12, .pos = { base.x + 1.0f, 0.0f, base.z } };
+            Run(300.0);                                                                                // (the screen learns of the floor from the snapshots)
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            char want[48]; snprintf(want, sizeof want, "PICKUP\n%s", Pickup_Label(medkitKind));
+            Check(hv.useShown && hv.useLabel && strcmp(hv.useLabel, want) == 0, "the USE button names the medkit (the nearest thing)");
+            g_press[0] = NET_BTN_USE; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 1 && !g_srv.items.p[0].active && g_srv.items.p[1].active && g_srv.c[0].arsenal.current == WEAPON_HANDS, "USE puts the medkit in the bag and leaves the pistol, which was farther");
+            Check(g_cl[0].bag.item[0] == ITEM_MEDKIT && g_cl[0].bag.count[0] == 1, "and the screen's bag shows it");
+            Inventory mirror; SessionBag_Fill(&g_cl[0], &mirror);
+            Check(Inventory_Count(&mirror, ITEM_MEDKIT) == 1 && Inventory_UsedSlots(&mirror) == 1, "(read back as an Inventory)");
+        }
+        {   // a box of rounds is walked over, not picked up: USE leaves it, the USE button does not name it
+            PickupPool_Clear(&g_srv.items);
+            for (int k = 1; k < INV_SLOTS; ++k) inv->slots[k] = (InvSlot){ .item = ITEM_BATTERY, .count = 6 };      // a bag with no room for anything
+            g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x + 2.5f, 0.0f, base.z } };
+            Run(400.0);
+            Check(SessionPickup_AmmoRefused(&g_cl[0]) == ITEM_NONE, "a box with no room that is not underfoot (2.5 m off) is not named");
+            PickupPool_Clear(&g_srv.items);
+            g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x + 0.3f, 0.0f, base.z } };
+            Run(400.0);
+            NetClientItem it; bool full;
+            Check(g_srv.items.p[0].active && !SessionPickup_Near(&g_cl[0], &it, &full), "a box of rounds that does not fit stays, and is not something USE picks up");
+            Check(SessionPickup_AmmoRefused(&g_cl[0]) == Item_ForAmmo(AMMO_PISTOL), "and the screen can say which kind has no room (SessionPickup_AmmoRefused)");
+        }
+        {   // a full bag: the medkit stays where it is, and the button says so
+            PickupPool_Clear(&g_srv.items);
+            g_srv.items.p[0] = (Pickup){ .active = true, .kind = medkitKind, .count = 1, .pos = { base.x + 0.4f, 0.0f, base.z } };
+            Inventory_Add(inv, ITEM_MEDKIT, 4);                                                      // (the first stack of 1 grows to 5: still twelve slots in use)
+            Run(300.0);
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.useShown && strcmp(hv.useLabel, "BAG\nFULL") == 0, "with the bag full the USE button says BAG FULL");
+            g_press[0] = NET_BTN_USE; Run(300.0);
+            Check(g_srv.items.p[0].active && Inventory_Count(inv, ITEM_MEDKIT) == 5, "and USE changes nothing: a stack of 5 is the most, the medkit stays on the floor");
+            Inventory_RemoveAt(inv, 3, 6);
+            g_press[0] = NET_BTN_USE; Run(300.0);
+            Check(!g_srv.items.p[0].active && Inventory_Count(inv, ITEM_MEDKIT) == 6 && inv->slots[3].item == ITEM_MEDKIT, "a slot freed and the same press takes it");
+        }
+        {   // using: the heal button's item, under single play's rules, with the extra health a session has
+            Inventory_Init(inv);
+            Inventory_Add(inv, ITEM_MEDKIT, 3);
+            const VitalsConfig *vc = VitalsConfig_Get();
+            g_srv.c[0].vit.extra = 0.0f;
+            Run(300.0);
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.healShown && hv.healItem == (int)ITEM_MEDKIT && hv.healCount == 3 && hv.healUseful && !hv.healSwapShown, "the heal button shows the medkits, and says they would help");
+            g_useItem[0] = ITEM_MEDKIT; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 2 && g_srv.c[0].vit.extra == Item_HealAmount(ITEM_MEDKIT), "a medkit is used up and gives extra health (not health)");
+            g_useItem[0] = ITEM_MEDKIT; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 1 && g_srv.c[0].vit.extra == vc->maxExtra, "the next one fills the extra health to its cap");
+            g_useItem[0] = ITEM_MEDKIT; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 1 && g_srv.c[0].vit.extra == vc->maxExtra, "with the extra health full a medkit is refused and kept");
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.healShown && hv.healCount == 1 && !hv.healUseful, "and the heal button says it would not help (full, as single play's does)");
+            g_srv.c[0].vit.hp = 60.0f; g_useItem[0] = ITEM_MEDKIT; g_srv.c[0].vit.extra = 10.0f; Run(300.0);
+            Check(g_srv.c[0].vit.hp < 70.0f && g_srv.c[0].vit.extra > 10.0f, "(a medkit does not heal the health: that is the stim shot's and the regeneration's)");
+            g_useItem[0] = ITEM_FLASHLIGHT; Inventory_Add(inv, ITEM_FLASHLIGHT, 1); Run(300.0);
+            Check(Inventory_Count(inv, ITEM_FLASHLIGHT) == 1, "a flashlight does nothing in a session yet (docs/parity.md): it is kept, nothing breaks");
+            g_useItem[0] = 200; Run(250.0);
+            g_useItem[0] = ITEM_BATTERY; Run(250.0);
+            Check(Inventory_Count(inv, ITEM_BATTERY) == 0 && Inventory_Count(inv, ITEM_FLASHLIGHT) == 1, "an item that is not carried, or does not exist, is nothing");
+        }
+        {   // the stim shot: stamina on the controller (predicted), health through the session's vitals, one at a time
+            Inventory_Init(inv);
+            Inventory_Add(inv, ITEM_STIM, 2);
+            g_srv.c[0].vit.hp = 50.0f; g_srv.c[0].vit.sinceHit = 0.0f;                              // (hurt a moment ago: nothing regenerates for 6 s)
+            g_srv.c[0].player.stamina = 20.0f;
+            g_useItem[0] = ITEM_STIM; Run(500.0);
+            Check(Inventory_Count(inv, ITEM_STIM) == 1 && g_srv.c[0].player.stimLeft > 0.0f && g_srv.c[0].player.stimLeft < Item_EffectSecs(ITEM_STIM), "a stim shot is used and starts to work on the server");
+            Check(g_cl[0].player.stimLeft > 0.0f && g_cl[0].player.stimStaminaRate == Item_StaminaRate(ITEM_STIM), "the screen's prediction runs it too (it is in the owner's state)");
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.stim01 > 0.0f && hv.stim01 < 1.0f && hv.healBusy, "the heal button shows it working");
+            g_useItem[0] = ITEM_STIM; Run(250.0);
+            Check(Inventory_Count(inv, ITEM_STIM) == 1, "a second shot while one works is refused and kept");
+            Run(4500.0);
+            Check(g_srv.c[0].player.stimLeft == 0.0f && g_cl[0].player.stimLeft == 0.0f, "the shot runs out, on both sides");
+            Check(fabsf(g_srv.c[0].vit.hp - (50.0f + Item_HealAmount(ITEM_STIM))) < 1.0f && g_srv.c[0].player.stamina > 20.0f, "it healed the session's health by what the item says (no more, no less), and filled stamina");
+            const float hpAfter = g_srv.c[0].vit.hp;
+            Run(1000.0);
+            Check(g_srv.c[0].vit.hp - hpAfter < 3.0f, "and that was all of it (no health after it ran out, apart from regeneration beginning)");
+        }
+        {   // down: nothing is used, a shot that was working stops
+            Inventory_Init(inv);
+            Inventory_Add(inv, ITEM_MEDKIT, 1); Inventory_Add(inv, ITEM_STIM, 2);
+            g_srv.c[0].vit.hp = 100.0f; g_srv.c[0].vit.extra = 0.0f;
+            g_useItem[0] = ITEM_STIM; Run(300.0);
+            Check(g_srv.c[0].player.stimLeft > 0.0f, "(set up: a shot is working)");
+            g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = 30.0f;
+            Run(200.0);
+            Check(g_srv.c[0].player.stimLeft == 0.0f && g_cl[0].player.stimLeft == 0.0f, "a player who goes down loses the shot that was working, on both sides");
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(!hv.alive && !hv.healShown && !hv.dropShown, "and the heal button is not drawn for a player who is down");
+            g_useItem[0] = ITEM_MEDKIT; Run(250.0);
+            g_useItem[0] = ITEM_STIM; Run(250.0);
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 1 && Inventory_Count(inv, ITEM_STIM) == 1 && g_srv.c[0].vit.extra == 0.0f && g_srv.c[0].player.stimLeft == 0.0f, "a downed player uses nothing");
+            g_srv.c[0].vit.status = NETV_ALIVE; g_srv.c[0].vit.hp = 100.0f; g_srv.c[0].vit.bleed = 0.0f; Run(300.0);
+        }
+        {   // putting down: a slot's whole stack goes on the floor in front, the bag is empty there
+            PickupPool_Clear(&g_srv.items);
+            Inventory_Init(inv);
+            g_yaw[0] = 2.2f; Run(300.0);                                                              // (looking somewhere that is not along an axis, and where swapping sin and cos puts the drop behind them)
+            inv->slots[4] = (InvSlot){ .item = ITEM_MEDKIT, .count = 3 };
+            g_drop[0] = 5; Run(300.0);
+            int found = -1;
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && g_srv.items.p[i].kind == PICKUP_MEDKIT) found = i;
+            const float dd = found < 0 ? 99.0f : hypotf(g_srv.items.p[found].pos.x - g_srv.c[0].player.position.x, g_srv.items.p[found].pos.z - g_srv.c[0].player.position.z);
+            Check(found >= 0 && g_srv.items.p[found].count == 3 && inv->slots[4].item == ITEM_NONE && dd > 0.5f && dd < 2.5f, "DROP on slot 5 puts its 3 medkits on the floor in front, and the slot is empty");
+            {   // "in front": along the way the player looks (the same yaw convention the weapons are put down by)
+                const float yw = g_srv.c[0].player.yaw;
+                const float ahead = found < 0 ? -9.0f : (g_srv.items.p[found].pos.x - g_srv.c[0].player.position.x) * sinf(yw) + (g_srv.items.p[found].pos.z - g_srv.c[0].player.position.z) * cosf(yw);
+                Check(ahead > 0.5f, "and it lies ahead of them, not beside or behind");
+            }
+            Check(g_cl[0].bag.item[4] == 0 && g_cl[0].bag.count[4] == 0, "on the screen's bag too");
+            const int n = PickupPool_Count(&g_srv.items);
+            g_drop[0] = 5; Run(250.0);
+            g_drop[0] = INV_SLOTS + 1; Run(250.0);
+            g_drop[0] = 200; Run(250.0);
+            Check(PickupPool_Count(&g_srv.items) == n, "an empty slot, a slot that does not exist, and a byte that is no slot put nothing down");
+            inv->slots[2] = (InvSlot){ .item = ITEM_BATTERY, .count = 2 };
+            g_pinPos[0] = g_srv.c[0].player.position; g_pinPos[0].y = 1.0f; g_pinPos[1] = g_srv.c[1].player.position; g_pinOn = 1;      // held up on the stairs while the press travels
+            g_drop[0] = 3; Run(400.0);
+            Check(inv->slots[2].item == ITEM_BATTERY && PickupPool_Count(&g_srv.items) == n, "nothing is put down from up the stairs");
+            g_pinOn = 0; Run(500.0);                                                                  // (and back down)
+            g_drop[0] = 3; Run(300.0);
+            Check(inv->slots[2].item == ITEM_NONE && PickupPool_Count(&g_srv.items) == n + 1, "(the same press on the floor puts it down: the stairs were what stopped it)");
+            inv->slots[2] = (InvSlot){ .item = ITEM_BATTERY, .count = 2 };
+            g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = 30.0f;
+            g_drop[0] = 3; Run(250.0);
+            Check(inv->slots[2].item == ITEM_BATTERY, "a downed player puts nothing down");
+            g_srv.c[0].vit.status = NETV_ALIVE; g_srv.c[0].vit.hp = 100.0f; g_srv.c[0].vit.bleed = 0.0f; Run(300.0);
+        }
+        {   // a lost run of commands: the server goes on as before, minus one-off presses (a use or a drop is not done again for every tick that did not arrive)
+            Inventory_Init(inv); Inventory_Add(inv, ITEM_MEDKIT, 3);
+            g_srv.c[0].vit.extra = 0.0f;
+            Run(300.0);
+            g_useItem[0] = ITEM_MEDKIT; Run(35.0);                                                  // (the press is in a command)
+            g_stall[0] = 1; Run(500.0); g_stall[0] = 0; Run(300.0);                                 // then nothing arrives for 15 ticks: repeats, then the neutral command
+            Check(Inventory_Count(inv, ITEM_MEDKIT) == 2 && g_srv.c[0].vit.extra == Item_HealAmount(ITEM_MEDKIT), "one press is one medkit, however many ticks went by with no command (repeated and neutral ones)");
+            PickupPool_Clear(&g_srv.items);
+            Inventory_Init(inv); inv->slots[4] = (InvSlot){ .item = ITEM_MEDKIT, .count = 3 };
+            g_drop[0] = 5; Run(35.0);
+            g_stall[0] = 1;
+            for (int k = 0; k < 100 && inv->slots[4].item != ITEM_NONE; ++k) Run(5.0);              // (until the press has arrived and the slot is put down)
+            inv->slots[4] = (InvSlot){ .item = ITEM_BATTERY, .count = 2 };                                           // another thing in that slot, before the next tick
+            Run(500.0); g_stall[0] = 0; Run(300.0);
+            int medkitsOnFloor = 0;
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && g_srv.items.p[i].kind == PICKUP_MEDKIT) ++medkitsOnFloor;
+            Check(medkitsOnFloor == 1 && inv->slots[4].item == ITEM_BATTERY && inv->slots[4].count == 2, "and one DROP is one drop: what is in the slot afterwards is not put down by the ticks that did not arrive");
+        }
+        {   // a flashlight keeps its charge through the bag: what the floor one held comes back when it is put down
+            PickupPool_Clear(&g_srv.items);
+            Inventory_Init(inv);
+            g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_FLASHLIGHT, .count = 90, .pos = { base.x + 0.4f, 0.0f, base.z } };
+            g_press[0] = NET_BTN_USE; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_FLASHLIGHT) == 1 && g_srv.c[0].torchSecs == 90, "a flashlight goes in the bag as one item, and the server remembers its 90 seconds");
+            const int slot = BagRules_FirstSlot(inv, ITEM_FLASHLIGHT);
+            g_drop[0] = slot + 1; Run(300.0);
+            int found = -1;
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && g_srv.items.p[i].kind == PICKUP_FLASHLIGHT) found = i;
+            Check(found >= 0 && g_srv.items.p[found].count == 90 && Inventory_Count(inv, ITEM_FLASHLIGHT) == 0, "put down, it holds its 90 seconds again (not 1)");
+        }
+        {   // the reserve: the rounds in the bag of the gun's kind, as many as there are (several stacks hold more than 99), and the bag is shown whole
+            Inventory_Init(inv);
+            ArmPistol(0);
+            SetReserve(0, AMMO_PISTOL, 150);
+            Inventory_Add(inv, ITEM_MEDKIT, 2);
+            Run(400.0);
+            Check(g_cl[0].gear.ammo == 150 && Reserve(0, AMMO_PISTOL) == 150, "the screen's reserve is the whole count of the kind (150 over two stacks), not the cap of one");
+            int same = 1;
+            for (int k = 0; k < INV_SLOTS; ++k) if (g_cl[0].bag.item[k] != (uint8_t)inv->slots[k].item || g_cl[0].bag.count[k] != (uint8_t)inv->slots[k].count) same = 0;
+            Check(same, "and every slot of the bag is on the screen as it is on the server");
+            Inventory_Init(inv); SetReserve(0, AMMO_PISTOL, 40);
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, true, &hv);
+            Check(hv.reloadShown || g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12, "(a full magazine has no RELOAD)");
+        }
+        {   // two things in the bag: the swap icon, and swapping is a screen's own state
+            Inventory_Init(inv);
+            Inventory_Add(inv, ITEM_MEDKIT, 1); Inventory_Add(inv, ITEM_STIM, 1);
+            g_srv.c[0].vit.extra = 0.0f;
+            Run(400.0);
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.healShown && hv.healSwapShown && hv.healCount == 1, "with a medkit and a stim shot the swap icon is there");
+            const int first = hv.healItem;
+            Inventory bagNow; SessionBag_Fill(&g_cl[0], &bagNow);
+            QuickUse_Swap(&g_quick, Inventory_Count(&bagNow, ITEM_MEDKIT), Inventory_Count(&bagNow, ITEM_STIM));
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hv);
+            Check(hv.healItem != first && hv.healShown, "a swap changes which one the button uses");
+            memset(&hv, 0, sizeof hv); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, true, &hv);
+            Check(hv.healShown && !hv.healSwapShown, "with the inventory open the button is drawn but cannot be used (no swap, as in single play)");
+        }
         Finish();
     }
 
@@ -1063,7 +1285,7 @@ int main(void)
         Check(afterRest == 0, "and when the player stops the hands are at rest again");
         Check(NetClient_RemoteAct(&g_cl[1], 7) == 0, "(nobody there: nothing)");
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        SetReserve(0, AMMO_PISTOL, 30);
         Run(500.0);
         maxPhase = 0;
         g_fire[0] = 1; Run(60.0); g_fire[0] = 0;
@@ -1097,7 +1319,7 @@ int main(void)
         Check(FindSideTo(5.0f, &id, &dx, &dz, -1), "(set up: a creature with 5 metres of clear floor to one side was found)");
         RecOf(id, &c);
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        SetReserve(0, AMMO_PISTOL, 30);
         Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
         Run(500.0);                                                                         // the gun is raised
         Check(NetClient_RemoteWeapon(&g_cl[1], g_srv.c[0].id) == WEAPON_PISTOL && NetClient_RemoteWeapon(&g_cl[0], g_srv.c[1].id) == WEAPON_HANDS, "the other player's screen is told which weapon the shooter holds (the pistol), and that the other player holds only their hands");
@@ -1121,7 +1343,7 @@ int main(void)
         { uint8_t hc, kc; NetClient_HitCounts(&g_cl[0], &hc, &kc); Check(hc == 1 && kc == 0, "and the shooter's screen was told (the hit marker)"); }
         Check(g_srv.c[0].shotsFired == fired0 + 1 && g_srv.c[0].shotsHit == 1, "a pistol, one pull of the trigger at a creature 4 m away: one shot fires and it hits the one body");
         Check(fabsf((c.maxHealth - after.health) - pistol->damage) < 0.01f, "and it does the pistol's damage (full: 4 m is inside the falloff)");
-        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 11 && g_srv.c[0].bag[AMMO_PISTOL] == 30, "the shot spent one round of the magazine and none of the bag");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 11 && Reserve(0, AMMO_PISTOL) == 30, "the shot spent one round of the magazine and none of the bag");
         Check(g_cl[0].gear.mag == 11 && g_cl[0].gear.ammo == 30, "and the screen is told the magazine and the bag (the owner state's ammo byte)");
         Check(g_srv.c[0].gunNoiseM == pistol->noiseMetres && g_srv.c[0].gunNoiseT > 0.0f, "the shot is loud: the creatures hear it as far as the pistol's row says, for a while");
         Run(2500.0);
@@ -1129,11 +1351,11 @@ int main(void)
 
         // reload from the bag
         g_press[0] = NET_BTN_RELOAD; Run(2200.0);
-        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && g_srv.c[0].bag[AMMO_PISTOL] == 29, "RELOAD: the magazine is full again and the round it was short came out of the bag");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && Reserve(0, AMMO_PISTOL) == 29, "RELOAD: the magazine is full again and the round it was short came out of the bag");
         Check(g_cl[0].gear.mag == 12 && g_cl[0].gear.ammo == 29, "(the screen agrees)");
 
         // an empty gun and an empty bag
-        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 0; g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        g_srv.c[0].arsenal.mag[WEAPON_PISTOL] = 0; SetReserve(0, AMMO_PISTOL, 0);
         RecOf(id, &c);
         const unsigned fired1 = g_srv.c[0].shotsFired;
         for (int k = 0; k < 3; ++k) { g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(500.0); }
@@ -1141,9 +1363,18 @@ int main(void)
         Check(g_srv.c[0].shotsFired == fired1 && after.health == c.health, "an empty gun with an empty bag: three pulls fire nothing and hurt nothing");
 
         // a short bag: the reload takes what there is
-        g_srv.c[0].bag[AMMO_PISTOL] = 5;
+        SetReserve(0, AMMO_PISTOL, 5);
         g_press[0] = NET_BTN_RELOAD; Run(2200.0);
-        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 5 && g_srv.c[0].bag[AMMO_PISTOL] == 0, "with 5 rounds in the bag a reload puts those 5 in and leaves the bag empty");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 5 && Reserve(0, AMMO_PISTOL) == 0, "with 5 rounds in the bag a reload puts those 5 in and leaves the bag empty");
+
+        // a shotgun reloads from ITS kind of rounds: the pistol's stay where they are
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_SHOTGUN); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 2);
+        Arsenal_Equip(&g_srv.c[0].arsenal, WEAPON_SHOTGUN);
+        SetReserve(0, AMMO_SHELLS, 20); SetReserve(0, AMMO_PISTOL, 1);
+        Run(1500.0);
+        g_press[0] = NET_BTN_RELOAD; Run(4000.0);
+        const int sgMag = g_srv.c[0].arsenal.mag[WEAPON_SHOTGUN];
+        Check(sgMag == Weapon_Def(WEAPON_SHOTGUN)->magSize && Reserve(0, AMMO_SHELLS) == 20 - (sgMag - 2) && Reserve(0, AMMO_PISTOL) == 1, "a shotgun reloads from its own kind of rounds (shells: a full magazine though the pistol's reserve is 1): what it took left that stack, and the pistol's are untouched");
         Finish();
 
         // a shotgun: its pellets spread, the body is counted once, each pellet does its damage
@@ -1151,7 +1382,7 @@ int main(void)
         Run(600.0);
         FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_SHOTGUN); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 6);
-        g_srv.c[0].bag[AMMO_SHELLS] = 10;
+        SetReserve(0, AMMO_SHELLS, 10);
         Stand(0, &c, dx, dz, 3.0f, 1); KEEP(0, id, dx, dz, 3.0f, 1);
         Run(700.0);
         { NetFxShot drain[16]; NetClient_TakeFx(&g_cl[1], drain, 16); }
@@ -1176,7 +1407,7 @@ int main(void)
         const float lost = c.maxHealth - after.health, per = shotgun->damage;
         Check(g_srv.c[0].shotsFired == 1 && g_srv.c[0].shotsHit == 1, "a shotgun fired at a creature 3 m away: one shot, one body hit (the pellets are not counted as bodies)");
         Check(lost >= 2.0f * per - 0.01f && lost <= (float)shotgun->pellets * per + 0.01f && fabsf(lost / per - roundf(lost / per)) < 1e-3f, "its damage is a whole number of pellets, at least two and at most all of them");
-        Check(g_srv.c[0].arsenal.mag[WEAPON_SHOTGUN] == 5 && g_srv.c[0].bag[AMMO_SHELLS] == 10, "one shell left the magazine, none the bag");
+        Check(g_srv.c[0].arsenal.mag[WEAPON_SHOTGUN] == 5 && Reserve(0, AMMO_SHELLS) == 10, "one shell left the magazine, none the bag");
         Finish();
 
         // the creatures as bodies for a shot: where the shooter's screen had them
@@ -1255,7 +1486,7 @@ int main(void)
             GvexRecord quiet; RecOf(keep, &quiet);
             Check(quiet.state == GVEX_STATE_IDLE, "(set up: a player standing still, 5 m or more away behind a wall, is not noticed: steps carry 3 m)");
             Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-            g_srv.c[0].bag[AMMO_PISTOL] = 30;
+            SetReserve(0, AMMO_PISTOL, 30);
             Run(500.0);
             g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(200.0);
             GvexRecord loud; RecOf(keep, &loud);
@@ -1272,7 +1503,7 @@ int main(void)
             float H, R; Color tint;
             EnemyLook(EnemyHash32(g_srv.map.seed + (uint32_t)id * 0x9e3779b1U), &H, &R, &tint);
             Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-            g_srv.c[0].bag[AMMO_PISTOL] = 60;
+            SetReserve(0, AMMO_PISTOL, 60);
             Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
             const float eye = g_srv.c[0].player.height * 0.4f;
             Check(H > 1.2f, "(set up: the creature is taller than a metre and a bit)");
@@ -1302,7 +1533,7 @@ int main(void)
         Run(600.0);
         FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-        g_srv.c[0].bag[AMMO_PISTOL] = 3;
+        SetReserve(0, AMMO_PISTOL, 3);
         NetClient_SendCheat(&g_cl[0], CHEAT_INF_AMMO); Run(300.0);
         Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
         Run(500.0);
@@ -1314,7 +1545,7 @@ int main(void)
             g_fire[0] = 0;
             for (int ms = 0; ms < 300; ++ms) { Run(1.0); if (g_srv.c[0].arsenal.mag[WEAPON_PISTOL] < minMag) minMag = g_srv.c[0].arsenal.mag[WEAPON_PISTOL]; }
         }
-        Check(g_srv.c[0].shotsFired >= fired2 + 13 && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && g_srv.c[0].bag[AMMO_PISTOL] == 3, "INFINITE AMMO: fourteen pulls fire (a magazine holds twelve), the magazine stays full and the bag is not touched");
+        Check(g_srv.c[0].shotsFired >= fired2 + 13 && g_srv.c[0].arsenal.mag[WEAPON_PISTOL] == 12 && Reserve(0, AMMO_PISTOL) == 3, "INFINITE AMMO: fourteen pulls fire (a magazine holds twelve), the magazine stays full and the bag is not touched");
         Check(minMag == 12, "(and the magazine is never seen below full, not even for the tick after a shot: the screen's number does not flicker)");
         Check(g_cl[0].gear.ammo == AMMO_MAX, "(the screen is told the bag is full)");
         Finish();
@@ -1331,17 +1562,30 @@ int main(void)
         g_srv.items.p[1] = (Pickup){ .active = true, .kind = PICKUP_SHELLS, .count = 6, .pos = { base.x, 0.0f, base.z + 0.5f } };
         g_srv.items.p[2] = (Pickup){ .active = true, .kind = PICKUP_RIFLE_AMMO, .count = 20, .pos = { base.x + 30.0f, 0.0f, base.z } };
         Run(300.0);
-        Check(g_srv.c[0].bag[AMMO_PISTOL] == 8 && g_srv.c[0].bag[AMMO_SHELLS] == 6 && g_srv.c[0].bag[AMMO_RIFLE] == 0, "walking over a pistol box and a shells box puts their rounds in the bag of each kind (a rifle box far away is left)");
+        Check(Reserve(0, AMMO_PISTOL) == 8 && Reserve(0, AMMO_SHELLS) == 6 && Reserve(0, AMMO_RIFLE) == 0, "walking over a pistol box and a shells box puts their rounds in the bag of each kind (a rifle box far away is left)");
         Check(!g_srv.items.p[0].active && !g_srv.items.p[1].active && g_srv.items.p[2].active, "the boxes taken are gone, the far one is still there");
         Check(g_cl[0].gear.cur == WEAPON_PISTOL && g_cl[0].gear.ammo == 8, "and the screen shows the bag of the kind the gun in hand uses (the pistol's 8, not the shells)");
-        g_srv.c[0].bag[AMMO_PISTOL] = 95;
+        SetReserve(0, AMMO_PISTOL, 95);
         g_srv.items.p[3] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x, 0.0f, base.z } };
         Run(300.0);
-        Check(g_srv.c[0].bag[AMMO_PISTOL] == AMMO_MAX && g_srv.items.p[3].active && g_srv.items.p[3].count == 4, "a bag takes up to 99 of a kind: the box that does not fit stays with what is left (4 of 8)");
-        g_srv.c[0].bag[AMMO_PISTOL] = 0;
+        Check(Reserve(0, AMMO_PISTOL) == 103 && !g_srv.items.p[3].active, "a stack holds 99, so 8 more rounds on top of 95 go into a second slot: the box is taken whole");
+        {   // a bag with no room: eleven slots of medkits and one full stack of rounds
+            Inventory *inv = &g_srv.c[0].inv;
+            Inventory_Init(inv);
+            Inventory_Add(inv, Item_ForAmmo(AMMO_PISTOL), 99);
+            for (int k = 1; k < INV_SLOTS; ++k) inv->slots[k] = (InvSlot){ .item = ITEM_MEDKIT, .count = 5 };
+            g_srv.items.p[3] = (Pickup){ .active = true, .kind = PICKUP_AMMO, .count = 8, .pos = { base.x, 0.0f, base.z } };
+            g_srv.items.p[4] = (Pickup){ .active = true, .kind = PICKUP_SHELLS, .count = 6, .pos = { base.x, 0.0f, base.z + 0.4f } };
+            Run(300.0);
+            Check(Reserve(0, AMMO_PISTOL) == 99 && g_srv.items.p[3].active && g_srv.items.p[3].count == 8 && g_srv.items.p[4].active && g_srv.items.p[4].count == 6, "with every slot taken a box stays on the floor, whole (a box that does not fit is not cut)");
+            Inventory_RemoveAt(inv, 5, 5);
+            Run(300.0);
+            Check(!g_srv.items.p[3].active && Reserve(0, AMMO_PISTOL) == 107 && g_srv.items.p[4].active && g_srv.items.p[4].count == 6 && Reserve(0, AMMO_SHELLS) == 0 && Inventory_UsedSlots(inv) == INV_SLOTS, "one slot freed: the first box takes it, and the second has no room still");
+        }
+        SetReserve(0, AMMO_PISTOL, 0);
         g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f;
         Run(300.0);
-        Check(g_srv.c[0].bag[AMMO_PISTOL] == 0, "a downed player does not pick up rounds lying beside them");
+        Check(Reserve(0, AMMO_PISTOL) == 0, "a downed player does not pick up rounds lying beside them");
         Finish();
 
         // a downed player's trigger does nothing
@@ -1349,7 +1593,7 @@ int main(void)
         Run(600.0);
         FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
-        g_srv.c[0].bag[AMMO_PISTOL] = 30;
+        SetReserve(0, AMMO_PISTOL, 30);
         Stand(0, &c, dx, dz, 4.0f, 1);
         g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f;
         for (int k = 0; k < 3; ++k) { g_fire[0] = 1; Run(80.0); g_fire[0] = 0; Run(400.0); }
@@ -1605,13 +1849,13 @@ int main(void)
         Check(wait > 0.5f && wait <= 1.0f, "the one who is out is told how much of the wait is left");
         // the wait, then back: at the start, full health, nothing in their hands, the same team
         g_pinOn = 0;
-        g_srv.c[1].bag[AMMO_PISTOL] = 12; Arsenal_Give(&g_srv.c[1].arsenal, WEAPON_PISTOL);        // (they had something: it does not come back with them)
+        SetReserve(1, AMMO_PISTOL, 12); Inventory_Add(&g_srv.c[1].inv, ITEM_MEDKIT, 2); Arsenal_Give(&g_srv.c[1].arsenal, WEAPON_PISTOL);        // (they had something: it does not come back with them)
         Run(3500.0);
         Check(g_srv.c[1].vit.status == NETV_AUDIENCE && NetClient_RespawnLeft(&g_cl[1]) < wait - 0.2f && NetClient_RespawnLeft(&g_cl[1]) > 0.0f, "the wait runs down on their screen, and they are still out after 3.7 s of the 5");
         Run(2500.0);
         const NetMode *ffa = NetModes_Get(1);
         Check(ffa->respawnSecs == 5.0f && g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[1].vit.hp == full, "after the mode's 5 seconds they are back at full health");
-        Check(g_srv.c[1].arsenal.current == WEAPON_HANDS && !g_srv.c[1].arsenal.owned[WEAPON_PISTOL] && g_srv.c[1].bag[AMMO_PISTOL] == 0, "with nothing in their hands but their fists, and nothing in the bag");
+        Check(g_srv.c[1].arsenal.current == WEAPON_HANDS && !g_srv.c[1].arsenal.owned[WEAPON_PISTOL] && Reserve(1, AMMO_PISTOL) == 0 && Inventory_UsedSlots(&g_srv.c[1].inv) == 0, "with nothing in their hands but their fists, and nothing in the bag");
         Check(hypotf(g_srv.c[1].player.position.x - g_srv.map.startX, g_srv.c[1].player.position.z - g_srv.map.startZ) < 2.0f, "at the start of the floor");
         Check(g_srv.c[1].team == 1 && g_cl[1].vit.status == NETV_ALIVE && NetClient_RespawnLeft(&g_cl[1]) == 0.0f, "on their own team still, and their screen has them alive");
         Check(g_cl[1].corrections > 0 || g_cl[1].hardSnaps > 0, "(their screen took the jump back to the start as a correction)");

@@ -9,6 +9,7 @@
 
 #include "raylib.h"
 
+#include "../inventory/quick_use.h"
 #include "../net/net_play.h"
 #include "../net/net_session.h"
 
@@ -21,7 +22,7 @@ void PlayUI_Begin(const NetSession *s);
 void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs);
 void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs);
 // leaveArmed: the keyboard's leave has been pressed once and waits for a second press (shown as a line of text).
-void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed);
+void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, QuickUse *quick, bool bagOpen);     // quick: the screen's medkit or stim pick; bagOpen: the inventory is up
 
 // The colour of a player's figure and number, by player id (each of the four has their own).
 Color PlayUI_PlayerColor(int id);

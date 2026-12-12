@@ -32,6 +32,6 @@ SimCmd SimCmd_Take(SimCmd *c)
     SimCmd out = *c;
     out.fire = c->fire || c->fireHeld;                 // a tap that was over before the tick still fires once
     c->jump = c->fire = c->use = c->swap = c->light = c->slide = c->reload = c->dive = c->drop = false;
-    c->equip = c->useItem = 0;
+    c->equip = c->useItem = c->dropSlot = 0;
     return out;
 }

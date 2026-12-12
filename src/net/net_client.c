@@ -158,6 +158,8 @@ void NetClient_Poll(NetClient *c, double nowMs)
             c->cheatFlags = m.u.snap.owner.cheat;
             c->hitCount = m.u.snap.owner.hits; c->killCount = m.u.snap.owner.kills;
             c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond, m.u.snap.owner.ammo };
+            memcpy(c->bag.item, m.u.snap.owner.bagItem, sizeof c->bag.item);
+            memcpy(c->bag.count, m.u.snap.owner.bagCount, sizeof c->bag.count);
         }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);

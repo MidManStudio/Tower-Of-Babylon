@@ -31,6 +31,9 @@ bool NetPlay_SpectateCamera(NetPlay *n, const NetClient *c, double nowMs, Camera
 void NetPlay_SpectateNext(NetPlay *n, const NetClient *c);
 // Once per frame, after Input_Update: keeps the presses and turns the view by the frame's look movement (pixels; a swipe longer than maxLookPx is cut to it).
 void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx);
+// The session's inventory screen: USE an item, or DROP a bag slot. Both ride in the next command, once (docs/inventory.md).
+void NetPlay_UseItem(NetPlay *n, int item);
+void NetPlay_DropSlot(NetPlay *n, int slot);
 // The command for the next tick (the latched presses are used up).
 NetCmd NetPlay_Take(NetPlay *n);
 // The same as a NetCmdFn: user is the NetPlay (NetSession_SetCommands, or NetClient_Update).

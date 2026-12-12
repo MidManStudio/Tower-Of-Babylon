@@ -36,6 +36,7 @@ typedef struct {
     bool    useHeld;                  // USE is down right now (the unlock console is worked by holding it)
     bool    inventoryToggle;          // the I or Tab key (the INV button is a tap: Input_NewTap)
     bool    statsToggle;              // the P key (the STATS button is a tap)
+    bool    leaveKey;                 // the Backspace key: twice leaves a session (the LEAVE button is a tap)
     bool    gesture;                  // a finger, a click or a key this frame: a browser opens the sound card only after one
     InputScheme scheme;               // what the player used last; the touch controls are drawn only for TOUCH
 } InputFrame;

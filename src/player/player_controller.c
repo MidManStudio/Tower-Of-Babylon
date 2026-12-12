@@ -419,6 +419,11 @@ bool PlayerTryStim(PlayerController *player, float secs, float staminaRate, floa
     return true;
 }
 
+void PlayerStopStim(PlayerController *player)
+{
+    player->stimLeft = player->stimTotal = player->stimStaminaRate = player->stimHealRate = 0.0f;
+}
+
 bool PlayerTryJump(PlayerController *player)
 {
     if (!player->isGrounded || !player->health.isAlive) return false;

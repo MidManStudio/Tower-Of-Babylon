@@ -6,7 +6,7 @@
 // the camera follows the prediction, and two players on a real (loopback) link walk, dive and see each other through that path. What it
 // cannot see is the screen: the floor, the other players' bodies and the buttons are drawn by src/lobby/play_ui.c (checked for compiling only).
 // Build and run from the project root (the raylib sources are only read for their headers):
-//   cc -O2 -std=c99 -DNET_PLAY_HEADLESS_TEST -Isrc -Iraylib/src tests/net_play_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/net/net_play.c src/input/input_latch.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_play_headless
+//   cc -O2 -std=c99 -DNET_PLAY_HEADLESS_TEST -Isrc -Iraylib/src tests/net_play_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/net/net_play.c src/input/input_latch.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_play_headless
 #ifdef NET_PLAY_HEADLESS_TEST
 #include <math.h>
 #include <stdio.h>
@@ -102,6 +102,25 @@ int main(void)
             pick.equip = 0; pick.useItem = 11;
             NetPlay_Input(&n, &pick, 400.0f);
             Check(NetPlay_CmdFn(&n, 9).useItem == 11, "(the client's own command function carries them too)");
+        }
+        {   // the inventory screen's USE and DROP go into the command once each (protocol 14: dropSlot is the slot + 1)
+            NetPlay_UseItem(&n, 4);
+            NetCmd u = NetPlay_Take(&n);
+            Check(u.useItem == 4 && u.dropSlot == 0 && u.equip == 0, "USE of an item in the inventory screen is the same ask the heal button makes");
+            NetPlay_DropSlot(&n, 4);
+            NetCmd d = NetPlay_Take(&n);
+            Check(d.dropSlot == 5 && d.useItem == 0, "DROP on slot 4 goes in as slot + 1 (0 is no slot)");
+            Check(NetPlay_Take(&n).dropSlot == 0, "and only once");
+            NetPlay_DropSlot(&n, 0);
+            Check(NetPlay_Take(&n).dropSlot == 1, "slot 0 is a slot (sent as 1)");
+            NetPlay_DropSlot(&n, NET_BAG_SLOTS - 1);
+            Check(NetPlay_Take(&n).dropSlot == NET_BAG_SLOTS, "and the last one is too");
+            NetPlay_DropSlot(&n, -1); NetPlay_DropSlot(&n, NET_BAG_SLOTS);
+            Check(NetPlay_Take(&n).dropSlot == 0, "a slot that does not exist asks for nothing");
+            NetPlay_UseItem(&n, 0); NetPlay_UseItem(&n, -3);
+            Check(NetPlay_Take(&n).useItem == 0, "and neither does an item that is nothing");
+            NetPlay_DropSlot(&n, 3); NetPlay_DropSlot(&n, 7);
+            Check(NetPlay_CmdFn(&n, 9).dropSlot == 8, "two before a command: the newest wins (and the client's own function carries it)");
         }
         NetPlay_Input(&n, &in, 400.0f);
         c = NetPlay_Take(&n);

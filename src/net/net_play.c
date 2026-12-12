@@ -24,6 +24,9 @@ void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx)
     SimCmd_Add(&n->latch, in);
 }
 
+void NetPlay_UseItem(NetPlay *n, int item) { if (item > 0) n->latch.useItem = item; }
+void NetPlay_DropSlot(NetPlay *n, int slot) { if (slot >= 0 && slot < NET_BAG_SLOTS) n->latch.dropSlot = slot + 1; }
+
 uint16_t NetPlay_Buttons(const SimCmd *s)
 {
     uint16_t b = 0;
@@ -47,6 +50,7 @@ NetCmd NetPlay_Take(NetPlay *n)
     NetCmd c = NetCmd_Make(s.move.x, s.move.y, n->look.yaw, n->look.pitch, NetPlay_Buttons(&s));
     c.equip = (uint8_t)(s.equip > 0 && s.equip < 256 ? s.equip : 0);                 // the wheel's pick and the heal button's item ride in the command, once (the latch clears them)
     c.useItem = (uint8_t)(s.useItem > 0 && s.useItem < 256 ? s.useItem : 0);
+    c.dropSlot = (uint8_t)(s.dropSlot > 0 && s.dropSlot <= NET_BAG_SLOTS ? s.dropSlot : 0);
     return c;
 }
 

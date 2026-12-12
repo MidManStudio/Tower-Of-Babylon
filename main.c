@@ -203,6 +203,8 @@ static NetSession g_session;                 // a hosted or joined game (net/net
 static NetPlay g_netPlay;                    // walking in it: the fingers' commands and the view (net/net_play.h)
 static bool g_walkBegun;                     // the walk's first frame has built the session's lighting
 static PlayHands g_hands;                    // the player's own fists on a session's screen (lobby/play_hands.h)
+static bool g_netBagOpen;                    // the inventory screen is up in a session (the bag is the server's; the screen only asks)
+static int g_netBagSel = -1;                 // the slot highlighted on it, -1 for none
 static bool g_netLightingDirty;              // the lights were built for a session's floor: a new run rebuilds solo's
 static float g_leaveArmed;                   // seconds left of a first press of the keyboard's leave
 
@@ -340,6 +342,22 @@ static void NetWaitFrame(void)
     EndDrawing();
 }
 
+// A tap on the inventory screen of a session: what it asks for goes to the server with the next command (the server holds the bag).
+static void DoSessionBagTap(Vector2 tap)
+{
+    Inventory bag;
+    SessionBag_Fill(&g_session.client, &bag);
+    bag.selected = g_netBagSel;
+    const InvUiResult r = InvUI_Tap(&bag, tap);
+    switch (r.action) {
+        case INVUI_CLOSE:  g_netBagOpen = false; break;
+        case INVUI_SELECT: g_netBagSel = (g_netBagSel == r.slot) ? -1 : r.slot; break;
+        case INVUI_USE:    NetPlay_UseItem(&g_netPlay, (int)bag.slots[r.slot].item); break;
+        case INVUI_DROP:   NetPlay_DropSlot(&g_netPlay, r.slot); g_netBagSel = -1; break;          // (the slot will be empty: nothing stays highlighted)
+        default: break;                                              // (weapons are not in a session's bag, so nothing is equipped from it)
+    }
+}
+
 static void NetWalkFrame(void)
 {
     float dt = GetFrameTime();
@@ -349,6 +367,7 @@ static void NetWalkFrame(void)
         PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
         PlayFx_Reset();                                   // no tracers and no hit marker from an earlier game
         CheatPanel_Reset();                               // and the cheat panel starts shut
+        g_netBagOpen = false; g_netBagSel = -1;           // and the bag closed
         g_netLightingDirty = true;
         g_walkBegun = true;
     }
@@ -359,10 +378,14 @@ static void NetWalkFrame(void)
     ictx.dt = dt;
     ictx.aimMode = TC_DEFAULT_AIM_MODE;
     ictx.slideAvailable = NetPlay_SlideShown(me);
-    ictx.diveAvailable = NetPlay_DiveShown(me);
+    ictx.diveAvailable = NetPlay_DiveShown(me) && !g_netBagOpen;
+    ictx.walkOnly = g_netBagOpen;                          // with the bag open only walking is live, as in single play
     {   // USE, SWAP and RELOAD exist when there is something to use them on: the one answer the HUD draws from (lobby/touch_view.h)
         HudView tv = { 0 };
-        SessionTouchView_Fill(&g_session.client, GetTime() * 1000.0, &tv);
+        SessionTouchView_Fill(&g_session.client, GetTime() * 1000.0, &g_quickUse, g_netBagOpen, &tv);
+        ictx.healUsable = tv.healShown && tv.healCount > 0 && !g_netBagOpen;
+        ictx.healItem = tv.healItem;
+        ictx.healSwapAvailable = tv.healSwapShown;
         ictx.useAvailable = tv.useShown;
         ictx.wheelAvailable = tv.wheelShown;
         ictx.wheelCount = tv.wheelCount;
@@ -371,11 +394,18 @@ static void NetWalkFrame(void)
         ictx.dropAvailable = tv.dropShown;
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
+    ictx.blocked[ictx.blockedCount++] = SessionUI_Inv();
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
     const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
+    if (!standing) g_netBagOpen = false;
+    if (in.healSwap) {                                    // the swap icon beside the heal button
+        Inventory bag;
+        SessionBag_Fill(&g_session.client, &bag);
+        QuickUse_Swap(&g_quickUse, Inventory_Count(&bag, ITEM_MEDKIT), Inventory_Count(&bag, ITEM_STIM));
+    }
     PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond, g_session.client.gear.ammo);   // what the server says is held
     const WeaponDef *shotDef = NULL;                                                              // a shot of the player's own this frame: its tracers are flown once the camera is known
     float shotSpread = 0.0f;
@@ -399,10 +429,13 @@ static void NetWalkFrame(void)
     Vector2 tap = { 0 };
     if (Input_NewTap(&tap)) {
         int cheatOp = 0;
-        if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); }    // the cheat panel (docs/cheats.md)
+        if (g_netBagOpen) DoSessionBagTap(tap);           // the inventory screen is over everything: a tap outside it closes it
+        else if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); }    // the cheat panel (docs/cheats.md)
+        else if (standing && UiRect_Contains(SessionUI_Inv(), tap.x, tap.y)) { g_netBagOpen = true; CheatPanel_Reset(); }
         else if (UiRect_Contains(SessionUI_Leave(), tap.x, tap.y)) leave = true;
     }
-    if (in.inventoryToggle) { if (g_leaveArmed > 0.0f) leave = true; else g_leaveArmed = 3.0f; }     // Tab twice (nothing else uses it here)
+    if (in.inventoryToggle && standing) g_netBagOpen = !g_netBagOpen;                       // TAB or I, as in single play
+    if (in.leaveKey) { if (g_leaveArmed > 0.0f) leave = true; else g_leaveArmed = 3.0f; }     // BACKSPACE twice
     if (g_leaveArmed > 0.0f) g_leaveArmed -= dt;
 
     const double nowMs = NetUdp_NowMs();
@@ -446,7 +479,17 @@ static void NetWalkFrame(void)
             }
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
-        PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f);
+        PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f, &g_quickUse, g_netBagOpen);
+        {   // the bag: its button while it is closed, the same screen single play has while it is open
+            Inventory bag;
+            SessionBag_Fill(&g_session.client, &bag);
+            if (g_netBagOpen) {
+                bag.selected = g_netBagSel;
+                const NetClientGear *g = &g_session.client.gear;
+                InvLoadout lo = { (WeaponId)g->cur, 0u, (g->w0 != 0) + (g->w1 != 0), ARSENAL_MAX_EQUIPPED, (1u << ITEM_FLASHLIGHT) | (1u << ITEM_BATTERY) };   // neither does anything in a session yet
+                InvUI_Draw(&bag, &lo);
+            } else if (standing) { const UiRect ib = SessionUI_Inv(); InvUI_DrawOpenButtonAt(&bag, (Rectangle){ ib.x, ib.y, ib.w, ib.h }, false); }
+        }
         {   // the hit marker: white for a hit, red for a kill
             float hitM, killM;
             PlayFx_Marker(dt, &hitM, &killM);
@@ -768,7 +811,7 @@ static void Frame(void)
         }
 
         if (g_sim.invOpen) {
-            InvLoadout lo = { g_sim.arsenal.current, 0u, Arsenal_EquippedCount(&g_sim.arsenal), ARSENAL_MAX_EQUIPPED };
+            InvLoadout lo = { g_sim.arsenal.current, 0u, Arsenal_EquippedCount(&g_sim.arsenal), ARSENAL_MAX_EQUIPPED, 0u };
             for (int w = WEAPON_HANDS + 1; w < WEAPON_COUNT; ++w) if (g_sim.arsenal.owned[w]) lo.equippedMask |= 1u << w;
             InvUI_Draw(&g_sim.inv, &lo);
         }

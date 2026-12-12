@@ -50,6 +50,17 @@ int main(void)
         Check(NetVitals_GiveExtra(&v, &c, 30.0f) && v.extra == 30.0f && !NetVitals_GiveExtra(&v, &c, 0.0f) && !NetVitals_GiveExtra(&v, &c, -5.0f), "a medkit gives extra health (and none, or a negative one, gives nothing)");
         NetVitals_GiveExtra(&v, &c, 1000.0f);
         Check(v.extra == c.maxExtra && !NetVitals_GiveExtra(&v, &c, 5.0f), "up to the cap, and a full one takes no more");
+        {   // a stim shot's health: the health (not the extra) comes back, never past the full health, and only for a player who is up
+            NetVitals h; NetVitals_Init(&h, &c); h.hp = 50.0f; h.extra = 7.0f;
+            Check(NetVitals_Heal(&h, &c, 15.0f) && Near(h.hp, 65.0f, 1e-4f) && h.extra == 7.0f, "healing gives health back and leaves the extra health alone");
+            Check(NetVitals_Heal(&h, &c, 1000.0f) && h.hp == c.maxHealth && !NetVitals_Heal(&h, &c, 5.0f), "up to the full health, and a full one takes no more");
+            h.hp = 40.0f;
+            Check(!NetVitals_Heal(&h, &c, 0.0f) && !NetVitals_Heal(&h, &c, -5.0f) && h.hp == 40.0f, "none, or a negative amount, does nothing");
+            h.status = NETV_DOWNED; h.hp = 0.0f; h.bleed = 20.0f;
+            Check(!NetVitals_Heal(&h, &c, 15.0f) && h.hp == 0.0f, "a downed player is brought back by a teammate, not by this");
+            h.status = NETV_AUDIENCE;
+            Check(!NetVitals_Heal(&h, &c, 15.0f) && h.hp == 0.0f, "and one in the audience by nothing");
+        }
         NetVitals_Damage(&v, &c, 20.0f);
         Check(v.extra == 30.0f && v.hp == 100.0f, "a hit of 20 comes out of the extra health, the health untouched");
         NetVitals_Damage(&v, &c, 45.0f);

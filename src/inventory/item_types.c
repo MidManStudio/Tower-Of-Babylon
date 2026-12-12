@@ -57,21 +57,23 @@ static bool     g_loaded = false;
 // Writes one description out: {heal}, {secs} and {stack} become the row's own numbers. False when a { is not one of them or the result does not fit.
 static bool Expand(const ItemData *d, char *out, int cap)
 {
-    int n = 0;
+    if (cap <= 0) return false;
+    const size_t room = (size_t)cap;
+    size_t n = 0;                                                  // (unsigned, and always below room: the compiler can see the copy cannot start before the buffer)
     for (const char *p = d->desc; *p; ) {
         char word[32];
-        int  len = 0;
+        size_t len = 0;
         if (*p == '{') {
             if      (strncmp(p, "{heal}", 6) == 0)  { snprintf(word, sizeof word, "%g", (double)d->heal);       p += 6; }
             else if (strncmp(p, "{secs}", 6) == 0)  { snprintf(word, sizeof word, "%g", (double)d->effectSecs); p += 6; }
             else if (strncmp(p, "{stack}", 7) == 0) { snprintf(word, sizeof word, "%d", d->stackMax);           p += 7; }
             else return false;
-            len = (int)strlen(word);
+            len = strlen(word);
         } else {
             word[0] = *p++; word[1] = 0; len = 1;
         }
-        if (n + len >= cap) return false;
-        memcpy(out + n, word, (size_t)len);
+        if (len >= room - n) return false;                         // no room for it and the closing 0
+        memcpy(out + n, word, len);
         n += len;
     }
     out[n] = 0;

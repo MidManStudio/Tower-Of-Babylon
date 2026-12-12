@@ -4,7 +4,7 @@
 How much a player in a session can take, and how they come back. Slice **S2** of `gvex_session.md` ("they hurt"): the creatures' blows reach the players. The design is the owner's (2026-11-27 and 2026-11-28):
 
 - **Health** regenerates, slowly, after a quiet spell, and comes back to **full**. It is **never on the HUD**: the screen's red edge and flash show how hurt you are.
-- **Extra health** (armour-like) never regenerates and is only restored by something like a medkit (the items come in slice S3b; until then nothing gives it, and `start_extra` is 0). **Damage takes the extra health first**, then the health. Its bar is on the HUD **only while there is some**.
+- **Extra health** (armour-like) never regenerates and is only restored by something like a medkit (a medkit gives it in a session: `inventory.md`, "The bag in a session"; `start_extra` is 0; a stim shot gives health, not extra health, through `NetVitals_Heal`). **Damage takes the extra health first**, then the health. Its bar is on the HUD **only while there is some**.
 - At 0 health a player is **downed**: they crawl, can do nothing else, and bleed out in 30 s. A **teammate** within reach who holds USE for 3 s brings them back with 35% health. A player **killed while downed** (any damage), or who bleeds out, is **out of the match**: the **audience**, watching their team.
 - The creatures go for players on their feet first; a downed player is only attacked when nobody is standing.
 

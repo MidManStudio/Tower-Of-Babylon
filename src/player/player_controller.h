@@ -142,6 +142,7 @@ bool PlayerDiveAvailable(const PlayerController *player);
 bool PlayerTryDive(PlayerController *player, Vector2 moveDelta);
 // Starts a stim shot: false (and nothing happens) when dead or when one is still running. The caller takes the item.
 bool PlayerTryStim(PlayerController *player, float secs, float staminaRate, float heal);
+void PlayerStopStim(PlayerController *player);       // whatever is working stops now (a session's player who goes down)
 // Top speed in a direction, as a share of the forward speed: forward and right are the unit direction in the player's own frame
 // (forward 1, right 0 is straight ahead). 1 ahead, PLAYER_STRAFE_MUL to the side, PLAYER_BACKPEDAL_MUL backwards, smoothly between.
 float PlayerDirectionMul(float forward, float right);

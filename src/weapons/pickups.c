@@ -151,10 +151,14 @@ void PickupPool_SpawnForFloor(PickupPool *pool, const FloorMap *f, int floorNumb
         list[n++] = PICKUP_PIPE; list[n++] = PICKUP_PISTOL;             // with their hands and nothing carried over: the pipe and pistol, the shotgun from floor 2, the rifle from floor 3
         if (floorNumber >= 2) list[n++] = PICKUP_SHOTGUN;
         if (floorNumber >= 3) list[n++] = PICKUP_RIFLE;
-        if (mode == PICKUPS_WEAPONS_AND_AMMO) {                         // and the rounds for them, two boxes of each kind (a team of four shares them)
+        if (mode == PICKUPS_WEAPONS_AND_AMMO || mode == PICKUPS_SESSION) {   // and the rounds for them, two boxes of each kind (a team of four shares them)
             list[n++] = PICKUP_AMMO; list[n++] = PICKUP_AMMO;
             if (floorNumber >= 2) { list[n++] = PICKUP_SHELLS; list[n++] = PICKUP_SHELLS; }
             if (floorNumber >= 3) { list[n++] = PICKUP_RIFLE_AMMO; list[n++] = PICKUP_RIFLE_AMMO; }
+        }
+        if (mode == PICKUPS_SESSION) {                                  // and what goes in a bag, placed last so the weapons and rounds stay where they were
+            list[n++] = PICKUP_MEDKIT; list[n++] = PICKUP_MEDKIT; list[n++] = PICKUP_STIM; list[n++] = PICKUP_STIM;
+            list[n++] = PICKUP_FLASHLIGHT; list[n++] = PICKUP_BATTERY; list[n++] = PICKUP_BATTERY;
         }
     }
     int placedX[MAX_PICKUPS], placedZ[MAX_PICKUPS], placed = 0;

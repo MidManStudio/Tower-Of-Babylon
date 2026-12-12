@@ -128,6 +128,7 @@ void Input_Update(const InputContext *ctx, InputFrame *f)
         if (IsKeyPressed(KEY_Q)) { f->swap = true; key = true; }
         if (IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB)) { f->inventoryToggle = true; key = true; }
         if (IsKeyPressed(KEY_P)) { f->statsToggle = true; key = true; }
+        if (IsKeyPressed(KEY_BACKSPACE)) { f->leaveKey = true; key = true; }
         if (key) { g_scheme = INPUT_SCHEME_KEYBOARD; f->gesture = true; }
     }
 #endif

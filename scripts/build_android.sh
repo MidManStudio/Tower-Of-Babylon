@@ -510,6 +510,22 @@ try_link() {
     return 0
 }
 
+# One link attempt, its output kept. build/android/link.log is the whole story of the stage: every FAILED attempt is added to it under its own heading (what was in the
+# link, then what the linker said), so the reason a library was dropped survives the retry that follows it (the retry's own good output used to wipe it); a good
+# attempt's output ends it, or is all of it when the first attempt worked.
+LINK_FAILED=0
+link_label() { local l=""; midnet_active && l="QUIC"; gindema_active && l="${l:+$l and }gindema"; echo "${l:-neither QUIC nor gindema}"; }
+link_attempt() {
+    local what=$1
+    if try_link 2>"$OUT/link.try.log"; then
+        if [ "$LINK_FAILED" -gt 0 ]; then { echo "---- $what: linked ----"; cat "$OUT/link.try.log"; } >>"$OUT/link.log"; else cp "$OUT/link.try.log" "$OUT/link.log"; fi
+        return 0
+    fi
+    { echo "---- $what: FAILED ----"; cat "$OUT/link.try.log"; } >>"$OUT/link.log"
+    LINK_FAILED=$((LINK_FAILED + 1))
+    return 1
+}
+
 # A link failure's reason lives in build/android/link.log; print it into the run's own log too, so reading why takes no artifact download.
 show_link_log() {
     echo "---- build/android/link.log (last 40 lines) ----" >&2
@@ -521,13 +537,14 @@ stage_link() {
     log "link libmain.so"
     require_tools
     mkdir -p "$OUT/stage/lib/$ABI"
+    : >"$OUT/link.log"; LINK_FAILED=0
 
     # Neither the QUIC library nor gindema has run through this exact link step on a real NDK before this build existed (QUIC has shipped
     # APKs before, through this same script, but never alongside a second library; gindema has never been through it at all -- see
     # docs/android.md). A failure here could be either one's fault, or both, and the two problems look identical from outside (link_so just
     # returns 1), so they are peeled off one at a time, newest and least-proven first, rather than guessing which one broke it: dropping
     # gindema alone and retrying tells the difference without needing to parse the linker's own error text.
-    if ! try_link 2>"$OUT/link.log"; then
+    if ! link_attempt "link with $(link_label)"; then
         if gindema_active; then
             show_link_log
             if [ "$GINDEMA_REQUIRED" = "1" ]; then die "the link failed with gindema in it (QUIC too, if it is on, so either could be the cause: the log above says which)"; fi
@@ -536,7 +553,7 @@ stage_link() {
             rm -f "$GINDEMA_LIB"
             stage_compile
         fi
-        if ! try_link 2>"$OUT/link.log"; then
+        if ! link_attempt "link with $(link_label)"; then
             if midnet_active; then
                 show_link_log
                 if [ "$MIDNET_REQUIRED" = "1" ]; then die "linking the QUIC library failed, the reason is in the log above"; fi
@@ -545,7 +562,7 @@ stage_link() {
                 rm -f "$MIDNET_LIB"
                 stage_compile
             fi
-            try_link 2>"$OUT/link.log" || { show_link_log; die "linking libmain.so failed even with neither QUIC nor gindema"; }
+            link_attempt "link with $(link_label)" || { show_link_log; die "linking libmain.so failed even with neither QUIC nor gindema"; }
         fi
     fi
     ls -la "$OUT/stage/lib/$ABI/libmain.so"

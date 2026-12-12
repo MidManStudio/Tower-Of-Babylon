@@ -35,6 +35,8 @@ typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float y
 typedef struct { uint8_t hp, extra, status, bleed, heal; } NetClientVitals;
 // And the weapons the server says the player holds (NetOwnerState: w0, w1, cur, mag, cond, ammo; docs/items.md): the viewmodel and the weapon readout show them.
 typedef struct { uint8_t w0, w1, cur, mag, cond, ammo; } NetClientGear;     // ammo: the bag of the kind the gun in hand uses
+// The bag the server says the player has (NetOwnerState: bagItem, bagCount): the inventory screen and the heal button show it. An ItemId and a count per slot.
+typedef struct { uint8_t item[NET_BAG_SLOTS], count[NET_BAG_SLOTS]; } NetClientBag;
 
 typedef struct {
     NetTransport    tp;
@@ -78,6 +80,7 @@ typedef struct {
     int             fxN;
     uint8_t         cheatFlags;                // the cheats on for this player (NET_CHEAT_*), as the newest snapshot says: the prediction steps under them
     NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
+    NetClientBag    bag;                       // and what is in the bag (empty until it says otherwise)
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
