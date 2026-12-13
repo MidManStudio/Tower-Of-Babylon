@@ -28,6 +28,7 @@
 #include "enemies/enemy_manager.h"
 #include "floor/floor_game.h"
 #include "floorgen/fg_hash.h"
+#include "floorgen/fg_levels.h"
 #include "hud/hud_layout.h"
 #include "hud/solo_cheats.h"
 #include "input/touch_controls.h"
@@ -402,6 +403,58 @@ int main(void)
         sim.seq = SEQ_OPENING;
         Check(!GameSim_CheatToConsole(&sim), "neither works while a door is opening");
         sim.seq = SEQ_NONE;
+    }
+
+    printf("\nThe stacked zone: its cheats, and a fall from a deck (round R4)\n");
+    {
+        BootSized(5, 45);
+        int n = 1;
+        for (int tries = 0; tries < 8 && sim.map->stack.levels < 2; ++tries) { n = GameSim_NextStackedFloor(&sim, n); GameSim_JumpToFloor(&sim, n, 45); }
+        const int stacked = sim.map->stack.levels >= 2;
+        Check(stacked, "NEXT STACKED finds a floor with a stacked zone, and the jump builds it");
+        if (stacked) {
+            const int again = GameSim_NextStackedFloor(&sim, n);
+            FgRecipe rec;
+            GenerateRecipeFor(again, sim.window.towerSeed, &rec);
+            Check(again != n && rec.stackLevels >= 2, "and asked again from there it finds another, whose recipe asks for one");
+            Check(GameSim_CheatToStair(&sim) && sim.player.position.y == 0.0f, "GO TO DECK STAIR puts the player on the floor");
+            const Connector *c = &sim.map->stack.conn[0];
+            float x0, x1, z0, z1;
+            Floor_StairRect(c, &x0, &x1, &z0, &z1);
+            const float px = sim.player.position.x, pz = sim.player.position.z;
+            Check(Floor_StairU(c, px, pz) < -0.5f && Floor_StairU(c, px, pz) > -2.6f && !(px > x0 && px < x1 && pz > z0 && pz < z1), "just before the stair's first step");
+            Check(Floor_Solid(sim.map, 0, Floor_TileOfWorld(px), Floor_TileOfWorld(pz)) == false, "on open floor");
+            sim.seq = SEQ_OPENING;
+            Check(!GameSim_CheatToStair(&sim), "it does nothing while a door is opening");
+            sim.seq = SEQ_NONE;
+
+            // a fall: from the deck through the open drop beside the stair
+            const bool alongX = c->dir == DIR_EAST || c->dir == DIR_WEST;
+            const int off = c->side ? 0 : STAIR_WIDE_TILES;
+            const float dropX = ((float)(alongX ? c->x0 + 2 : c->x0 + off)) * TILE_SIZE, dropZ = ((float)(alongX ? c->z0 + off : c->z0 + 2)) * TILE_SIZE;
+            GameSim_CheatKillAll(&sim);
+            struct { float from; unsigned cheat; const char *what; float lost; } cases[4] = {
+                { LEVEL_HEIGHT, 0, "a fall of 6 m from a deck costs 28 health (8 for every metre past 2.5)", PlayerFallDamage(6.0f) },
+                { LEVEL_HEIGHT, SIMCHEAT_GOD, "and nothing in god mode", 0.0f },
+                { 2.4f, 0, "a drop of 2.4 m costs nothing", 0.0f },
+                { 0.6f, 0, "nor a hop off a step", 0.0f },
+            };
+            for (int k = 0; k < 4; ++k) {
+                if ((sim.cheat & SIMCHEAT_GOD) != cases[k].cheat) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
+                GameSim_CheatHeal(&sim);
+                sim.player.health.invulnerabilityTimer = 0.0f;
+                TeleportPlayer(&sim.player, (Vector3){ dropX, cases[k].from, dropZ }, 0.0f);
+                sim.player.isGrounded = false;
+                const float hp0 = sim.player.health.hp;
+                float dropSeen = 0.0f;
+                for (int i = 0; i < 90; ++i) { Stp(None()); if (sim.player.landedDrop > dropSeen) dropSeen = sim.player.landedDrop; }
+                char what[200];
+                snprintf(what, sizeof what, "%s (lost %.1f, fell %.2f m)", cases[k].what, hp0 - sim.player.health.hp, dropSeen);
+                Check(fabsf((hp0 - sim.player.health.hp) - cases[k].lost) < 0.5f && sim.player.health.isAlive, what);
+            }
+            if (sim.cheat & SIMCHEAT_GOD) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
+            Check(fabsf(PlayerFallDamage(6.0f) - 28.0f) < 0.01f && PlayerFallDamage(2.5f) == 0.0f && PlayerFallDamage(100.0f) == PLAYER_FALL_DAMAGE_MAX, "(the numbers: 6 m is 28, 2.5 m is nothing, no fall costs more than 60)");
+        }
     }
 
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);

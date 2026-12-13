@@ -420,6 +420,13 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     s->player.speedMul = (s->cheat & SIMCHEAT_FAST) ? 2.0f : 0.0f;                 // 0 is the ordinary speed
     if (s->cheat & SIMCHEAT_STAMINA) { s->player.stamina = PLAYER_STAMINA_MAX; s->player.staminaDelay = 0.0f; s->player.exhausted = false; }
     PlayerStep(&s->player, cmd.move, dt, s->map);
+    if (s->player.landedDrop > PLAYER_FALL_SAFE_DROP && s->player.health.isAlive && !(s->cheat & SIMCHEAT_GOD)) {      // a long fall (off a deck) costs health
+        ApplyDamage(&s->player.health, PlayerFallDamage(s->player.landedDrop));
+        s->player.health.invulnerabilityTimer = PLAYER_HIT_GRACE_SECS;
+        s->player.hitFlash = 1.0f;
+        s->player.shake = 1.0f;
+        Snd(s, SIMSND_HURT, 0);
+    }
     if (cmd.jump) PlayerTryJump(&s->player);
     if (s->cheat & SIMCHEAT_STAMINA) { s->player.stamina = PLAYER_STAMINA_MAX; s->player.staminaDelay = 0.0f; s->player.exhausted = false; }
 

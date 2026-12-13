@@ -17,6 +17,8 @@ typedef struct {
     bool isGrounded;
     float eyeY;          // smoothed height the camera follows, so stair steps do not jolt the view
     float groundY;       // the ground under the feet at the last step: 0, a stair step, or a deck (round R4)
+    float fallPeakY;     // the highest the feet have been since they left the ground
+    float landedDrop;    // metres fallen if the feet landed in the last step, else 0 (read it right after PlayerStep: the game takes health for a long fall)
     float fireCooldown;
     float fireRate;
 

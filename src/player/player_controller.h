@@ -9,6 +9,16 @@
 #include "../dungeon/dungeon_types.h"
 
 #define PLAYER_MAX_HP        100.0f
+#define PLAYER_FALL_SAFE_DROP     2.5f   // a fall of up to this many metres costs nothing (a jump is under one)
+#define PLAYER_FALL_DAMAGE_PER_M  8.0f   // health lost for every metre of a fall past that: a 6 m drop from a deck costs 28
+#define PLAYER_FALL_DAMAGE_MAX    60.0f
+// The health a landing after `drop` metres costs.
+static inline float PlayerFallDamage(float drop)
+{
+    if (drop <= PLAYER_FALL_SAFE_DROP) return 0.0f;
+    const float d = (drop - PLAYER_FALL_SAFE_DROP) * PLAYER_FALL_DAMAGE_PER_M;
+    return d > PLAYER_FALL_DAMAGE_MAX ? PLAYER_FALL_DAMAGE_MAX : d;
+}
 #define PLAYER_HIT_GRACE_SECS 0.9f    // no further damage for this long after a hit
 #define PLAYER_KNOCKBACK_SPEED 7.5f   // m/s at the moment of a hit, decaying
 #define PLAYER_KNOCK_DECAY     6.0f   // per second; the push covers about 1.2 m

@@ -43,6 +43,80 @@ static inline bool EnemyWalk_Blocked(const FloorMap *map, float x, float z, floa
 
 // The height of an eye above the feet: a standing player's (player_controller.h: 0.63 m; lying it is 0.40) and, the same, a creature's. One
 // number for both so that what sees over a wall is seen over it too.
+// ---- levels (round R4): walking up and down connector stairs --------------------------------------------------------------------
+// EnemyWalk_Blocked above closes the connector stairs to a walker (it is what the server's world still uses). A creature that climbs them
+// uses these: the walls of the level it is on, a deck's edge and a stair step it cannot climb stop it, it does not step off a ledge, and
+// when its target is on another level it walks to the stair that leads there.
+#define ENEMY_LEDGE 0.6f          // it does not step off a drop higher than this
+static inline bool EnemyWalk_BlockedAt(const FloorMap *map, float x, float z, float r, float y, float height)
+{
+    return Floor_BodyBlocked(map, EnemyTileOf(x - r), EnemyTileOf(z - r), y, height) || Floor_BodyBlocked(map, EnemyTileOf(x + r), EnemyTileOf(z - r), y, height) ||
+           Floor_BodyBlocked(map, EnemyTileOf(x - r), EnemyTileOf(z + r), y, height) || Floor_BodyBlocked(map, EnemyTileOf(x + r), EnemyTileOf(z + r), y, height) ||
+           Floor_StairBlocked(map, x, z, r, y, height);
+}
+static inline bool EnemyWalk_Ledge(const FloorMap *map, float x, float z, float y)      // would the next step put it over a drop?
+{
+    if (map->stack.levels < 2 || !Floor_InStack(map, EnemyTileOf(x), EnemyTileOf(z))) return false;
+    return y - Floor_DeckGround(map, x, z, y) > ENEMY_LEDGE;
+}
+// The connector whose stair a point is on (inside it, between its two decks), or -1.
+static inline int EnemyWalk_StairAt(const FloorMap *map, float x, float z, float y)
+{
+    for (int i = 0; i < map->stack.connectorCount; ++i) {
+        const Connector *c = &map->stack.conn[i];
+        float x0, x1, z0, z1;
+        Floor_StairRect(c, &x0, &x1, &z0, &z1);
+        const float base = (float)c->from * LEVEL_HEIGHT;
+        if (x > x0 - 0.3f && x < x1 + 0.3f && z > z0 - 0.3f && z < z1 + 0.3f && y > base + 0.1f && y < base + LEVEL_HEIGHT + 0.05f) return i;      // (the top step, level with the deck, is still the stair)
+    }
+    return -1;
+}
+// Where a creature at `from` should walk when its target is on another level of the stacked zone: the near end of the stair that leads
+// there, then over the stair to its far end. false: the target is on its own level (walk straight at it), or there is no stack.
+static inline bool EnemyWalk_LevelWaypoint(const FloorMap *map, Vector3 from, Vector3 target, float *wx, float *wz)
+{
+    const Stack *s = &map->stack;
+    if (s->levels < 2) return false;
+    const int have = Floor_InStack(map, EnemyTileOf(from.x), EnemyTileOf(from.z)) ? Floor_LevelOfY(map, from.y + FLOOR_STEP_UP) : 0;
+    const int onTarget = EnemyWalk_StairAt(map, target.x, target.z, target.y), onSelf = EnemyWalk_StairAt(map, from.x, from.z, from.y);
+    int want = Floor_InStack(map, EnemyTileOf(target.x), EnemyTileOf(target.z)) ? Floor_LevelOfY(map, target.y + FLOOR_STEP_UP) : 0;
+    if (onTarget >= 0) want = have <= s->conn[onTarget].from ? s->conn[onTarget].from + 1 : s->conn[onTarget].from;     // it is on a stair: meet it there
+    if (onSelf >= 0) {                                                       // on a stair: go on to the end that leads to the target
+        if (onTarget == onSelf) return false;                                // both on the same stair: walk at it
+        const Connector *c = &s->conn[onSelf];
+        Floor_StairPoint(c, want > c->from ? FLOOR_STAIR_LEN + 1.5f : -1.5f, wx, wz);
+        return true;
+    }
+    if (have == want) return false;
+    const bool up = want > have;
+    const int from_lvl = up ? have : have - 1;
+    int best = -1;
+    float bestCost = 1e30f;
+    for (int i = 0; i < s->connectorCount; ++i) {
+        const Connector *c = &s->conn[i];
+        if (c->from != from_lvl) continue;
+        float nx, nz, fx, fz;
+        Floor_StairPoint(c, up ? -1.5f : FLOOR_STAIR_LEN + 1.5f, &nx, &nz);
+        Floor_StairPoint(c, up ? FLOOR_STAIR_LEN + 1.5f : -1.5f, &fx, &fz);
+        const float cost = hypotf(nx - from.x, nz - from.z) + hypotf(fx - target.x, fz - target.z);
+        if (cost < bestCost) { bestCost = cost; best = i; }
+    }
+    if (best < 0) return false;
+    const Connector *c = &s->conn[best];
+    float nx, nz;
+    Floor_StairPoint(c, up ? -1.5f : FLOOR_STAIR_LEN + 1.5f, &nx, &nz);
+    // Near the stair's end, and lined up with it: on over the stair. Otherwise to the end first.
+    const float u = Floor_StairU(c, from.x, from.z);
+    float x0, x1, z0, z1;
+    Floor_StairRect(c, &x0, &x1, &z0, &z1);
+    const bool alongX = c->dir == DIR_EAST || c->dir == DIR_WEST;
+    const float across = alongX ? fabsf(from.z - (z0 + z1) * 0.5f) : fabsf(from.x - (x0 + x1) * 0.5f);
+    const bool lined = across < 2.4f && (up ? (u > -3.0f && u < 0.4f) : (u > FLOOR_STAIR_LEN - 0.4f && u < FLOOR_STAIR_LEN + 3.0f));
+    if (lined) Floor_StairPoint(c, up ? FLOOR_STAIR_LEN + 1.5f : -1.5f, wx, wz);
+    else { *wx = nx; *wz = nz; }
+    return true;
+}
+
 #define ENEMY_EYE_STAND 0.63f
 
 // Does a sight line that runs between heights lo and hi over tile (x, z) hit anything there? A wall stops it below its top; in the

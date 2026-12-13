@@ -237,6 +237,8 @@ static void SyncPlayerCamera(PlayerController *player) {
 void InitPlayerController(PlayerController *player, float startX, float startZ) {
     player->position = (Vector3){ startX, 0.0f, startZ };
     player->groundY = 0.0f;
+    player->fallPeakY = 0.0f;
+    player->landedDrop = 0.0f;
     player->velocityY = 0.0f;
     player->radius = 0.35f;
     player->height = 1.8f;
@@ -480,6 +482,8 @@ bool DamagePlayer(PlayerController *player, float amount, Vector3 from) {
 void TeleportPlayer(PlayerController *player, Vector3 pos, float yaw) {
     player->position = pos;
     player->groundY = pos.y;
+    player->fallPeakY = pos.y;                 // a teleport is not a fall
+    player->landedDrop = 0.0f;
     player->moveVel = (Vector3){ 0.0f, 0.0f, 0.0f };
     player->knock = (Vector3){ 0.0f, 0.0f, 0.0f };
     player->velocityY = 0.0f;
@@ -691,6 +695,8 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
     }
 
     // 3. Gravity & Vertical Physics. Ground is the floor or the top of a stair step.
+    const bool wasGrounded = player->isGrounded;
+    player->landedDrop = 0.0f;
     float gravity = PLAYER_GRAVITY;
     float ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
                          Floor_DeckGround(map, player->position.x, player->position.z, player->position.y));
@@ -715,6 +721,12 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
         }
     }
     player->groundY = ground;
+    if (player->isGrounded) {                                           // how far the feet fell, from the highest point since they left the ground
+        if (!wasGrounded) player->landedDrop = player->fallPeakY - player->position.y;
+        player->fallPeakY = player->position.y;
+    } else if (player->position.y > player->fallPeakY) {
+        player->fallPeakY = player->position.y;
+    }
     if (player->sliding && !player->isGrounded) EndSlide(player);       // off a step and into the air
     if (player->isGrounded) player->jumpedSprinting = false;            // a dive belongs to the jump it was started in
     // The dive lands into its roll, and the roll ends after its time (a dive that has somehow not landed long after it should have still lets go).

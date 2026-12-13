@@ -319,6 +319,30 @@ static void PlayerChecks(void)
         Walk(&q, f, (Vector2){ 0, 0 }, 0, 2.0f, NULL, NULL);
         Check(fabsf(q.position.y) < 0.01f, "from half way down it falls the rest");
     }
+    {   // how far the feet fell (PlayerController.landedDrop, which the game turns into lost health)
+        const bool alongX = c->dir == DIR_EAST || c->dir == DIR_WEST;
+        const int off = c->side ? 0 : STAIR_WIDE_TILES;
+        const float dx = TileW(alongX ? c->x0 + 2 : c->x0 + off), dz = TileW(alongX ? c->z0 + off : c->z0 + 2);
+        PlayerController p = Place((Vector3){ dx, LEVEL_HEIGHT, dz }, 0.0f);
+        p.isGrounded = false;
+        float seen = 0.0f; int landings = 0;
+        for (int i = 0; i < 120; ++i) { PlayerStep(&p, (Vector2){ 0, 0 }, DT, f); if (p.landedDrop > 0.0f) { ++landings; if (p.landedDrop > seen) seen = p.landedDrop; } }
+        Check(landings == 1 && fabsf(seen - LEVEL_HEIGHT) < 0.05f, "falling through the drop reports one landing, 6 m down");
+        Check(fabsf(PlayerFallDamage(seen) - 28.0f) < 0.5f, "which is 28 health");
+        PlayerController j = Place(foot, 0.0f);
+        float jumpDrop = 0.0f;
+        for (int i = 0; i < 90; ++i) { if (i == 5) PlayerTryJump(&j); PlayerStep(&j, (Vector2){ 0, 0 }, DT, f); if (j.landedDrop > jumpDrop) jumpDrop = j.landedDrop; }
+        Check(jumpDrop > 0.5f && jumpDrop < PLAYER_FALL_SAFE_DROP - 0.5f && PlayerFallDamage(jumpDrop) == 0.0f, "a jump lands from about a metre (it peaks at 1.2) and costs nothing: the safe drop is twice that");
+        PlayerController t = Place((Vector3){ foot.x, LEVEL_HEIGHT, foot.z }, 0.0f);
+        PlayerStep(&t, (Vector2){ 0, 0 }, DT, f);
+        float tele = t.landedDrop;
+        Check(tele == 0.0f && t.position.y > -0.01f, "being put somewhere (a teleport) is not a fall");
+        PlayerController d = Place((Vector3){ dx, 2.4f, dz }, 0.0f);
+        d.isGrounded = false;
+        float two = 0.0f;
+        for (int i = 0; i < 120; ++i) { PlayerStep(&d, (Vector2){ 0, 0 }, DT, f); if (d.landedDrop > two) two = d.landedDrop; }
+        Check(fabsf(two - 2.4f) < 0.05f && PlayerFallDamage(two) == 0.0f, "a 2.4 m drop is reported as 2.4 m and costs nothing");
+    }
     {   // landing: a slab is thin, and a fast fall must not pass through it
         int ox = 0, oz = 0, found = 0;
         for (int z = s->z0 + 3; z <= s->z1 - 3 && !found; ++z)

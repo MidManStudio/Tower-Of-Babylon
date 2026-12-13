@@ -278,6 +278,19 @@ static inline float Floor_StairU(const Connector *c, float x, float z)
         default:        return z1 - z;
     }
 }
+// The point `u` metres along the stair's middle line from the foot edge (negative: before the first step; more than the stair's length:
+// past the top).
+static inline void Floor_StairPoint(const Connector *c, float u, float *x, float *z)
+{
+    float x0, x1, z0, z1;
+    Floor_StairRect(c, &x0, &x1, &z0, &z1);
+    switch (c->dir) {
+        case DIR_EAST:  *x = x0 + u; *z = (z0 + z1) * 0.5f; break;
+        case DIR_WEST:  *x = x1 - u; *z = (z0 + z1) * 0.5f; break;
+        case DIR_SOUTH: *z = z0 + u; *x = (x0 + x1) * 0.5f; break;
+        default:        *z = z1 - u; *x = (x0 + x1) * 0.5f; break;
+    }
+}
 #define FLOOR_STAIR_LEN   ((float)STAIR_RUN_TILES * TILE_SIZE)
 #define FLOOR_STAIR_TREAD (FLOOR_STAIR_LEN / (float)STAIR_STEPS)
 #define FLOOR_STAIR_RISE  (LEVEL_HEIGHT / (float)STAIR_STEPS)
