@@ -76,6 +76,14 @@ int PickupPool_Count(const PickupPool *pool)
 
 const Pickup *PickupPool_Get(const PickupPool *pool, int i) { return (i >= 0 && i < MAX_PICKUPS) ? &pool->p[i] : NULL; }
 
+int Pickup_LoadedRounds(PickupKind kind)
+{
+    const WeaponId w = Pickup_Weapon(kind);
+    if (w == WEAPON_HANDS) return 1;
+    const WeaponDef *d = Weapon_Def(w);
+    return d->kind == WEAPON_KIND_GUN ? d->pickupAmmo : 1;
+}
+
 static void Place(PickupPool *pool, PickupKind kind, int tx, int tz)
 {
     for (int i = 0; i < MAX_PICKUPS; ++i) {
@@ -84,7 +92,7 @@ static void Place(PickupPool *pool, PickupKind kind, int tx, int tz)
         pool->p[i].kind = kind;
         pool->p[i].pos = (Vector3){ (float)tx * TILE_SIZE, 0.0f, (float)tz * TILE_SIZE };
         pool->p[i].phase = (float)(Rand(pool) % 628) / 100.0f;
-        pool->p[i].count = Pickup_IsAmmo(kind) ? Ammo_BoxAmount(Pickup_AmmoType(kind)) : (kind == PICKUP_FLASHLIGHT ? pool->flashlightSecs : 1);
+        pool->p[i].count = Pickup_IsAmmo(kind) ? Ammo_BoxAmount(Pickup_AmmoType(kind)) : (kind == PICKUP_FLASHLIGHT ? pool->flashlightSecs : Pickup_LoadedRounds(kind));
         pool->p[i].ignoreT = 0.0f;
         return;
     }

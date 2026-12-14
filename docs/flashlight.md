@@ -39,6 +39,14 @@ A second shader program, `HIGHP_FLASH_VS_ES2` and `HIGHP_FLASH_FS_ES2`, kept apa
 
 `DrawFloorMapFlashlight(light, eye, glowFallback)` is called before drawing each frame. A quad the lighting left black (all corners under 3/255) used to be skipped, which is most of the dark patches, and a surface that is not drawn cannot be lit. With the flashlight on, a black quad the beam can reach is drawn anyway: it is tested as a sphere around the quad against the cone, widened by the angle the sphere covers from the light, and the range. Quads the beam cannot reach are still skipped. With `glowFallback`, the corners within 6 m of the player get the glow added to their light value instead, so a phone without the beam shader still gets something.
 
+### `torch_rules.h` and `torch_rules.c`
+
+The switch and the battery as pure rules over a bag and a `Flashlight`, the one place both games ask (single play's `GameSim` and a session's `net_server.c`). `TorchRules_Toggle(inv, torch, alive, &added)`: nothing without a flashlight in the bag or for a player who is not up; a flat light that is off loads a battery from the bag if there is one (`TORCH_LOADED`, which switches it on) and otherwise stays off (`TORCH_FLAT_NO_BATTERY`); anything else is switched (`TORCH_SWITCHED`). `TorchRules_LoadBattery`: `TORCH_NO_FLASHLIGHT` (the battery is kept), `TORCH_NOTHING` (no battery), `TORCH_FULL` (the light holds more than the capacity less half a battery: `Flashlight_AddBattery` refuses so a battery is never half wasted, and it is kept), `TORCH_LOADED` (the battery is used up; `added` is the seconds). The messages and sounds are the callers' (`SayTorch` in `game_sim.c`). Single play's behaviour did not change when these moved.
+
+### The flashlight in a session (protocol 15)
+
+Each player has a `Flashlight` on the server (`NetServerClient.torch`): on and charge are the server's, and everything about it is decided there. The LIGHT button (`NET_BTN_LIGHT`, a one-off press) and USE on the flashlight in the inventory screen are `TorchRules_Toggle`; USE on a battery is `TorchRules_LoadBattery`. Each tick `Flashlight_Update` drains it (1 second of charge a second while it is on) and puts it out when it is flat; a player who goes down loses the light (`NetVitals_Allow` keeps the LIGHT press from a downed player too, and the tick switches a lit one off), and a respawn gives a fresh empty light. A floor flashlight (`PICKUPS_SESSION`) holds `start_secs`; picking one up gives the player that charge (`Flashlight_Give`), and putting it down leaves it on the floor with the charge it has, the player's light empty. The owner's state carries `torchOn` and `torchCharge`, and every other player has a `lamp` byte in the snapshot. On the screen: `SessionTouchView_Fill` fills `hasTorch` (a flashlight is in the bag: the LIGHT button exists), `torchOn`, `torchLow`, `torchFlat`, `torchFraction`, `torchSecs`; `main.c` keeps a `Flashlight g_netTorch` whose on and charge are the server's and whose beam swing and flicker are its own (cosmetic: `Flashlight_Update` on the camera's look), plays the switch's click when `on` changes and the battery's click when the charge jumps up, and `PlayUI_Draw3D` lights the floor with it exactly as single play does (the beam shader, or the glow when there is none). Another player's lit lamp is a bright block held out in front of their figure with a faint beam along where they look; it does **not** light the world (the beam shader takes one light), which is a known limit below.
+
 ### Items, pickups and wiring
 
 - Items: `ITEM_FLASHLIGHT` (a new kind, `KIND_TOOL`: one to a slot, USE button, no equip) and `ITEM_BATTERY` (a consumable, stack 6). Icons in `inventory_ui.c`.
@@ -54,6 +62,10 @@ Build line in the file. The rules are tested against a fixed set of numbers set 
 ### `tests/shader_gles_test.py`
 
 See `testing.md`. It compiles all four shaders with Mesa's GLSL ES compiler, checks the attribute and uniform names raylib and `highp_shader.c` look for, renders a floor and a wall, and compares the pixels with the beam maths written again in Python: the pool of light matches to within 0.5/255 on black surfaces and on lit ones, nothing outside the cone is lit, the light is warm, strength scales it, and with strength 0 the beam shader draws exactly the same pixels as the plain one. It also proves it can fail (a deliberately broken shader is refused).
+
+### `tests/torch_rules_headless.c`
+
+The rules with no game around them: the switch (no flashlight, not alive, on, off, a light that is on is always switched off, a flat light with and without a battery), the battery (no flashlight, none in the bag, loaded whole, refused above capacity less half a battery, filled to the capacity and no further, and used up only when it went in). Under the sanitizers like the other pure tests. The session half is in `tests/net_gvex_test.c` ("the flashlight in a session"): the LIGHT button with and without a flashlight, the drain (a second a second), the lamp on another player's screen, the charge on this one, going flat, a battery by the button and by USE, a full light keeping the battery, USE on the flashlight, going down, the HUD fields (LOW, FLAT, the fraction), putting the flashlight down with its charge, a respawn.
 
 ### The other tests that cover it
 
@@ -85,4 +97,5 @@ The picture of the real thing. It takes the quads `renderer_headless` wrote (the
 - There are no normals, so the beam lights a surface the same however it is turned to the light, and there are no shadows: a surface in the cone behind a corner is lit if it is drawn at all.
 - Enemies and pickups are lit by the beam (they are drawn with the shader) but not by the light map. The first person hands and the tracers are not lit by it.
 - Enemies do not react to the flashlight yet.
+- **Another player's torch does not light the world** in a session (the beam shader takes one light: your own). Their figure shows a lit lamp and a faint beam only. The light on a remote player is also not predicted for your own switch: your light turns on when the server's answer arrives (about a round trip).
 - The flashlight has no hand model; the light just starts a little below and to the right of the eye.

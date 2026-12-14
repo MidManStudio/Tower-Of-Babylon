@@ -70,8 +70,8 @@ Slot count: `INV_COLS`, `INV_ROWS` (the screen has room for 4 by 3; more needs a
 
 ## Known limits
 
-- **A session's weapons are not in the bag** (two arsenal slots, as before); single play's are. The merge of the two (docs/parity.md) makes one rule. A session's flashlight and batteries are carried and dropped but do nothing until `parity.md` step 2, and a floor flashlight holds no charge yet.
-- **A gun put down and picked up again is loaded fresh in both games**, so emptying the magazine, dropping the gun and picking it up refills it (and in single play the rounds that were in it also go back to the bag first, so ammo can be made that way). A fix is for a gun's pickup to carry the rounds that were in it. Not done: it is a game rule to decide.
+- **A session's weapons are not in the bag** (two arsenal slots, as before); single play's are. The merge of the two (docs/parity.md) makes one rule. A session's flashlight and batteries work (`flashlight.md`, "The flashlight in a session").
+- **A gun keeps the rounds that are in it** when it is put down, in both games: its pickup's count is the rounds loaded (a floor gun holds its clip, `Pickup_LoadedRounds`), picking it up gives them back (`BagRules_Take` / `NetGear_Pickup`), and the rounds no longer go back to the bag when a gun is put down, so ammo cannot be made by dropping and picking up a gun. Melee weapons hold 1.
 
 - Dropped items and floor pickups vanish when the floor is rebuilt, which happens each time it is entered.
 - No weight, no equipment slots, no hotbar, no item use on the world (keys, doors), no reload. Medkits, stim shots and the pipe are the only items with effects of their own (the battery loads the flashlight).

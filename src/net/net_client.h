@@ -37,6 +37,8 @@ typedef struct { uint8_t hp, extra, status, bleed, heal; } NetClientVitals;
 typedef struct { uint8_t w0, w1, cur, mag, cond, ammo; } NetClientGear;     // ammo: the bag of the kind the gun in hand uses
 // The bag the server says the player has (NetOwnerState: bagItem, bagCount): the inventory screen and the heal button show it. An ItemId and a count per slot.
 typedef struct { uint8_t item[NET_BAG_SLOTS], count[NET_BAG_SLOTS]; } NetClientBag;
+// This player's flashlight as the server says (NetOwnerState: torchOn, torchCharge): the beam, the LIGHT button and the charge show it. Off and empty until it says otherwise.
+typedef struct { bool on; float charge; } NetClientTorch;
 
 typedef struct {
     NetTransport    tp;
@@ -81,6 +83,7 @@ typedef struct {
     uint8_t         cheatFlags;                // the cheats on for this player (NET_CHEAT_*), as the newest snapshot says: the prediction steps under them
     NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
     NetClientBag    bag;                       // and what is in the bag (empty until it says otherwise)
+    NetClientTorch  torch;                     // and the state of their flashlight
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
@@ -110,6 +113,8 @@ float   NetClient_RespawnLeft(const NetClient *c);
 uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id);
 // What another player's hands are doing (NetRemote.act; NET_ACT_LEFT, NET_ACT_PHASE): 0 at rest or when nobody is there.
 uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id);
+// Whether another player's flashlight is on (NetRemote.lamp), from the newest snapshot that has them; false when nobody is there.
+bool    NetClient_RemoteLamp(const NetClient *c, uint8_t id);
 // The downed player nearest to this player, within `range` metres (as the screen shows both), and its id. False if there is none. The prompt to hold USE.
 bool    NetClient_NearestDowned(const NetClient *c, double nowMs, float range, uint8_t *id);
 // For the audience: the next player after `afterId` (wrapping round, never this player) who can be watched: not in the audience, standing ones before downed ones.

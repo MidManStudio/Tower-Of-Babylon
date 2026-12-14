@@ -764,14 +764,18 @@ int main(void)
                 seen[pk->kind]++;
                 if (Pickup_IsAmmo(pk->kind) && pk->count != Ammo_BoxAmount(Pickup_AmmoType(pk->kind))) ++badCount;
                 if (pk->kind == PICKUP_FLASHLIGHT) { if (pk->count != (int)Flashlight_Config()->startSecs) ++badCount; }
-                else if (!Pickup_IsAmmo(pk->kind) && pk->count != 1) ++badCount;
+                else if (!Pickup_IsAmmo(pk->kind)) {                  // a gun holds its clip (pickup_ammo), everything else is 1
+                    const WeaponId pw = Pickup_Weapon(pk->kind);
+                    const int want = (pw != WEAPON_HANDS && Weapon_Def(pw)->kind == WEAPON_KIND_GUN) ? Weapon_Def(pw)->pickupAmmo : 1;
+                    if (pk->count != want) ++badCount;
+                }
                 if (floorNo < 3 && pk->kind == PICKUP_RIFLE && floorNo < 3) ++riflesBefore3;
                 if (floorNo < 3 && pk->kind == PICKUP_RIFLE_AMMO) ++rifleAmmoBefore3;
                 if (pk->kind == PICKUP_MEDKIT) ++medkits;
                 if (pk->kind == PICKUP_STIM) ++stims;
             }
         }
-        Check(badCount == 0, "every box holds what weapons.mdix says (8, 6 or 24), a flashlight holds flashlight.mdix's start_secs, and every weapon, medkit and battery is 1");
+        Check(badCount == 0, "every box holds what weapons.mdix says (8, 6 or 24), a flashlight holds flashlight.mdix's start_secs, a gun the rounds of its clip (pickup_ammo), and every melee weapon, medkit, stim shot and battery is 1");
         Check(riflesBefore3 == 0 && rifleAmmoBefore3 == 0, "no rifle and no rifle rounds before floor 3");
         Check(seen[PICKUP_PIPE] > 0 && seen[PICKUP_PISTOL] > 0 && seen[PICKUP_SHOTGUN] > 0 && seen[PICKUP_RIFLE] > 0 && seen[PICKUP_SHELLS] > 0 && seen[PICKUP_RIFLE_AMMO] > 0 && seen[PICKUP_AMMO] > 0,
               "over 60 floors every kind of pickup turns up");

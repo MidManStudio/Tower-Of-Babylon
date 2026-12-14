@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/quick_use.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/quick_use.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -364,7 +364,7 @@ int main(void)
         NetMsg none; memset(&none, 0, sizeof none); none.kind = NET_MSG_SNAPSHOT;
         const size_t n0 = NetProto_Encode(&none, buf, sizeof buf);
         Check(n0 > 0, "(an empty snapshot encodes)");
-        Check(n - n0 == 3u * 20u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 20 (with what their hands are doing, and their team)");
+        Check(n - n0 == 3u * 21u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 21 (with what their hands are doing, their team and whether their light is on)");
 
         NetMsg bad = m;
         bad.u.snap.nMonster = 1; bad.u.snap.monster[0].kind = NET_MON_KINDS;
@@ -807,6 +807,11 @@ int main(void)
         }
         Check(onlyOurs && guns >= 2, "the server's floor has weapons on it, boxes of rounds, and what goes in a bag, and nothing else");
         Check(medkits == 2 && stims == 2 && lights == 1 && batteries == 2, "the bag things are two medkits, two stim shots, a flashlight and two batteries (a team shares them)");
+        {   // a flashlight on the floor holds the charge flashlight.mdix says
+            int lightCharge = -1;
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && g_srv.items.p[i].kind == PICKUP_FLASHLIGHT) lightCharge = g_srv.items.p[i].count;
+            Check(lightCharge == (int)Flashlight_Config()->startSecs && lightCharge > 0, "and the flashlight holds its start charge (flashlight.mdix)");
+        }
         Check(pistolBoxes == 2 && shellBoxes == 2 && rifleBoxes == 2, "floor 3 holds two boxes of the rounds of each of the three guns it has (pistol, shells from floor 2, rifle from floor 3)");
         Check(g_cl[0].gear.cur == 0 && g_cl[0].gear.w0 == 0 && g_cl[0].gear.w1 == 0 && g_cl[1].gear.cur == 0, "and the players start holding nothing but their hands");
 
@@ -1184,12 +1189,69 @@ int main(void)
             Inventory_Init(inv);
             g_srv.items.p[0] = (Pickup){ .active = true, .kind = PICKUP_FLASHLIGHT, .count = 90, .pos = { base.x + 0.4f, 0.0f, base.z } };
             g_press[0] = NET_BTN_USE; Run(300.0);
-            Check(Inventory_Count(inv, ITEM_FLASHLIGHT) == 1 && g_srv.c[0].torchSecs == 90, "a flashlight goes in the bag as one item, and the server remembers its 90 seconds");
+            Check(Inventory_Count(inv, ITEM_FLASHLIGHT) == 1 && g_srv.c[0].torch.charge == 90.0f && !g_srv.c[0].torch.on, "a flashlight goes in the bag as one item, and the player's light has its 90 seconds (off)");
             const int slot = BagRules_FirstSlot(inv, ITEM_FLASHLIGHT);
             g_drop[0] = slot + 1; Run(300.0);
             int found = -1;
             for (int i = 0; i < MAX_PICKUPS; ++i) if (g_srv.items.p[i].active && g_srv.items.p[i].kind == PICKUP_FLASHLIGHT) found = i;
-            Check(found >= 0 && g_srv.items.p[found].count == 90 && Inventory_Count(inv, ITEM_FLASHLIGHT) == 0, "put down, it holds its 90 seconds again (not 1)");
+            Check(found >= 0 && g_srv.items.p[found].count == 90 && Inventory_Count(inv, ITEM_FLASHLIGHT) == 0 && g_srv.c[0].torch.charge == 0.0f && !g_srv.c[0].torch.on, "put down, it holds its 90 seconds again (not 1), and the player has no charge now");
+        }
+        {   // the flashlight in a session: the LIGHT button, the drain, the battery, the lamp the others see (docs/flashlight.md)
+            PickupPool_Clear(&g_srv.items);
+            Inventory_Init(inv); Flashlight_Init(&g_srv.c[0].torch);
+            HudView hvt; memset(&hvt, 0, sizeof hvt);
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(!g_srv.c[0].torch.on && !g_cl[0].torch.on, "with no flashlight in the bag the LIGHT button does nothing");
+            SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hvt);
+            Check(!hvt.hasTorch, "and the screen has no LIGHT button for it");
+            Inventory_Add(inv, ITEM_FLASHLIGHT, 1); Flashlight_Give(&g_srv.c[0].torch, 90.0f);
+            Run(300.0);
+            SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hvt);
+            Check(hvt.hasTorch && !hvt.torchOn && !hvt.torchFlat && !hvt.torchLow && hvt.torchSecs > 89.0f, "the screen knows it has a flashlight, off, with its charge");
+            Check(fabsf(hvt.torchFraction - 90.0f / Flashlight_Config()->capacitySecs) < 0.01f, "and the fraction of the most it holds");
+            g_srv.c[0].torch.charge = 30.0f; Run(300.0);
+            memset(&hvt, 0, sizeof hvt); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hvt);
+            Check(hvt.torchLow && !hvt.torchFlat, "below a fifth it is LOW (flashlight.mdix low_fraction), not flat");
+            g_srv.c[0].torch.charge = 50.0f; Run(300.0);
+            memset(&hvt, 0, sizeof hvt); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hvt);
+            Check(!hvt.torchLow, "and not above it");
+            g_srv.c[0].torch.charge = 90.0f; Run(300.0);
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(g_srv.c[0].torch.on && g_cl[0].torch.on, "the LIGHT button switches it on, on the server and on their screen");
+            Check(NetClient_RemoteLamp(&g_cl[1], 0) && !NetClient_RemoteLamp(&g_cl[0], 1), "and the other player's screen sees their lamp lit (and not the one that is off)");
+            const float c0 = g_srv.c[0].torch.charge;
+            Run(3000.0);
+            Check(fabsf((c0 - g_srv.c[0].torch.charge) - 3.0f) < 0.2f && fabsf(g_cl[0].torch.charge - g_srv.c[0].torch.charge) < 0.2f, "it drains one second of charge a second while it is on, and the screen has the charge");
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            const float c1 = g_srv.c[0].torch.charge;
+            Run(1500.0);
+            Check(!g_srv.c[0].torch.on && !g_cl[0].torch.on && !NetClient_RemoteLamp(&g_cl[1], 0) && g_srv.c[0].torch.charge == c1, "pressed again it goes off, the lamp goes out for the others, and nothing drains");
+            g_srv.c[0].torch.charge = 2.0f; g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(g_srv.c[0].torch.on, "(set up: a nearly flat light, on)");
+            Run(2500.0);
+            memset(&hvt, 0, sizeof hvt); SessionTouchView_Fill(&g_cl[0], g_now, &g_quick, false, &hvt);
+            Check(!g_srv.c[0].torch.on && g_srv.c[0].torch.charge <= 0.0f && hvt.torchFlat && !hvt.torchOn, "it goes out when it runs flat, and the screen says FLAT");
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(!g_srv.c[0].torch.on, "a flat light with no battery stays off");
+            Inventory_Add(inv, ITEM_BATTERY, 2);
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(g_srv.c[0].torch.on && g_srv.c[0].torch.charge > 90.0f && Inventory_Count(inv, ITEM_BATTERY) == 1, "with a battery in the bag the button loads one (+100 seconds) and the light comes on");
+            g_srv.c[0].torch.charge = 150.0f; g_useItem[0] = ITEM_BATTERY; Run(300.0);
+            Check(g_srv.c[0].torch.charge > 190.0f && Inventory_Count(inv, ITEM_BATTERY) == 0, "USE on a battery in the inventory loads it, up to the most the light holds");
+            Inventory_Add(inv, ITEM_BATTERY, 1);
+            g_srv.c[0].torch.charge = Flashlight_Config()->capacitySecs; g_useItem[0] = ITEM_BATTERY; Run(300.0);
+            Check(Inventory_Count(inv, ITEM_BATTERY) == 1, "a full light does not take a battery: it is kept");
+            g_useItem[0] = ITEM_FLASHLIGHT; Run(300.0);
+            Check(!g_srv.c[0].torch.on, "USE on the flashlight in the inventory is the same switch");
+            g_useItem[0] = ITEM_FLASHLIGHT; Run(300.0);
+            Check(g_srv.c[0].torch.on, "(and back on)");
+            g_srv.c[0].vit.status = NETV_DOWNED; g_srv.c[0].vit.hp = 0.0f; g_srv.c[0].vit.bleed = 30.0f;
+            Run(200.0);
+            Check(!g_srv.c[0].torch.on && !g_cl[0].torch.on && !NetClient_RemoteLamp(&g_cl[1], 0), "a player who goes down loses the light");
+            g_press[0] = NET_BTN_LIGHT; Run(300.0);
+            Check(!g_srv.c[0].torch.on, "and cannot switch it on while down");
+            g_srv.c[0].vit.status = NETV_ALIVE; g_srv.c[0].vit.hp = 100.0f; g_srv.c[0].vit.bleed = 0.0f; Run(300.0);
+            Inventory_Init(inv); Flashlight_Init(&g_srv.c[0].torch);
         }
         {   // the reserve: the rounds in the bag of the gun's kind, as many as there are (several stacks hold more than 99), and the bag is shown whole
             Inventory_Init(inv);
@@ -1744,9 +1806,9 @@ int main(void)
         static NetClient cx;
         memset(&cx, 0, sizeof cx);
         cx.id = 0; cx.snapCount = 1; cx.snaps[0].n = 3;
-        cx.snaps[0].r[0] = (NetRemote){ 1, 0, 0, 0, 0, 0, NET_REM_DOWNED, 0, 0 };
-        cx.snaps[0].r[1] = (NetRemote){ 2, 0, 0, 0, 0, 0, NET_REM_GROUNDED, 0, 0 };
-        cx.snaps[0].r[2] = (NetRemote){ 3, 0, 0, 0, 0, 0, NET_REM_AUDIENCE, 0, 0 };
+        cx.snaps[0].r[0] = (NetRemote){ 1, 0, 0, 0, 0, 0, NET_REM_DOWNED, 0, 0, .lamp = 0 };
+        cx.snaps[0].r[1] = (NetRemote){ 2, 0, 0, 0, 0, 0, NET_REM_GROUNDED, 0, 0, .lamp = 0 };
+        cx.snaps[0].r[2] = (NetRemote){ 3, 0, 0, 0, 0, 0, NET_REM_AUDIENCE, 0, 0, .lamp = 0 };
         Check(NetClient_NextSpectatable(&cx, -1) == 2, "of a downed player, a standing one and one in the audience, the standing one is watched first");
         Check(NetClient_NextSpectatable(&cx, 2) == 2, "and after it, with nobody else standing, it comes round to the same one (never the downed, never the audience, never oneself)");
         Check(NetClient_CanSpectate(&cx, 1) && NetClient_CanSpectate(&cx, 2) && !NetClient_CanSpectate(&cx, 3) && !NetClient_CanSpectate(&cx, 0) && !NetClient_CanSpectate(&cx, -1) && !NetClient_CanSpectate(&cx, 9), "the downed can be watched, the audience, oneself, and ids that do not exist cannot");
@@ -1849,13 +1911,14 @@ int main(void)
         Check(wait > 0.5f && wait <= 1.0f, "the one who is out is told how much of the wait is left");
         // the wait, then back: at the start, full health, nothing in their hands, the same team
         g_pinOn = 0;
-        SetReserve(1, AMMO_PISTOL, 12); Inventory_Add(&g_srv.c[1].inv, ITEM_MEDKIT, 2); Arsenal_Give(&g_srv.c[1].arsenal, WEAPON_PISTOL);        // (they had something: it does not come back with them)
+        SetReserve(1, AMMO_PISTOL, 12); Inventory_Add(&g_srv.c[1].inv, ITEM_MEDKIT, 2); Arsenal_Give(&g_srv.c[1].arsenal, WEAPON_PISTOL);
+        Inventory_Add(&g_srv.c[1].inv, ITEM_FLASHLIGHT, 1); Flashlight_Give(&g_srv.c[1].torch, 50.0f); Flashlight_Toggle(&g_srv.c[1].torch);        // (they had something: it does not come back with them)
         Run(3500.0);
         Check(g_srv.c[1].vit.status == NETV_AUDIENCE && NetClient_RespawnLeft(&g_cl[1]) < wait - 0.2f && NetClient_RespawnLeft(&g_cl[1]) > 0.0f, "the wait runs down on their screen, and they are still out after 3.7 s of the 5");
         Run(2500.0);
         const NetMode *ffa = NetModes_Get(1);
         Check(ffa->respawnSecs == 5.0f && g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[1].vit.hp == full, "after the mode's 5 seconds they are back at full health");
-        Check(g_srv.c[1].arsenal.current == WEAPON_HANDS && !g_srv.c[1].arsenal.owned[WEAPON_PISTOL] && Reserve(1, AMMO_PISTOL) == 0 && Inventory_UsedSlots(&g_srv.c[1].inv) == 0, "with nothing in their hands but their fists, and nothing in the bag");
+        Check(g_srv.c[1].arsenal.current == WEAPON_HANDS && !g_srv.c[1].arsenal.owned[WEAPON_PISTOL] && Reserve(1, AMMO_PISTOL) == 0 && Inventory_UsedSlots(&g_srv.c[1].inv) == 0 && !g_srv.c[1].torch.on && g_srv.c[1].torch.charge == 0.0f, "with nothing in their hands but their fists, nothing in the bag, and no light");
         Check(hypotf(g_srv.c[1].player.position.x - g_srv.map.startX, g_srv.c[1].player.position.z - g_srv.map.startZ) < 2.0f, "at the start of the floor");
         Check(g_srv.c[1].team == 1 && g_cl[1].vit.status == NETV_ALIVE && NetClient_RespawnLeft(&g_cl[1]) == 0.0f, "on their own team still, and their screen has them alive");
         Check(g_cl[1].corrections > 0 || g_cl[1].hardSnaps > 0, "(their screen took the jump back to the start as a correction)");

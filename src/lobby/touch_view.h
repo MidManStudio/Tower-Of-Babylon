@@ -14,7 +14,7 @@
 // RELOAD (the gun in hand has room in its magazine and rounds in the bag) and DROP (a weapon is in hand). ONE function, used both to draw the buttons (play_ui.c) and to decide which ones take a touch
 // (main.c, InputContext), so that a button that is drawn can be pressed and one that can be pressed is drawn: the first session HUD had the input side and no picture, and
 // the buttons were not there to be found. Fills only those fields of `hv` (alive, useShown, useLabel, weaponsOwned, the weapon wheel: wheelShown / wheelCount / wheelCurrent /
-// wheelWeapon, reloadShown, dropShown, and the heal button: healShown / healItem / healCount / healSwapShown / healUseful / healBusy / stim01); the rest is the caller's.
+// wheelWeapon, reloadShown, dropShown, and the heal button: healShown / healItem / healCount / healSwapShown / healUseful / healBusy / stim01, and the flashlight: hasTorch / torchOn / torchLow / torchFlat / torchFraction / torchSecs; torchLevel is the caller's); the rest is the caller's.
 // The heal button is the one single play has (inventory/quick_use.h), filled from the bag the server says; `q` is the screen's own pick of medkit or stim shot, and
 // `bagOpen` (the inventory screen is up) makes it unusable. useLabel points at a buffer that is valid until the next call. `nowMs` is the clock the client's views run
 // on (NetClient_NearestDowned).

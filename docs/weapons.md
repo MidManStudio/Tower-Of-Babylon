@@ -120,7 +120,7 @@ All the numbers for weapons are in `assets/config/weapons.mdix` (and the shots t
 - Four weapons so far and three kinds of ammo. The pistol is set to hold-to-repeat as it always was (`fire_mode = FireMode.AUTO`); change it to `SEMI` in `weapons.mdix` for one shot per tap.
 - The pipe's blow hits horizontally in front of the player (`EnemiesMeleeHit` is a floor-plane arc); the chop is vertical to look at but the hit test is unchanged.
 - No sound yet: no punch, swing, shot, click or pickup sounds.
-- A gun picked up always brings its clip, as it did before magazines, so dropping and picking the same gun up again gives a fresh clip (the dropped gun's rounds go back to the bag, so nothing is lost, but a gun on the floor does not remember what was in it). Fixing it means a pickup carrying the rounds in its count, which the netcode chat should see first.
+- A gun on the floor holds the rounds that are in it: a floor-spawned gun its clip (`pickup_ammo`), one put down what was left in its magazine (the pickup's count; `Pickup_LoadedRounds`, `inventory.md`). Picking it up gives those back, so dropping and picking up a gun neither refills it nor makes ammo (the rounds no longer go back to the bag when a gun is put down). A gun with no magazine puts nothing on the floor with it: its rounds are in the bag.
 - Durability belongs to the weapon id, not to the item: a pipe dropped and picked up keeps its wear, and there is only one kind of pipe. A second pipe would need the wear carried by the item.
 - When the pipe breaks it is removed outright (no "broken pipe" item to repair or scrap); that is a design choice to confirm.
 - The reload sounds are borrowed from other effects and the reload pose was never seen on a screen.

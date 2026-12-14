@@ -163,6 +163,24 @@ int main(void)
         Check(BagRules_Take(&inv, &pool, 5, &item, &count) && Inventory_Count(&inv, ITEM_STIM) == 1, "and with one slot free it goes in");
     }
 
+    printf("a gun in the bag is one item and holds its rounds\n");
+    {
+        Inventory inv; Inventory_Init(&inv);
+        PickupPool pool; PickupPool_Clear(&pool);
+        pool.p[0] = Box(PICKUP_PISTOL, 9, at);
+        pool.p[1] = Box(PICKUP_PIPE, 1, at);
+        ItemId item = ITEM_NONE; int count = 0;
+        Check(BagRules_Take(&inv, &pool, 0, &item, &count) && item == Item_ForWeapon(WEAPON_PISTOL) && count == 9 && Inventory_Count(&inv, item) == 1, "a pistol with 9 rounds in it goes in as ONE pistol (a stack of 1), and the 9 are given back to the caller");
+        Check(BagRules_Take(&inv, &pool, 0, &item, &count) == false, "(and it is gone from the floor)");
+        Check(BagRules_Take(&inv, &pool, 1, &item, &count) && item == Item_ForWeapon(WEAPON_PIPE) && Inventory_Count(&inv, item) == 1, "so does the pipe");
+        PickupPool_Clear(&pool);
+        const int slot = BagRules_FirstSlot(&inv, Item_ForWeapon(WEAPON_PISTOL));
+        Check(BagRules_Drop(&inv, slot, &pool, &g_map, at, 1.0f, 0.0f, 5) == BAGDROP_DONE, "put down with 5 rounds left in it");
+        int pk = -1; for (int i = 0; i < MAX_PICKUPS; ++i) if (pool.p[i].active && pool.p[i].kind == PICKUP_PISTOL) pk = i;
+        Check(pk >= 0 && pool.p[pk].count == 5, "the pistol on the floor holds the 5, not its stack of 1");
+        Check(BagRules_Take(&inv, &pool, pk, &item, &count) && count == 5 && Inventory_Count(&inv, item) == 1, "and picked up again it gives the 5 back");
+    }
+
     printf("DROP: a slot onto the floor\n");
     {
         Inventory inv; Inventory_Init(&inv);

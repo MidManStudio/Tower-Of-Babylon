@@ -26,6 +26,9 @@ AmmoType   Pickup_AmmoType(PickupKind kind);        // which rounds a box holds;
 PickupKind Pickup_ForAmmo(AmmoType type);           // the box that holds that kind of rounds
 PickupKind Pickup_ForWeapon(WeaponId id);           // the pickup that is that weapon (the hands have none: PICKUP_PIPE is returned)
 WeaponId   Pickup_Weapon(PickupKind kind);          // which weapon a weapon pickup is; WEAPON_HANDS for the rest
+// What a thing of this kind holds when it lies on the floor new: a gun the rounds in it (its pickup_ammo), anything else 1. A weapon's pickup count is the rounds loaded in it, so
+// a gun put down keeps what was in it and picking it up again gives that back (not a fresh clip). A flashlight's count is its charge, a box's its rounds.
+int        Pickup_LoadedRounds(PickupKind kind);
 
 #define WEAPON_BIT(id) (1u << (id))
 #define OWNED_FLASHLIGHT 0x100u         // in the `owned` mask of Pickups_SpawnForFloor: the player has a flashlight

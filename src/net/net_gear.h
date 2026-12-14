@@ -22,7 +22,7 @@ typedef enum { NETGEAR_NOTHING = 0, NETGEAR_TOOK, NETGEAR_SWAPPED } NetGearResul
 // hand, the first held) is put on the floor in front of the player in its place. A gun comes with its pickup rounds in the magazine. Nothing when no weapon is in
 // reach or when the player already holds that one.
 NetGearResult NetGear_Pickup(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos, float yaw);
-// DROP: puts the weapon in hand on the floor in front of the player (its magazine is lost: a dropped gun is fresh when picked up again). False for the hands, or
+// DROP: puts the weapon in hand on the floor in front of the player (the rounds in its magazine stay with it: its pickup's count is the rounds loaded). False for the hands, or
 // when the floor has no room for one more.
 bool NetGear_Drop(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos, float yaw);
 // The cheat panel's give (docs/cheats.md): the weapon into the player's hands without a floor item: a free slot takes it, otherwise it replaces the one in hand (or the

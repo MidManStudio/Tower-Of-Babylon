@@ -205,6 +205,9 @@ static bool g_walkBegun;                     // the walk's first frame has built
 static PlayHands g_hands;                    // the player's own fists on a session's screen (lobby/play_hands.h)
 static bool g_netBagOpen;                    // the inventory screen is up in a session (the bag is the server's; the screen only asks)
 static int g_netBagSel = -1;                 // the slot highlighted on it, -1 for none
+static Flashlight g_netTorch;                // a session's own flashlight on this screen: on and charge are the server's; the beam's swing and flicker are this screen's (cosmetic)
+static bool g_netTorchWasOn;                 // for the switch's click
+static float g_netTorchCharge;               // for the battery's click (the charge jumped up)
 static bool g_netLightingDirty;              // the lights were built for a session's floor: a new run rebuilds solo's
 static float g_leaveArmed;                   // seconds left of a first press of the keyboard's leave
 
@@ -368,6 +371,7 @@ static void NetWalkFrame(void)
         PlayFx_Reset();                                   // no tracers and no hit marker from an earlier game
         CheatPanel_Reset();                               // and the cheat panel starts shut
         g_netBagOpen = false; g_netBagSel = -1;           // and the bag closed
+        Flashlight_Init(&g_netTorch); g_netTorchWasOn = false; g_netTorchCharge = 0.0f;       // and the light off
         g_netLightingDirty = true;
         g_walkBegun = true;
     }
@@ -386,6 +390,7 @@ static void NetWalkFrame(void)
         ictx.healUsable = tv.healShown && tv.healCount > 0 && !g_netBagOpen;
         ictx.healItem = tv.healItem;
         ictx.healSwapAvailable = tv.healSwapShown;
+        ictx.lightAvailable = tv.hasTorch;                 // the LIGHT button, when there is a flashlight in the bag
         ictx.useAvailable = tv.useShown;
         ictx.wheelAvailable = tv.wheelShown;
         ictx.wheelCount = tv.wheelCount;
@@ -453,6 +458,16 @@ static void NetWalkFrame(void)
         AudioEvents_Movement(dt, PlayerSpeed(me), me->isGrounded, me->velocityY, me->sprinting, me->sliding, me->exhausted, me->health.isAlive);
     }
     Lighting_UpdateAround((float)GetTime(), cam.position.x, cam.position.z);
+    {   // the flashlight: the server's on and charge, the beam's own swing and flicker; the click of the switch and of a battery going in
+        const NetClientTorch *tc = &g_session.client.torch;
+        const bool lit = standing && tc->on;
+        if (lit != g_netTorchWasOn) AudioEvents_Flashlight(lit);
+        if (tc->charge > g_netTorchCharge + 5.0f) AudioEvents_Battery();
+        g_netTorchWasOn = lit; g_netTorchCharge = tc->charge;
+        g_netTorch.on = lit; g_netTorch.charge = tc->charge;
+        const Vector3 lookNow = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
+        Flashlight_Update(&g_netTorch, dt, lookNow);
+    }
     {   // tracers and the hit marker (docs/net_shots.md): the player's own shot at once, other players' from the server, the creatures' bodies for them to end on
         if (shotDef) PlayFx_SpawnOwn(shotDef, &cam, &g_session.client.map, shotSpread);
         NetFxShot fx[8];
@@ -470,7 +485,7 @@ static void NetWalkFrame(void)
         Highp_Begin();
         BeginMode3D(cam);
             ViewClip_Apply(&cam, WORLD_NEAR, WORLD_FAR);
-            PlayUI_Draw3D(&g_session, &cam, nowMs);
+            PlayUI_Draw3D(&g_session, &cam, nowMs, standing ? &g_netTorch : NULL);
             Highp_FlashlightOff();
             DrawProjectilesSystem(cam.position);                                                  // the tracers: light that adds to what is behind it, after everything opaque
             if (standing) {                                   // the hands, over everything else in the 3D view, as in single play (not downed, not in the audience)

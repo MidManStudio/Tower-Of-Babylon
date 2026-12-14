@@ -20,6 +20,8 @@
 #include "../weapons/weapons.h"
 #include "../lighting/lighting.h"
 #include "../platform/platform.h"
+#include "../ui/highp_shader.h"
+#include "../flashlight/flashlight.h"
 #include "../ui/screen_fx.h"
 #include "session_ui.h"
 #include "touch_view.h"
@@ -136,7 +138,7 @@ static void DrawFists(Vector3 feet, float yaw, int weapon, uint8_t act, Color sk
 }
 
 // Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
-static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon, uint8_t act)
+static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon, uint8_t act, bool lamp)
 {
     Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
     if (downed) {
@@ -151,6 +153,13 @@ static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon,
     DrawSphere((Vector3){ feet.x, feet.y + 0.62f, feet.z }, 0.10f, col);
     const float fx = sinf(yaw), fz = cosf(yaw);
     DrawCube((Vector3){ feet.x + fx * 0.10f, feet.y + 0.62f, feet.z + fz * 0.10f }, 0.05f, 0.05f, 0.05f, Lit(WHITE, Lighting_AtPoint(feet)));
+    if (lamp) {                                                                // their flashlight is on: a lit lamp held out in front, and a faint beam along where they look
+        const Vector3 hold = { feet.x + fx * 0.28f - fz * 0.14f, feet.y + 0.42f, feet.z + fz * 0.28f + fx * 0.14f };
+        DrawCube(hold, 0.09f, 0.07f, 0.09f, (Color){ 255, 244, 190, 255 });
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawCylinderEx(hold, (Vector3){ hold.x + fx * 2.6f, hold.y - 0.05f, hold.z + fz * 2.6f }, 0.03f, 0.40f, 8, (Color){ 120, 105, 55, 255 });
+        EndBlendMode();
+    }
     DrawFists(feet, yaw, weapon, act, Lit((Color){ 215, 175, 140, 255 }, Lighting_AtPoint(feet)));
     DrawHeld(feet, yaw, weapon, act);
 }
@@ -200,11 +209,21 @@ static void DrawCreature(const NetMonsterView *m, uint32_t mapSeed, float dt)
     }
 }
 
-void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
+void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const Flashlight *torch)
 {
     const NetClient *c = &s->client;
     const Vector3 look = { cam->target.x - cam->position.x, cam->target.y - cam->position.y, cam->target.z - cam->position.z };
-    DrawFloorMapFlashlight(NULL, cam->position, false);                 // no torch in a session yet
+    {   // the player's own flashlight: held a little to the right of and below the eye, as in single play (main.c); the beam shader lights what it reaches, or a glow stands in
+        const AimFrame aim = Aim_FromCamera(cam);
+        const Vector3 torchPos = { cam->position.x + aim.forward.x * 0.10f + aim.right.x * 0.12f - aim.up.x * 0.08f,
+                                   cam->position.y + aim.forward.y * 0.10f + aim.right.y * 0.12f - aim.up.y * 0.08f,
+                                   cam->position.z + aim.forward.z * 0.10f + aim.right.z * 0.12f - aim.up.z * 0.08f };
+        if (torch && torch->level > 0.0f) {
+            const FlashlightConfig *fc = Flashlight_Config();
+            Highp_SetFlashlight(torchPos, torch->dir, cosf(fc->beamInnerDeg * DEG2RAD), cosf(fc->beamOuterDeg * DEG2RAD), fc->range, fc->strength * torch->level, fc->tint);
+        }
+        DrawFloorMapFlashlight(torch, torchPos, !Highp_FlashlightAvailable());
+    }
     DrawFloorMapCollapse(0.0f, 0.0f, -1.0f);                            // and no collapsing floor
     DrawFloorMapView(&c->map, cam->position, look, 0.0f);
     static const float closed[DOOR_COUNT] = { 0.0f, 0.0f };
@@ -219,7 +238,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs)
         Vector3 pos; float yaw;
         const uint8_t flags = NetClient_RemoteFlags(c, (uint8_t)id);
         if (flags & NET_REM_AUDIENCE) continue;                                                     // out of the match: not in the world any more
-        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags), NetClient_RemoteAct(c, (uint8_t)id));
+        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags), NetClient_RemoteAct(c, (uint8_t)id), NetClient_RemoteLamp(c, (uint8_t)id));
     }
     static double lastMs = 0.0;                                          // the screen's frame time, for easing the attack pose
     float dt = (float)((nowMs - lastMs) / 1000.0);

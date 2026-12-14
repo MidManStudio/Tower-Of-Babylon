@@ -160,6 +160,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
             c->gear = (NetClientGear){ m.u.snap.owner.w0, m.u.snap.owner.w1, m.u.snap.owner.cur, m.u.snap.owner.mag, m.u.snap.owner.cond, m.u.snap.owner.ammo };
             memcpy(c->bag.item, m.u.snap.owner.bagItem, sizeof c->bag.item);
             memcpy(c->bag.count, m.u.snap.owner.bagCount, sizeof c->bag.count);
+            c->torch.on = m.u.snap.owner.torchOn != 0; c->torch.charge = m.u.snap.owner.torchCharge;
         }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);
@@ -333,6 +334,15 @@ uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id)
         if (r) return r->act;
     }
     return 0;
+}
+
+bool NetClient_RemoteLamp(const NetClient *c, uint8_t id)
+{
+    for (int i = 0; i < c->snapCount; ++i) {
+        const NetRemote *r = Find(&c->snaps[i], id);
+        if (r) return r->lamp != 0;
+    }
+    return false;
 }
 
 uint8_t NetClient_RemoteTeam(const NetClient *c, uint8_t id)

@@ -2,7 +2,7 @@
 // as events), the stair clock and the doors through the whole simulation, death and coming back, the same result at any frame rate, the same
 // result on every run, and a scan that the simulation never reaches for a window, a clock, a sound card or the screen. Run from the
 // project root:
-//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/inventory/bag_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
+//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
 #ifdef GAME_SIM_HEADLESS_TEST
 
 #include <math.h>
@@ -694,7 +694,13 @@ int main(void)
         GameSim_DropSlot(&sim, slot);
         Drain();
         Check(!Arsenal_IsEquipped(&sim.arsenal, w) && sim.arsenal.mag[w] == 0, "dropping the gun empties its magazine");
-        Check(Inventory_Count(&sim.inv, ammoItem) == bagBefore + 7, "and the 7 rounds that were in it are in the bag");
+        Check(Inventory_Count(&sim.inv, ammoItem) == bagBefore, "and the 7 rounds that were in it stay with it: the bag is as it was (no ammo made by putting a gun down)");
+        int onFloor = -1;
+        for (int i = 0; i < MAX_PICKUPS; ++i) { const Pickup *pk = Pickups_Get(i); if (pk && pk->active && pk->kind == Pickup_ForWeapon(w)) onFloor = i; }
+        Check(onFloor >= 0 && Pickups_Get(onFloor)->count == 7, "the gun on the floor holds those 7");
+        SimCmd useAgain = None(); useAgain.use = true;
+        Stp(useAgain);
+        Check(Arsenal_IsEquipped(&sim.arsenal, w) && sim.arsenal.mag[w] == 7 && Inventory_Count(&sim.inv, ammoItem) == bagBefore, "picked up again it has the 7 it had (not a fresh clip) and the bag is as it was");
     }
 
     printf("\n-- the pipe wears out\n");

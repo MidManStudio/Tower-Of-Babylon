@@ -3,7 +3,7 @@
 // a server and up to four clients moving players with the game's own movement, client prediction, reconciliation against the server,
 // the clock lead, interpolation of other players, and what the server does with commands that are late, early, doubled, forged or
 // flooding. No window, no raylib calls, no real network. Run from the project root:
-//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
+//   cc -O2 -std=c99 -DNET_HEADLESS_TEST -Isrc -Iraylib/src tests/net_headless.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/torch_rules.c src/flashlight/flashlight.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_history.c src/net/net_client.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o net_headless
 #ifdef NET_HEADLESS_TEST
 
 #include <math.h>
@@ -174,12 +174,13 @@ int main(void)
         msgs[4].u.snap.owner.hp = 200; msgs[4].u.snap.owner.extra = 17; msgs[4].u.snap.owner.status = NET_STATUS_MAX; msgs[4].u.snap.owner.bleed = 99; msgs[4].u.snap.owner.heal = 7;
         msgs[4].u.snap.owner.w0 = 1; msgs[4].u.snap.owner.w1 = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.cur = NET_GEAR_MAX_ID; msgs[4].u.snap.owner.mag = 7; msgs[4].u.snap.owner.cond = 200; msgs[4].u.snap.owner.ammo = 57; msgs[4].u.snap.owner.hits = 250; msgs[4].u.snap.owner.kills = 3;
         msgs[4].u.snap.owner.cheat = NET_CHEAT_GOD | NET_CHEAT_FAST;
+        msgs[4].u.snap.owner.torchOn = 1; msgs[4].u.snap.owner.torchCharge = 123.5f;
         msgs[4].u.snap.owner.stimLeft = 2.5f; msgs[4].u.snap.owner.stimTotal = 4.0f; msgs[4].u.snap.owner.stimStaminaRate = 70.0f;
         msgs[4].u.snap.owner.bagItem[0] = 9; msgs[4].u.snap.owner.bagCount[0] = 255; msgs[4].u.snap.owner.bagItem[1] = NET_ITEM_ID_MAX; msgs[4].u.snap.owner.bagCount[1] = 1; msgs[4].u.snap.owner.bagItem[11] = 1; msgs[4].u.snap.owner.bagCount[11] = 99;
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
-        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1) };
+        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1), .lamp = (uint8_t)(i == 1) };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
         int roundtrip = 1;
         size_t lens[6];
@@ -229,6 +230,8 @@ int main(void)
             Check(!NetProto_Decode(bb, nb, &back), "and a stranger's 255 for a team");
             NetMsg bt = msgs[4]; bt.u.snap.remote[1].team = NET_TEAMS_MAX;
             Check(NetProto_Encode(&bt, ba, sizeof ba) == 0, "and is never written");
+            NetMsg bl = msgs[4]; bl.u.snap.remote[1].lamp = 2;
+            Check(NetProto_Encode(&bl, ba, sizeof ba) == 0, "(and a lamp byte that is neither 0 nor 1 is never written either)");
             bb[at] = NET_TEAMS_MAX - 1;
             Check(NetProto_Decode(bb, nb, &back) && back.u.snap.remote[0].team == NET_TEAMS_MAX - 1, "the last team is fine");
         }
@@ -255,7 +258,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int OWN_BAG_BYTES = 12 + 24, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot and 12 slots of the bag), and the first one's flags byte
+        const int OWN_BAG_BYTES = 12 + 24 + 5, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot, 12 slots of the bag and the flashlight's on byte and charge), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte: weapon 7 (and the audience bit)
@@ -279,7 +282,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 24, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 5 - 24, OWN_TORCH = NREM_AT - 5, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
@@ -312,6 +315,19 @@ int main(void)
                 Check(!NetProto_Decode(buf, lens[4], &o), "and a total"); memcpy(buf, save, lens[4]);
                 memcpy(buf + OWN_STIM + 8, &neg, 4);
                 Check(!NetProto_Decode(buf, lens[4], &o), "and a rate"); memcpy(buf, save, lens[4]);
+                // the flashlight (protocol 15)
+                Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.torchOn == 1 && o.u.snap.owner.torchCharge == 123.5f, "the flashlight's state comes back: on, and its charge");
+                Check(o.u.snap.remote[0].lamp == 0 && o.u.snap.remote[1].lamp == 1 && o.u.snap.remote[2].lamp == 0, "and which of the other players have their light on");
+                buf[OWN_TORCH] = 2;
+                Check(!NetProto_Decode(buf, lens[4], &o), "a light that is neither on nor off is refused"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_TORCH + 1, &nan, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "a NaN charge is refused"); memcpy(buf, save, lens[4]);
+                memcpy(buf + OWN_TORCH + 1, &neg, 4);
+                Check(!NetProto_Decode(buf, lens[4], &o), "and a charge below nothing"); memcpy(buf, save, lens[4]);
+                buf[OWN_TORCH] = 0;
+                Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.torchOn == 0, "(the light off is fine)"); memcpy(buf, save, lens[4]);
+                buf[FLAGS_AT + 3] = 2;
+                Check(!NetProto_Decode(buf, lens[4], &o), "another player's lamp byte that is neither 0 nor 1 is refused"); memcpy(buf, save, lens[4]);
             }
             buf[N_ITEM] = NET_ITEMS_SENT + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "more items than a snapshot lists is refused"); memcpy(buf, save, lens[4]);

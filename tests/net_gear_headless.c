@@ -30,7 +30,7 @@ static Vector3 g_at;                                          // a spot of open 
 static void Put(int slot, PickupKind kind, float dx, float dz)
 {
     memset(&g_pool.p[slot], 0, sizeof g_pool.p[slot]);
-    g_pool.p[slot].active = true; g_pool.p[slot].kind = kind; g_pool.p[slot].count = 1;
+    g_pool.p[slot].active = true; g_pool.p[slot].kind = kind; g_pool.p[slot].count = Pickup_LoadedRounds(kind);
     g_pool.p[slot].pos = (Vector3){ g_at.x + dx, 0.0f, g_at.z + dz };
 }
 static int Active(void) { int n = 0; for (int i = 0; i < MAX_PICKUPS; ++i) if (g_pool.p[i].active) ++n; return n; }
@@ -85,7 +85,27 @@ int main(void)
         PickupPool_Clear(&g_pool);
         Check(!NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f), "the hands cannot be dropped");
         Arsenal_Give(&a, WEAPON_SHOTGUN); Arsenal_Fill(&a, WEAPON_SHOTGUN, 4);
-        Check(NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f) && !a.owned[WEAPON_SHOTGUN] && a.current == WEAPON_HANDS && Have(PICKUP_SHOTGUN) == 1 && a.mag[WEAPON_SHOTGUN] == 0, "dropping puts the weapon in hand on the floor and the hands in hand, with its rounds gone");
+        Check(NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f) && !a.owned[WEAPON_SHOTGUN] && a.current == WEAPON_HANDS && Have(PICKUP_SHOTGUN) == 1 && a.mag[WEAPON_SHOTGUN] == 0, "dropping puts the weapon in hand on the floor and the hands in hand, with its rounds out of the magazine");
+        {   // the rounds stay with the gun: picking it up again gives back what was in it, not a fresh clip
+            int at = -1; for (int i = 0; i < MAX_PICKUPS; ++i) if (g_pool.p[i].active && g_pool.p[i].kind == PICKUP_SHOTGUN) at = i;
+            Check(at >= 0 && g_pool.p[at].count == 4, "the gun on the floor holds the 4 rounds that were in it");
+            Check(NetGear_Pickup(&a, &g_pool, &g_map, g_at, 0.0f) == NETGEAR_TOOK && a.mag[WEAPON_SHOTGUN] == 4, "and picking it up again gives those 4 back (not a fresh clip: emptying a gun and dropping it does not refill it)");
+            NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f);
+            Arsenal_Give(&a, WEAPON_SHOTGUN); Arsenal_Fill(&a, WEAPON_SHOTGUN, 0);
+            NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f);
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (g_pool.p[i].active && g_pool.p[i].kind == PICKUP_SHOTGUN) at = i;
+            Check(g_pool.p[at].count == 0 && NetGear_Pickup(&a, &g_pool, &g_map, g_at, 0.0f) == NETGEAR_TOOK && a.mag[WEAPON_SHOTGUN] == 0, "an empty gun put down is empty when it is picked up");
+            NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f);
+            PickupPool_Clear(&g_pool);
+            Arsenal_Give(&a, WEAPON_PISTOL); Arsenal_Fill(&a, WEAPON_PISTOL, 3); Arsenal_Give(&a, WEAPON_PIPE);
+            Arsenal_Equip(&a, WEAPON_PISTOL);                                              // (the pistol is the one in hand: it is the one swapped out)
+            Put(0, PICKUP_SHOTGUN, 0.4f, 0.0f);
+            Check(NetGear_Pickup(&a, &g_pool, &g_map, g_at, 0.0f) == NETGEAR_SWAPPED, "(a third weapon, both slots taken: the one in hand is swapped out)");
+            int out = -1; for (int i = 0; i < MAX_PICKUPS; ++i) if (g_pool.p[i].active && g_pool.p[i].kind == PICKUP_PISTOL) out = i;
+            Check(out >= 0 && g_pool.p[out].count == 3, "the pistol swapped out lies there with its 3 rounds");
+            Arsenal_Init(&a); PickupPool_Clear(&g_pool);
+            Arsenal_Give(&a, WEAPON_SHOTGUN); Arsenal_Fill(&a, WEAPON_SHOTGUN, 4);
+        }
         for (int i = 0; i < MAX_PICKUPS; ++i) if (!g_pool.p[i].active) Put(i, PICKUP_PIPE, 3.0f, 3.0f);       // a floor with no room
         Arsenal_Give(&a, WEAPON_RIFLE);
         Check(!NetGear_Drop(&a, &g_pool, &g_map, g_at, 0.0f) && a.owned[WEAPON_RIFLE] && a.current == WEAPON_RIFLE, "with no room on the floor the drop is refused and the player keeps the weapon");

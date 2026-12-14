@@ -14,6 +14,7 @@
 #include "../weapons/gunfire.h"
 #include "../weapons/pickups.h"
 #include "../inventory/bag_rules.h"
+#include "../inventory/torch_rules.h"
 #include "../enemies/enemy_manager.h"
 #include "../floor/floor_game.h"
 #include "../swarm/swarm_config.h"
@@ -208,39 +209,46 @@ static void DropSlotImpl(GameSim *s, int slot)
     const ItemId item = s->inv.slots[slot].item;
     float fx, fz;
     GameSim_FlatForward(s, &fx, &fz);
-    const BagDrop dropped = BagRules_Drop(&s->inv, slot, Pickups_Pool(), s->map, s->player.position, fx, fz, (int)(s->torch.charge + 0.5f));     // a dropped flashlight keeps its charge (seconds)
+    const WeaponDef *heldGun = Item_Equippable(item) ? Weapon_Def(Item_Weapon(item)) : NULL;
+    const int carried = item == ITEM_FLASHLIGHT ? (int)(s->torch.charge + 0.5f)                                                         // a dropped flashlight keeps its charge (seconds)
+                      : (heldGun && heldGun->kind == WEAPON_KIND_GUN ? s->arsenal.mag[heldGun->id] : 1);                             // and a gun the rounds in it
+    const BagDrop dropped = BagRules_Drop(&s->inv, slot, Pickups_Pool(), s->map, s->player.position, fx, fz, carried);
     if (dropped == BAGDROP_STAIRS) { Say(s, "CANNOT DROP HERE"); return; }
     if (dropped != BAGDROP_DONE) { Say(s, "NO ROOM TO DROP"); return; }
     if (item == ITEM_FLASHLIGHT) Flashlight_Init(&s->torch);
     if (Item_Equippable(item)) {
         const WeaponDef *gone = Weapon_Def(Item_Weapon(item));
         Arsenal_Remove(&s->arsenal, gone->id);
-        GiveRounds(s, gone, Arsenal_TakeMag(&s->arsenal, gone->id));      // the rounds that were in the gun go back to the bag
+        Arsenal_TakeMag(&s->arsenal, gone->id);                           // the rounds that were in the gun stay with it, on the floor (picking it up gives them back)
     }
     SayF(s, "DROPPED %s", Item_Name(item));
 }
 
+// What the rules (inventory/torch_rules.h) said, as a message and a sound.
+static void SayTorch(GameSim *s, TorchResult r, float added)
+{
+    switch (r) {
+        case TORCH_NO_FLASHLIGHT:    Say(s, "NO FLASHLIGHT TO LOAD IT INTO"); break;
+        case TORCH_FULL:             Say(s, "FLASHLIGHT IS FULL"); break;
+        case TORCH_FLAT_NO_BATTERY:  Say(s, "FLASHLIGHT IS FLAT. NO BATTERY"); break;
+        case TORCH_LOADED:           SayF(s, "BATTERY LOADED   +%d SECONDS", (int)(added + 0.5f)); Snd(s, SIMSND_BATTERY, 0); s->torchLowWarned = false; break;
+        case TORCH_SWITCHED:         Snd(s, SIMSND_FLASHLIGHT, s->torch.on); break;
+        case TORCH_NOTHING:          break;
+    }
+}
+
 static void LoadBattery(GameSim *s)
 {
-    if (!Inventory_Has(&s->inv, ITEM_FLASHLIGHT)) { Say(s, "NO FLASHLIGHT TO LOAD IT INTO"); return; }
-    const float added = Flashlight_AddBattery(&s->torch);
-    if (added <= 0.0f) { Say(s, "FLASHLIGHT IS FULL"); return; }
-    Inventory_Remove(&s->inv, ITEM_BATTERY, 1);
-    SayF(s, "BATTERY LOADED   +%d SECONDS", (int)(added + 0.5f));
-    Snd(s, SIMSND_BATTERY, 0);
-    s->torchLowWarned = false;
+    float added;
+    const TorchResult r = TorchRules_LoadBattery(&s->inv, &s->torch, &added);
+    SayTorch(s, r, added);
 }
 
 static void ToggleTorch(GameSim *s)
 {
-    if (!Inventory_Has(&s->inv, ITEM_FLASHLIGHT) || !s->player.health.isAlive) return;
-    if (!s->torch.on && s->torch.charge <= 0.0f) {
-        if (Inventory_Has(&s->inv, ITEM_BATTERY)) LoadBattery(s);            // loading into a flat light also switches it on
-        else Say(s, "FLASHLIGHT IS FLAT. NO BATTERY");
-        return;
-    }
-    Flashlight_Toggle(&s->torch);
-    Snd(s, SIMSND_FLASHLIGHT, s->torch.on);
+    float added;
+    const TorchResult r = TorchRules_Toggle(&s->inv, &s->torch, s->player.health.isAlive, &added);
+    SayTorch(s, r, added);
 }
 
 // A consumable that works over time (the stim shot: stamina fills fast for a few seconds and a little health comes back). Which one it is is the data's
@@ -385,10 +393,11 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
                 Say(s, "IN THE BAG. SWAP IT IN FROM THE INVENTORY");
             const WeaponDef *gun = Item_Equippable(item) ? Weapon_Def(Item_Weapon(item)) : NULL;
             if (gun && gun->kind == WEAPON_KIND_GUN) {
-                // A gun comes with a clip of its own kind of ammo: the first rounds go into the gun's magazine, the rest into the bag
-                // (all of it into the bag for a gun with no magazine). Anything that does not fit is left on the floor beside the player.
-                const int loaded = Arsenal_Fill(&s->arsenal, gun->id, gun->pickupAmmo);
-                GiveRounds(s, gun, gun->pickupAmmo - loaded);
+                // A gun comes with the rounds that are in it (a new one: its clip; one put down: what was left in it): the first go into the
+                // gun's magazine, the rest into the bag (all of it into the bag for a gun with no magazine). Anything that does not fit is left
+                // on the floor beside the player.
+                const int loaded = Arsenal_Fill(&s->arsenal, gun->id, count);
+                GiveRounds(s, gun, count - loaded);
             }
         } else {
             Inventory_Post(&s->inv, INV_EV_FULL, item, count);

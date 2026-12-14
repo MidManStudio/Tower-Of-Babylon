@@ -32,14 +32,15 @@ void       BagRules_Spend(Inventory *inv, WeaponId held, int before, int after);
 // where it is, and the first such kind is written to `blocked` (ITEM_NONE when none was refused; may be NULL). Returns the rounds taken.
 int        BagRules_CollectAmmo(Inventory *inv, PickupPool *pool, Vector3 pos, ItemId *blocked);
 
-// USE on floor thing `i`: into the bag when the whole of it fits (a flashlight's stack is one item; its count is the seconds of charge it holds). Writes what it was and
-// the count the floor held. False, with nothing changed, when it does not fit (the item is still written, for the message) or `i` is not there.
+// USE on floor thing `i`: into the bag when the whole of it fits (a flashlight or a gun is one item: its pickup count is what it holds, the seconds of charge or the rounds in
+// it, and is given back to the caller). Writes what it was and the count the floor held. False, with nothing changed, when it does not fit (the item is still written,
+// for the message) or `i` is not there.
 bool       BagRules_Take(Inventory *inv, PickupPool *pool, int i, ItemId *item, int *count);
 
-// DROP: everything in `slot` onto the floor in front of the player, along (fx, fz). Pickups lie on the ground floor, so not from up the stairs. A flashlight's pickup holds
-// `torchSecs`, its charge, instead of a count.
+// DROP: everything in `slot` onto the floor in front of the player, along (fx, fz). Pickups lie on the ground floor, so not from up the stairs. A flashlight or a gun puts
+// `carried` in its pickup instead of its stack of 1: its charge in seconds, or the rounds in the gun (they stay with it: picking it up gives them back).
 typedef enum { BAGDROP_DONE = 0, BAGDROP_NOTHING, BAGDROP_STAIRS, BAGDROP_NO_ROOM } BagDrop;
 #define BAG_DROP_MAX_HEIGHT 0.3f
-BagDrop    BagRules_Drop(Inventory *inv, int slot, PickupPool *pool, const FloorMap *map, Vector3 pos, float fx, float fz, int torchSecs);
+BagDrop    BagRules_Drop(Inventory *inv, int slot, PickupPool *pool, const FloorMap *map, Vector3 pos, float fx, float fz, int carried);
 
 #endif

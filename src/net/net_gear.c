@@ -20,18 +20,20 @@ NetGearResult NetGear_Pickup(Arsenal *a, PickupPool *pool, const FloorMap *map, 
     const WeaponId w = Pickup_Weapon(pk->kind);
     if (w == WEAPON_HANDS || Arsenal_IsEquipped(a, w)) return NETGEAR_NOTHING;
     bool swapped = false;
+    int outRounds = 0;
     WeaponId out = WEAPON_HANDS;
     if (!Arsenal_Give(a, w)) {                                                     // both slots full: the one in hand goes, or the first held if the hands are in hand
         out = a->current != WEAPON_HANDS ? a->current : FirstHeld(a);
         if (out == WEAPON_HANDS || !Arsenal_Replace(a, w, out)) return NETGEAR_NOTHING;
-        Arsenal_TakeMag(a, out); a->wear[out] = 0;
+        outRounds = Arsenal_TakeMag(a, out); a->wear[out] = 0;                    // (the rounds in it go down with it)
         swapped = true;
     }
+    const int rounds = pk->count;                                                  // what is in the gun on the floor: a new one's clip, or what was left in one put down
     PickupPool_Take(pool, i, NULL);                                                // (that frees a slot, so the drop below always has room)
     const WeaponDef *d = Weapon_Def(w);
-    if (d->kind == WEAPON_KIND_GUN) Arsenal_Fill(a, w, d->pickupAmmo);
+    if (d->kind == WEAPON_KIND_GUN) Arsenal_Fill(a, w, rounds);
     a->wear[w] = 0;
-    if (swapped) PickupPool_Drop(pool, map, pos, sinf(yaw), cosf(yaw), Pickup_ForWeapon(out), 1);
+    if (swapped) PickupPool_Drop(pool, map, pos, sinf(yaw), cosf(yaw), Pickup_ForWeapon(out), Weapon_Def(out)->kind == WEAPON_KIND_GUN ? outRounds : 1);
     return swapped ? NETGEAR_SWAPPED : NETGEAR_TOOK;
 }
 
@@ -54,7 +56,8 @@ bool NetGear_Drop(Arsenal *a, PickupPool *pool, const FloorMap *map, Vector3 pos
 {
     const WeaponId w = a->current;
     if (w == WEAPON_HANDS || !a->owned[w]) return false;
-    if (!PickupPool_Drop(pool, map, pos, sinf(yaw), cosf(yaw), Pickup_ForWeapon(w), 1)) return false;
+    const WeaponDef *d = Weapon_Def(w);
+    if (!PickupPool_Drop(pool, map, pos, sinf(yaw), cosf(yaw), Pickup_ForWeapon(w), d->kind == WEAPON_KIND_GUN ? a->mag[w] : 1)) return false;     // the rounds in it stay with it
     Arsenal_TakeMag(a, w);
     Arsenal_Remove(a, w);
     a->wear[w] = 0;

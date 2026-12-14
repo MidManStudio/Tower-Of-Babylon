@@ -79,6 +79,9 @@ int BagRules_CollectAmmo(Inventory *inv, PickupPool *pool, Vector3 pos, ItemId *
     return took;
 }
 
+// A flashlight holds its charge and a gun its rounds: its pickup's count is that, not how many of it there are (always one).
+static bool HoldsSomething(ItemId item) { return item == ITEM_FLASHLIGHT || Item_Equippable(item); }
+
 bool BagRules_Take(Inventory *inv, PickupPool *pool, int i, ItemId *item, int *count)
 {
     *item = ITEM_NONE;
@@ -87,20 +90,20 @@ bool BagRules_Take(Inventory *inv, PickupPool *pool, int i, ItemId *item, int *c
     if (!p || !p->active) return false;
     *item = BagRules_ItemForPickup(p->kind);
     *count = p->count;
-    const int add = *item == ITEM_FLASHLIGHT ? 1 : p->count;        // a flashlight's count is the seconds of charge it holds
+    const int add = HoldsSomething(*item) ? 1 : p->count;          // a flashlight's count is the seconds of charge it holds, a gun's the rounds in it: one item
     if (!Inventory_CanAdd(inv, *item, add)) return false;
     PickupPool_Take(pool, i, NULL);
     Inventory_Add(inv, *item, add);
     return true;
 }
 
-BagDrop BagRules_Drop(Inventory *inv, int slot, PickupPool *pool, const FloorMap *map, Vector3 pos, float fx, float fz, int torchSecs)
+BagDrop BagRules_Drop(Inventory *inv, int slot, PickupPool *pool, const FloorMap *map, Vector3 pos, float fx, float fz, int carried)
 {
     if (slot < 0 || slot >= INV_SLOTS || inv->slots[slot].item == ITEM_NONE) return BAGDROP_NOTHING;
     const ItemId item = inv->slots[slot].item;
     const int count = inv->slots[slot].count;
     if (pos.y > BAG_DROP_MAX_HEIGHT) return BAGDROP_STAIRS;
-    if (!PickupPool_Drop(pool, map, pos, fx, fz, BagRules_PickupForItem(item), item == ITEM_FLASHLIGHT ? torchSecs : count)) return BAGDROP_NO_ROOM;
+    if (!PickupPool_Drop(pool, map, pos, fx, fz, BagRules_PickupForItem(item), HoldsSomething(item) ? carried : count)) return BAGDROP_NO_ROOM;
     Inventory_RemoveAt(inv, slot, count);
     return BAGDROP_DONE;
 }

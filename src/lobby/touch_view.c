@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "../inventory/bag_rules.h"
+#include "../flashlight/flashlight.h"
 #include "../net/net_vitals.h"
 #include "../ui/weapon_wheel.h"
 #include "../weapons/pickups.h"
@@ -91,5 +92,11 @@ void SessionTouchView_Fill(const NetClient *c, double nowMs, QuickUse *q, bool b
         hv->healShown = hv->alive;
         hv->healItem = (int)qv.item; hv->healCount = qv.count; hv->healSwapShown = qv.canSwap; hv->healUseful = qv.useful; hv->healBusy = qv.busy;
         hv->stim01 = c->player.stimTotal > 0.0f ? c->player.stimLeft / c->player.stimTotal : 0.0f;
+        const FlashlightConfig *fc = Flashlight_Config();                                    // the flashlight: in the bag, and its state as the server says
+        hv->hasTorch = Inventory_Has(&bag, ITEM_FLASHLIGHT);
+        hv->torchOn = c->torch.on; hv->torchSecs = c->torch.charge;
+        hv->torchFraction = fc->capacitySecs > 0.0f ? c->torch.charge / fc->capacitySecs : 0.0f;
+        hv->torchLow = hv->torchFraction < fc->lowFraction;
+        hv->torchFlat = c->torch.charge <= 0.0f;
     }
 }
