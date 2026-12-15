@@ -21,7 +21,7 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 2. **The flashlight and batteries in a session: done** (`flashlight.md`). Left from it: another player's torch lighting the world (the beam shader takes one light), and the light being predicted on your own screen (it waits for the server's answer).
 3. **Floors: stairs, the console, the stair clock, the next floor, doors.** A server that changes floors (today: one floor per server), all players moved together, doors that open for everyone, the stair clock as a server rule, the props seeded by the floor. The biggest rewrite of the globals (the stair modules and the props are process-global).
 4. **The creatures.** The Aracnid (webs, light blinds) and the worm swarm with its Prime Specimen (S4), then the real numbers in `monsters.mdix` (S5: the ghoul's attack numbers are placeholders). Spawn pacing, creature sounds, drops. *Why after 3:* creatures belong to floors and their pacing.
-5. **Feel parity.** Aim-down-sights spread on the wire (a button bit), lean, sounds for what other players and creatures do (positional), a sound for being hit, a flash or health bar on a hurt player's figure, the single-play HUD pieces still missing in a session (stats popup, damage vignette), a settings screen, spawn spreading and a few seconds' protection after a respawn.
+5. **Feel parity.** Aim-down-sights spread on the wire (a button bit), lean, sounds for what *creatures* do (positional; **other players' steps, slides, jumps, swings and shots, and your own hurt / heartbeat / death / pickup / item sounds are done**: `audio.md`), a flash or health bar on a hurt player's figure (done, `play_fx.c`), the single-play HUD pieces still missing in a session (stats popup, damage vignette), a settings screen, spawn spreading and a few seconds' protection after a respawn.
 6. **Match flow for the modes.** A score, a limit, a winner, a way to end and restart a round, a team choice in the lobby, the mode in the list of games.
 7. **The merge.** `GameSim` takes several players and the server is built on it; single play becomes a one-player hosted session. Done last because by then every rule is already in a shared module and the merge is mostly deleting.
 
@@ -31,5 +31,5 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 ## Housekeeping to keep in view
 
-- `tests/android_script_check.sh` fails two checks on plain upstream (the `midnet-link.log` check and the `--help` midnet-stage check): from the `build_android.sh` / `android.yml` edits; waiting for the owner to say whether that is intended.
+- `tests/android_script_check.sh` passes again (`build/android/link.log` keeps every failed attempt; the stage list names gindema).
 - Nothing of the HUD drawing (tags, MODE button, quick-use buttons) is under a headless test: it is raylib; every one of those slices is "compile-checked and tested at the logic, unseen on a phone". The first thing to do after applying any of them is to look.

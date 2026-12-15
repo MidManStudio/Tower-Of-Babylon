@@ -208,6 +208,12 @@ static int g_netBagSel = -1;                 // the slot highlighted on it, -1 f
 static Flashlight g_netTorch;                // a session's own flashlight on this screen: on and charge are the server's; the beam's swing and flicker are this screen's (cosmetic)
 static bool g_netTorchWasOn;                 // for the switch's click
 static float g_netTorchCharge;               // for the battery's click (the charge jumped up)
+static RemoteAudio g_remoteAudio;            // what the other players of a session sound like (audio/remote_audio.h)
+static float g_audVitLast = -1.0f;           // the sounds of a session beyond your own hands: health + extra last frame (-1: not known yet) ...
+static bool  g_audWasUp;                     // ... whether you were up, ...
+static int   g_audBag = -1, g_audGuns;       // ... what the bag and the hands held (a pickup is a rise), ...
+static int   g_audExtra;                     // ... the extra health (a medkit is a jump up), ...
+static bool  g_audStim;                      // ... and whether a stim shot was working (one starting)
 static bool g_netLightingDirty;              // the lights were built for a session's floor: a new run rebuilds solo's
 static float g_leaveArmed;                   // seconds left of a first press of the keyboard's leave
 
@@ -372,6 +378,8 @@ static void NetWalkFrame(void)
         CheatPanel_Reset();                               // and the cheat panel starts shut
         g_netBagOpen = false; g_netBagSel = -1;           // and the bag closed
         Flashlight_Init(&g_netTorch); g_netTorchWasOn = false; g_netTorchCharge = 0.0f;       // and the light off
+        RemoteAudio_Reset(&g_remoteAudio); AudioEvents_Reset();                                // and the sounds of a new game
+        g_audVitLast = -1.0f; g_audWasUp = false; g_audBag = -1; g_audGuns = 0; g_audExtra = 0; g_audStim = false;
         g_netLightingDirty = true;
         g_walkBegun = true;
     }
@@ -468,11 +476,39 @@ static void NetWalkFrame(void)
         const Vector3 lookNow = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
         Flashlight_Update(&g_netTorch, dt, lookNow);
     }
+    {   // the rest of the sounds (docs/audio.md): being hurt, the heartbeat and the death, picking up and using things, the air of the place, and the other players
+        const int hp = g_session.client.vit.hp, extra = g_session.client.vit.extra;
+        const bool upNow = g_session.client.vit.status == NETV_ALIVE;
+        const float total = (float)(hp + extra);
+        if (upNow && !g_audWasUp) AudioEvents_Reset();                                         // a new life: forget the edges and the timers
+        if (g_audWasUp && g_audVitLast >= 0.0f && total < g_audVitLast - 1.0f) AudioEvents_Hurt();     // lost some (regenerating is silent)
+        AudioEvents_Health((float)hp / 255.0f, upNow);
+        AudioEvents_Ambience(upNow);
+        int bagTotal = 0;
+        for (int k = 0; k < NET_BAG_SLOTS; ++k) bagTotal += g_session.client.bag.count[k];
+        const int guns = (g_session.client.gear.w0 != 0) + (g_session.client.gear.w1 != 0);
+        if (g_audBag >= 0 && (bagTotal > g_audBag || guns > g_audGuns)) AudioEvents_Pickup();
+        const bool stimNow = g_session.client.player.stimLeft > 0.0f;
+        if (g_audVitLast >= 0.0f && (extra > g_audExtra + 100 || (stimNow && !g_audStim))) AudioEvents_UseItem();    // a medkit (a jump of extra health) or a stim shot starting
+        g_audVitLast = total; g_audWasUp = upNow; g_audBag = bagTotal; g_audGuns = guns; g_audExtra = extra; g_audStim = stimNow;
+        for (int rid = 0; rid < NET_MAX_PLAYERS; ++rid) {                                       // the other players: their steps, slides, jumps and swings, where they are
+            if (rid == g_session.client.id) continue;
+            Vector3 rp = { 0.0f, 0.0f, 0.0f }; float ry = 0.0f;
+            const bool there = NetClient_RemoteView(&g_session.client, (uint8_t)rid, nowMs, &rp, &ry);
+            RemoteSound rs[RA_MAX_OUT];
+            const int rn = RemoteAudio_Frame(&g_remoteAudio, rid, there, rp, NetClient_RemoteFlags(&g_session.client, (uint8_t)rid), NetClient_RemoteAct(&g_session.client, (uint8_t)rid), dt, rs);
+            for (int k = 0; k < rn; ++k) AudioEvents_Remote(&rs[k]);
+        }
+    }
     {   // tracers and the hit marker (docs/net_shots.md): the player's own shot at once, other players' from the server, the creatures' bodies for them to end on
         if (shotDef) PlayFx_SpawnOwn(shotDef, &cam, &g_session.client.map, shotSpread);
         NetFxShot fx[8];
         const int nfx = NetClient_TakeFx(&g_session.client, fx, 8);
-        for (int i = 0; i < nfx; ++i) PlayFx_SpawnRemote(&fx[i]);
+        for (int i = 0; i < nfx; ++i) {
+            PlayFx_SpawnRemote(&fx[i]);
+            RemoteSound rs;
+            if (fx[i].shooter != g_session.client.id && RemoteAudio_Shot(&fx[i], &rs)) AudioEvents_Remote(&rs);       // and the sound of another player's shot, where it was fired
+        }
         uint8_t hc, kc; bool killed;
         NetClient_HitCounts(&g_session.client, &hc, &kc);
         if (PlayFx_NoteHits(hc, kc, &killed)) AudioEvents_HitMarker(killed);                      // the server says an attack of theirs hurt a creature

@@ -5,6 +5,7 @@
 #ifndef AUDIO_EVENTS_H
 #define AUDIO_EVENTS_H
 
+#include "remote_audio.h"
 #include <stdbool.h>
 
 #include "raylib.h"
@@ -24,6 +25,9 @@ void AudioEvents_Reload(int stage);                                             
 void AudioEvents_Break(void);                                                   // a melee weapon wore out
 void AudioEvents_Melee(bool hitSomething);                                      // a swing connected with the air or with an enemy
 void AudioEvents_HitMarker(bool kill);                                          // the player's shot or blow landed on an enemy
+// Another player of a session (audio/remote_audio.h): the sound that module worked out, in the room where it happened (Audio_PlayAt: the side and the distance come from the
+// listener). A shot is the gun's own sound.
+void AudioEvents_Remote(const RemoteSound *s);
 void AudioEvents_Hurt(void);                                                    // the player took a blow
 void AudioEvents_Health(float fraction, bool alive);                            // heartbeat when low, the death sound once
 void AudioEvents_Pickup(void);

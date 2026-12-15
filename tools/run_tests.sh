@@ -54,4 +54,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c "import numpy" >/dev/null 2>
   out=$(python3 tests/shader_gles_test.py 2>&1); rc=$?
   if echo "$out" | grep -q "^SKIP"; then echo "SKIP  tests/shader_gles_test.py ($(echo "$out" | grep '^SKIP' | head -1))"; elif [ $rc -eq 0 ]; then echo "PASS  tests/shader_gles_test.py"; else echo "FAIL  tests/shader_gles_test.py"; echo "$out" | tail -5; fail=1; fi
 else echo "SKIP  tests/shader_gles_test.py (python3 with numpy is not installed)"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if PYTHONDONTWRITEBYTECODE=1 python3 tests/glb_check_test.py >/dev/null 2>&1; then echo "PASS  tests/glb_check_test.py (tools/glb_check.py on small .glb files the test builds: a good character and one thing wrong at a time)"; else echo "FAIL  tests/glb_check_test.py (run it to see which check)"; fail=1; fi
+else echo "SKIP  tests/glb_check_test.py (python3 is not installed)"; fi
 exit $fail

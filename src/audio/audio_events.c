@@ -70,6 +70,19 @@ void AudioEvents_Shot(int weaponId)
 
 void AudioEvents_DryFire(void)  { Audio_Play(SND_DRY_FIRE, 1.0f); }
 
+void AudioEvents_Remote(const RemoteSound *s)
+{
+    switch (s->kind) {
+        case RSND_STEP:  Audio_PlayAt(SND_FOOTSTEP, s->at, s->volume); break;
+        case RSND_SLIDE: Audio_PlayAt(SND_SLIDE, s->at, s->volume); break;
+        case RSND_JUMP:  Audio_PlayAt(SND_JUMP, s->at, s->volume); break;
+        case RSND_LAND:  Audio_PlayAt(SND_LAND, s->at, s->volume); break;
+        case RSND_MELEE: Audio_PlayAt(SND_PIPE_SWING, s->at, s->volume); break;
+        case RSND_SHOT: { const int snd = GunSound(s->weapon); if (snd >= 0) Audio_PlayAt(snd, s->at, s->volume); break; }
+        case RSND_NONE:  break;
+    }
+}
+
 // No recipe of its own yet: a reload is the flashlight's click and the shotgun's pump, pitched to sound like a magazine coming out and
 // going in. A real recording or recipe replaces these in one place.
 void AudioEvents_Reload(int stage)
