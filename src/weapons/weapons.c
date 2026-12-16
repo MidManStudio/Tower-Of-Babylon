@@ -168,6 +168,19 @@ float Arsenal_SpreadDeg(const Arsenal *a)
     return d->spreadDeg + (d->spreadMaxDeg - d->spreadDeg) * a->heat;
 }
 
+bool Arsenal_AimReady(const Arsenal *a)
+{
+    return Weapon_Def(a->current)->kind == WEAPON_KIND_GUN && !a->reloading && a->equipT >= WEAPON_AIM_READY_EQUIP;
+}
+
+float Weapon_AimedSpreadDeg(const WeaponDef *held, float hipSpreadDeg, float aim01)
+{
+    if (held->kind != WEAPON_KIND_GUN || !(held->adsSpreadMul > 0.0f)) return hipSpreadDeg;
+    if (!(aim01 > 0.0f)) aim01 = 0.0f;                       // (a NaN is the hip)
+    if (aim01 > 1.0f) aim01 = 1.0f;
+    return hipSpreadDeg * (1.0f + (held->adsSpreadMul - 1.0f) * aim01);
+}
+
 // ---- magazines and reloading -------------------------------------------------------------------------------------------
 static bool HasMagazine(const WeaponDef *d) { return d->kind == WEAPON_KIND_GUN && d->magSize > 0; }
 

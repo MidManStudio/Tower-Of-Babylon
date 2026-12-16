@@ -84,6 +84,7 @@ static void Reconcile(NetClient *c, const NetSnapshot *s)
     if (T < c->startTick) return;
     if (T >= c->tick || c->tick - T >= NET_HISTORY) {                               // far ahead of us or far behind: no tick to compare with. Take the server's word.
         NetSim_Apply(&c->player, &s->owner);
+        c->prevAim = c->player.aimBlend; c->prevLean = c->player.leanBlend;
         for (int i = 0; i < NET_HISTORY; ++i) c->hist[i].valid = false;
         if (T >= c->tick) c->tick = T + 3;
         c->startTick = c->tick;
@@ -105,11 +106,16 @@ static void Reconcile(NetClient *c, const NetSnapshot *s)
     for (uint32_t t = T + 1; t < c->tick; ++t) {
         const int i = (int)(t % NET_HISTORY);
         if (!c->hist[i].valid || c->hist[i].tick != t) break;
+        NetSim_SetGun(&st, (WeaponId)c->hist[i].gun, c->hist[i].up);
         NetSim_StepWith(&st, &c->hist[i].cmd, &c->map, c->cheatFlags);
         c->hist[i].state = st;
     }
     const Vector3 before = c->player.position;
+    const float aimBefore = c->player.aimBlend, leanBefore = c->player.leanBlend;
     c->player = st;
+    c->prevAim += st.aimBlend - aimBefore; c->prevLean += st.leanBlend - leanBefore;                    // the view's blend moves with the correction too
+    if (c->prevAim < 0.0f) c->prevAim = 0.0f; else if (c->prevAim > 1.0f) c->prevAim = 1.0f;
+    if (c->prevLean < -1.0f) c->prevLean = -1.0f; else if (c->prevLean > 1.0f) c->prevLean = 1.0f;
     c->errOffset.x += before.x - st.position.x; c->errOffset.y += before.y - st.position.y; c->errOffset.z += before.z - st.position.z;
     c->prevPos.x -= before.x - st.position.x; c->prevPos.y -= before.y - st.position.y; c->prevPos.z -= before.z - st.position.z;   // the blend between ticks moves with the correction, so the fading jump is the only change on screen
     if (c->errOffset.x * c->errOffset.x + c->errOffset.y * c->errOffset.y + c->errOffset.z * c->errOffset.z > 4.0f) c->errOffset = (Vector3){ 0 };   // over two metres: not worth smoothing
@@ -180,8 +186,12 @@ void NetClient_Poll(NetClient *c, double nowMs)
 static void RunTick(NetClient *c, NetCmd cmd)
 {
     cmd = NetVitals_Allow(cmd, c->vit.status);                                  // a downed player crawls and presses nothing, as the server will have it
+    if (!c->aimReady) cmd.buttons = (uint16_t)(cmd.buttons & ~NET_BTN_AIM);     // a gun that is being reloaded or brought up is not aimed (the server takes the bit out the same way)
     const int i = (int)(c->tick % NET_HISTORY);
     c->prevPos = c->player.position;
+    c->prevAim = c->player.aimBlend; c->prevLean = c->player.leanBlend;
+    c->hist[i].gun = c->gear.cur; c->hist[i].up = c->vit.status == NETV_ALIVE;
+    NetSim_SetGun(&c->player, (WeaponId)c->hist[i].gun, c->hist[i].up);
     NetSim_StepWith(&c->player, &cmd, &c->map, c->cheatFlags);
     c->hist[i].cmd = cmd; c->hist[i].state = c->player; c->hist[i].tick = c->tick; c->hist[i].valid = true;
     c->errOffset.x *= NET_SMOOTH_KEEP; c->errOffset.y *= NET_SMOOTH_KEEP; c->errOffset.z *= NET_SMOOTH_KEEP;
@@ -284,6 +294,14 @@ Vector3 NetClient_ViewPosAt(const NetClient *c, float alpha)
     return (Vector3){ c->prevPos.x + (c->player.position.x - c->prevPos.x) * alpha + c->errOffset.x,
                       c->prevPos.y + (c->player.position.y - c->prevPos.y) * alpha + c->errOffset.y,
                       c->prevPos.z + (c->player.position.z - c->prevPos.z) * alpha + c->errOffset.z };
+}
+
+void NetClient_BlendsAt(const NetClient *c, float alpha, float *aim, float *lean)
+{
+    if (!(alpha > 0.0f)) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    if (aim) *aim = c->prevAim + (c->player.aimBlend - c->prevAim) * alpha;
+    if (lean) *lean = c->prevLean + (c->player.leanBlend - c->prevLean) * alpha;
 }
 
 static float LerpAngle(float a, float b, float u)                                    // the short way round a turn

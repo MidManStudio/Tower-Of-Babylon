@@ -481,8 +481,8 @@ int NetServer_MeleePlayers(const NetServer *s, int attacker, uint8_t viewLag, Ve
 // A gun's shot (slice S3c, docs/net_shots.md): the shot is planned from the player's eye and aim exactly as the single-player game plans it (Gunfire_Plan, from a seed
 // that both ends could work out: who, at which tick), and every pellet is a ray judged against the creatures where the shooter's screen showed them (NetMonHistory,
 // rewound by the command's viewLag, as a punch is), the first body before a wall. Each body hit takes the damage of its pellets after the distance falloff.
-// A player at the eye height of a standing one (height * 0.4); the lean and the aim-down-sights offsets of the screen are not known here (the shot still goes to the
-// crosshair's point, only its start differs by centimetres). The other players are bodies in the same list (NetServer_PlayerTargets), so the nearest body wins whether it is a creature or a player. Returns the bodies hit.
+// A player at the eye height of a standing one (height * 0.4), moved by the lean (NetSim_ShotEye; docs/aim_lean.md); the head bob and the sights' zoom do not move it (the shot still
+// goes to the crosshair's point, only its start differs by centimetres). The other players are bodies in the same list (NetServer_PlayerTargets), so the nearest body wins whether it is a creature or a player. Returns the bodies hit.
 static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const WeaponDef *def, float spreadDeg, int *killed)
 {
     *killed = 0;
@@ -490,7 +490,7 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
     if (!pcfg) return 0;
     const float yaw = cl->player.yaw, pitch = cl->player.pitch;
     Camera3D cam; memset(&cam, 0, sizeof cam);
-    cam.position = (Vector3){ cl->player.position.x, cl->player.position.y + cl->player.height * 0.4f, cl->player.position.z };
+    cam.position = NetSim_ShotEye(&cl->player);                                          // the standing eye, moved by the lean as the screen's camera is (a shot from round a corner leaves from where the player sees)
     cam.target = (Vector3){ cam.position.x + sinf(yaw) * cosf(pitch), cam.position.y + sinf(pitch), cam.position.z + cosf(yaw) * cosf(pitch) };
     const AimFrame aim = Aim_FromCamera(&cam);                                         // the frame the screen's own shot is made from
     uint32_t seed = NetShot_Seed(cl->id, s->tick, 0);
@@ -541,7 +541,7 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     const bool infinite = gun && (cl->cheat & NET_CHEAT_INF_AMMO) != 0;                             // the cheat panel's INFINITE AMMO (docs/cheats.md)
     a->ammo = BagRules_Reserve(&cl->inv, heldNow);                                                // the rounds in the bag of this gun's kind (0 for the hands and the pipe)
     if (infinite) { a->ammo = AMMO_MAX; if (held->magSize > 0) a->mag[a->current] = held->magSize; }
-    const float spreadBefore = Arsenal_SpreadDeg(a);                                              // a shot uses the spread from before it heated the gun
+    const float spreadBefore = Weapon_AimedSpreadDeg(held, Arsenal_SpreadDeg(a), PlayerAimAmount(&cl->player));   // a shot uses the spread from before it heated the gun, narrowed by the sights (single play: GameSim_SpreadDeg)
     const int reserveBefore = a->ammo;
     if (gun && (cmd->buttons & NET_BTN_RELOAD)) Arsenal_StartReload(a);                            // (the bag is set just above: a reload draws on it)
     ArsenalEvents ev;
@@ -656,6 +656,8 @@ void NetServer_Tick(NetServer *s, double nowMs)
         if (cmd.useItem) UseFromBag(cl, (ItemId)cmd.useItem);                               // before the step, as single play does it: a stim shot works from this tick on
         if (cmd.buttons & NET_BTN_LIGHT) TorchRules_Toggle(&cl->inv, &cl->torch, cl->vit.status == NETV_ALIVE, NULL);   // the LIGHT button
         const float stimBefore = cl->player.stimLeft;
+        if (!Arsenal_AimReady(&cl->arsenal)) cmd.buttons = (uint16_t)(cmd.buttons & ~NET_BTN_AIM);   // the sights are for a gun in hand that is ready (docs/aim_lean.md); the client takes the bit out the same way before it predicts
+        NetSim_SetGun(&cl->player, cl->arsenal.current, cl->vit.status == NETV_ALIVE);              // and the lean is for a gun in hand too
         NetSim_StepWith(&cl->player, &cmd, &s->map, cl->cheat);                             // under the cheats that are on for this player (none unless the server allows them)
         if (cl->player.stimLeft < stimBefore)                                               // a stim shot's health comes back to the session's health, not to the controller's
             NetVitals_Heal(&cl->vit, VitalsConfig_Get(), cl->player.stimHealRate * (stimBefore - cl->player.stimLeft));

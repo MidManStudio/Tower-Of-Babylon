@@ -62,6 +62,9 @@ static int g_drop[2];                                       // set by the test: 
 static int g_equip[2], g_useItem[2];                       // set by the test: the weapon wheel's pick (weapon id + 1) and the heal button's item, each sent once
 static int g_use[2];                                       // set by the test: the client holds the use button (heals a downed teammate)
 static int g_fire[2];                                      // set by the test: the client holds the fire button
+static int g_aim[2];                                       // set by the test: the client holds the sights too (the fire pad held; protocol 16)
+static int g_fxOn, g_fxN;                                  // set by the test: keep what the server tells the other players of every shot it takes (net_server.c: s->fx, a tick at a time)
+static NetFxShot g_fxKeep[64];
 static float g_yaw[2];                                     // and which way it looks (radians)
 static float g_pitch[2];                                   // and how far up (radians; down is negative)
 static float g_move[2];                                    // forward (-1: forward is -y on the stick) or back (1), when the player is not sprinting
@@ -70,7 +73,7 @@ static NetCmd Cmd(void *user, uint32_t tick)
     (void)tick;
     const int k = (int)((int *)user - g_sprint), sprint = *(int *)user;
     const uint16_t once = g_press[k]; g_press[k] = 0;
-    NetCmd c = NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
+    NetCmd c = NetCmd_Make(0, sprint ? 1.0f : g_move[k], g_yaw[k], g_pitch[k], (uint16_t)((sprint ? NET_BTN_SPRINT : 0) | (g_fire[k] ? NET_BTN_FIRE : 0) | (g_aim[k] ? NET_BTN_AIM : 0) | (g_use[k] ? NET_BTN_USEHELD : 0) | once));
     c.equip = (uint8_t)g_equip[k]; c.useItem = (uint8_t)g_useItem[k]; c.dropSlot = (uint8_t)g_drop[k];
     g_equip[k] = g_useItem[k] = g_drop[k] = 0;
     return c;
@@ -82,6 +85,8 @@ static void World(float latency, float jitter, float loss)
     memset(g_histN, 0, sizeof g_histN);
     memset(g_sprint, 0, sizeof g_sprint);
     memset(g_fire, 0, sizeof g_fire);
+    memset(g_aim, 0, sizeof g_aim);
+    g_fxOn = 0; g_fxN = 0;
     memset(g_use, 0, sizeof g_use);
     memset(g_press, 0, sizeof g_press);
     memset(g_yaw, 0, sizeof g_yaw);
@@ -110,6 +115,7 @@ static void Step1ms(void)
     if (g_now >= g_nextTick) {
         g_nextTick += TICK_MS;
         NetServer_Tick(&g_srv, g_now);
+        if (g_fxOn) for (int i = 0; i < g_srv.fxN && g_fxN < 64; ++i) g_fxKeep[g_fxN++] = g_srv.fx[i];
         if (g_srv.tick < 4096) g_histN[g_srv.tick] = GvexWorld_Records(g_srv.gvex, g_hist[g_srv.tick], GVEX_MAX_CREATURES);
     }
     for (int k = 0; k < 2; ++k) if (!g_stall[k]) NetClient_Update(&g_cl[k], g_now, Cmd, &g_sprint[k]);
@@ -2126,6 +2132,83 @@ int main(void)
         Finish();
         NetModes_Defaults();
         g_mode = 0;
+    }
+
+    printf("\nAiming down the sights narrows a shot, and a lean moves where it starts (protocol 16, docs/aim_lean.md)\n");
+    {
+        const WeaponDef *sg = Weapon_Def(WEAPON_SHOTGUN);
+        World(0.0f, 0.0f, 0.0f);
+        Run(600.0);
+        {   GvexRecord rec[GVEX_MAX_CREATURES];
+            const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
+            for (int i = 0; i < nrec; ++i) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f); }                  // nothing to be hit or to hit back
+        for (int tz = 0; tz < MAP_HEIGHT; ++tz) for (int tx = 0; tx < MAP_WIDTH; ++tx) g_srv.map.grid[tz][tx].type = (tx == 0 || tz == 0 || tx == MAP_WIDTH - 1 || tz == MAP_HEIGHT - 1) ? TILE_WALL : TILE_FLOOR;
+        Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_SHOTGUN); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, sg->magSize > 0 ? sg->magSize : 6);
+        SetReserve(0, AMMO_SHELLS, 90); g_srv.c[0].arsenal.current = WEAPON_SHOTGUN; g_srv.c[0].arsenal.equipT = 1.0f;
+        g_pinOn = 1; g_pinPos[0] = (Vector3){ 60.0f, 0.0f, 10.0f }; g_pinPos[1] = (Vector3){ 70.0f, 0.0f, 70.0f };     // open floor, a long way to the far wall: what a pellet's angle is measured against does not move with the muzzle
+        g_cl[0].aimReady = true;
+        g_yaw[0] = 0.0f; g_pitch[0] = 0.0f;
+        Run(500.0);
+        Check(g_cl[0].gear.cur == WEAPON_SHOTGUN, "(set up: the shotgun is in hand, and the screen knows it)");
+
+        float hipMax = 0.0f, aimMax = 0.0f; int hipN = 0, aimN = 0;
+        for (int phase = 0; phase < 2; ++phase) {
+            g_aim[0] = phase;                                                      // 0: the hip, 1: the fire pad held, which is the sights
+            if (phase == 1) Run(500.0);                                            // fully in
+            g_fxOn = 1; g_fxN = 0;
+            for (int shot = 0; shot < 5; ++shot) {
+                Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, sg->magSize > 0 ? sg->magSize : 6);
+                Pull(0, 1);
+                Run(1100.0);                                                       // the pump: the next pull is a new shot
+            }
+            g_fxOn = 0;
+            for (int i = 0; i < g_fxN; ++i)
+                for (int k = 0; k < g_fxKeep[i].n; ++k) {
+                    float d[3]; NetFx_Dir(&g_fxKeep[i], k, d);
+                    float c = d[2]; if (c > 1.0f) c = 1.0f; if (c < -1.0f) c = -1.0f;
+                    const float deg = acosf(c) * 57.29578f;                        // the angle from where the player looks (yaw 0, level: straight along +z)
+                    if (phase == 0) { if (deg > hipMax) hipMax = deg; ++hipN; } else { if (deg > aimMax) aimMax = deg; ++aimN; }
+                }
+        }
+        Check(hipN >= 20 && aimN >= 20, "(set up: five shotgun blasts at the hip and five aimed were seen, a number of pellets each)");
+        Check(g_srv.c[0].player.aimBlend == 1.0f, "(and the server's player was fully aimed for the second five)");
+        Check(hipMax <= sg->spreadMaxDeg + 0.3f && hipMax > sg->spreadMaxDeg * sg->adsSpreadMul + 0.3f, "at the hip some pellets fly wider than the aimed cone");
+        Check(aimMax <= sg->spreadMaxDeg * sg->adsSpreadMul + 0.3f && aimMax > 0.85f * sg->spreadMaxDeg * sg->adsSpreadMul, "aimed, every pellet stays inside the narrowed cone (the gun's ads_spread of the hip's), and the pellets do fill it out to near its edge");
+
+        // where the shot starts: the standing eye, and moved by the lean at a corner (the pellets leave from the gun, which sits a fixed way from the eye)
+        {
+            for (int tz = 10; tz <= 19; ++tz) g_srv.map.grid[tz][12].type = TILE_WALL;               // the slab: x 23 to 25, z 19 to 39
+            g_pinPos[0] = (Vector3){ 21.8f, 0.0f, 38.8f };
+            g_aim[0] = 0; g_yaw[0] = 0.0f;                                         // looking away from it: upright
+            Run(800.0);
+            const float eyeY = g_srv.c[0].player.position.y + g_srv.c[0].player.height * 0.4f;
+            g_fxOn = 1; g_fxN = 0;
+            Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 6);
+            Pull(0, 1); Run(200.0);
+            g_fxOn = 0;
+            float o0[3] = { 0, 0, 0 }; if (g_fxN > 0) NetFx_Origin(&g_fxKeep[0], o0);
+            Camera3D cam; memset(&cam, 0, sizeof cam);
+            cam.position = (Vector3){ 21.8f, eyeY, 38.8f }; cam.target = (Vector3){ 21.8f, eyeY, 39.8f };       // the camera the server makes a shot from (net_server.c), upright, looking along +z
+            AimFrame aim = Aim_FromCamera(&cam);
+            Vector3 m0 = Aim_MuzzleFor(&aim, WEAPON_SHOTGUN);
+            Check(g_fxN > 0 && fabsf(o0[0] - m0.x) < 0.03f && fabsf(o0[1] - m0.y) < 0.03f && fabsf(o0[2] - m0.z) < 0.03f, "upright, a shot starts from the gun at the standing eye");
+            g_yaw[0] = 1.5708f;                                                    // facing the slab: the opening is on the right
+            Run(1200.0);
+            Check(g_srv.c[0].player.leanDir == 1 && g_srv.c[0].player.leanBlend == 1.0f, "(set up: leaning right at the corner)");
+            g_fxOn = 1; g_fxN = 0;
+            Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 6);
+            Pull(0, 1); Run(200.0);
+            g_fxOn = 0;
+            float o1[3] = { 0, 0, 0 }; if (g_fxN > 0) NetFx_Origin(&g_fxKeep[0], o1);
+            cam.position = (Vector3){ 21.8f, eyeY - PLAYER_LEAN_DIP, 38.8f + PLAYER_LEAN_SHIFT };                 // the same, moved by the lean (sideways: +z is to the right when facing +x), and a little lower
+            cam.target = (Vector3){ cam.position.x + 1.0f, cam.position.y, cam.position.z };
+            aim = Aim_FromCamera(&cam);
+            Vector3 m1 = Aim_MuzzleFor(&aim, WEAPON_SHOTGUN);
+            Check(g_fxN > 0 && fabsf(o1[0] - m1.x) < 0.03f && fabsf(o1[1] - m1.y) < 0.03f && fabsf(o1[2] - m1.z) < 0.03f, "leaning, the shot starts out where the head is, round the corner: 0.4 m to the right and a little lower");
+            Check(g_fxN > 0 && o1[2] > 38.8f + 0.3f, "(and so well clear of the slab's end, not at the body)");
+            g_pinOn = 0;
+        }
+        Finish();
     }
 
     printf("\n%s (%d failures of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_checks);

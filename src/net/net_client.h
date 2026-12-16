@@ -56,7 +56,7 @@ typedef struct {
     double          helloSentMs, rttMs;
     uint32_t        startTick;                 // the first tick this client runs
     uint32_t        tick;                      // the next tick to run
-    struct { NetCmd cmd; PlayerController state; uint32_t tick; bool valid; } hist[NET_HISTORY];
+    struct { NetCmd cmd; PlayerController state; uint32_t tick; bool valid; uint8_t gun; bool up; } hist[NET_HISTORY];   // gun, up: the weapon in hand and whether the player was up when the tick ran (NetSim_SetGun), so a replay is the same run
 
     NetClientSnap   snaps[NET_SNAPS];          // newest first
     int             snapCount;
@@ -70,6 +70,8 @@ typedef struct {
 
     Vector3         errOffset;                 // the visible jump of a correction, fading away: draw the player at position + errOffset
     Vector3         prevPos;                   // where the player was before the newest tick: drawing between the two ticks blends from here
+    float           prevAim, prevLean;         // the sights' and the lean's blends before the newest tick (the view blends from them too: NetClient_BlendsAt)
+    bool            aimReady;                  // set by the screen each frame: the gun in hand is ready to be aimed (Arsenal_AimReady on its own hands, and no screen over the game). False takes NET_BTN_AIM out of every command
 
     unsigned        corrections, hardSnaps, snapshotsSeen, snapshotsOld, ticksRun, starved;
     float           lastError, maxError;
@@ -130,6 +132,8 @@ bool    NetClient_CanSpectate(const NetClient *c, int id);          // there, in
 // a screen faster than the 30 ticks a second still sees smooth movement. A correction does not show as a jump here either.
 Vector3 NetClient_ViewPosAt(const NetClient *c, float alpha);
 float   NetClient_Alpha(const NetClient *c);
+// The sights' and the lean's blends between the last two ticks, as the eye is (alpha as above): the field of view, the tilt and the hands' pose move smoothly through the 0.2 s they take.
+void    NetClient_BlendsAt(const NetClient *c, float alpha, float *aim, float *lean);
 // The viewLag a command made now for `tick` carries (net_proto.h): that tick minus the server tick the others are drawn at on this screen right now
 // (the estimated server tick minus NET_INTERP_TICKS), rounded, 0 to 255; 0 before the first snapshot. The server rewinds by it to judge a shot.
 uint8_t NetClient_ViewLag(const NetClient *c, double nowMs, uint32_t tick);

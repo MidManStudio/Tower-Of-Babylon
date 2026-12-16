@@ -138,6 +138,13 @@ void Arsenal_Update(Arsenal *a, float dt, bool attackHeld, ArsenalEvents *out);
 // The cone half-angle a shot of the weapon in hand has right now: spreadDeg when cold, spreadMaxDeg when hot.
 float Arsenal_SpreadDeg(const Arsenal *a);
 
+// Aiming down the sights (docs/aim_lean.md): the rules single play and a session share. A gun can be aimed when it is in hand, is not being reloaded and has been brought
+// up far enough (WEAPON_AIM_READY_EQUIP of the way: swapping guns while aimed cannot snap the view); the spread a held gun has when the player is `aim01` of the way
+// in (0 at the hip, 1 fully aimed; the gun's adsSpreadMul is what is left at 1). Anything that is not a gun, or a gun with no ADS spread row, keeps the hip spread.
+#define WEAPON_AIM_READY_EQUIP 0.6f
+bool  Arsenal_AimReady(const Arsenal *a);
+float Weapon_AimedSpreadDeg(const WeaponDef *held, float hipSpreadDeg, float aim01);
+
 // ---- magazines and reloading ---------------------------------------------------------------------------------------
 // A gun with magSize > 0 fires from its magazine (mag[]) and reloads from the reserve (ammo). One with magSize 0 fires from the
 // reserve directly. Rounds in the magazine are not in the bag: the inventory only ever holds the reserve.

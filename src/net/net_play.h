@@ -31,6 +31,8 @@ bool NetPlay_SpectateCamera(NetPlay *n, const NetClient *c, double nowMs, Camera
 void NetPlay_SpectateNext(NetPlay *n, const NetClient *c);
 // Once per frame, after Input_Update: keeps the presses and turns the view by the frame's look movement (pixels; a swipe longer than maxLookPx is cut to it).
 void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx);
+// Once per frame before NetPlay_Input: the predicted player's sights (its adsFov and aimBlend), so that the look turns less per pixel as it zooms in (PlayerApplyLook).
+void NetPlay_SetSights(NetPlay *n, float adsFov, float aimBlend);
 // The session's inventory screen: USE an item, or DROP a bag slot. Both ride in the next command, once (docs/inventory.md).
 void NetPlay_UseItem(NetPlay *n, int item);
 void NetPlay_DropSlot(NetPlay *n, int slot);

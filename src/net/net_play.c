@@ -24,6 +24,12 @@ void NetPlay_Input(NetPlay *n, const InputFrame *in, float maxLookPx)
     SimCmd_Add(&n->latch, in);
 }
 
+void NetPlay_SetSights(NetPlay *n, float adsFov, float aimBlend)
+{
+    n->look.adsFov = adsFov;                                      // the view turns less per pixel the further into the sights the player is (PlayerApplyLook): the predicted player's numbers
+    n->look.aimBlend = aimBlend;
+}
+
 void NetPlay_UseItem(NetPlay *n, int item) { if (item > 0) n->latch.useItem = item; }
 void NetPlay_DropSlot(NetPlay *n, int slot) { if (slot >= 0 && slot < NET_BAG_SLOTS) n->latch.dropSlot = slot + 1; }
 
@@ -41,6 +47,7 @@ uint16_t NetPlay_Buttons(const SimCmd *s)
     if (s->slide)   b |= NET_BTN_SLIDE;
     if (s->dive)    b |= NET_BTN_DIVE;
     if (s->reload)  b |= NET_BTN_RELOAD;
+    if (s->fireHeld) b |= NET_BTN_AIM;                 // the fire pad is HELD (a tap is only a shot): the sights, if a gun is in hand that is ready (net_client.c takes the bit out when it is not)
     return b;
 }
 
@@ -63,12 +70,16 @@ NetCmd NetPlay_CmdFn(void *user, uint32_t tick)
 void NetPlay_Camera(const NetPlay *n, const NetClient *c, Camera3D *out)
 {
     PlayerController v = c->player;                              // a copy: the client's own player is the prediction and stays as it is
-    v.position = NetClient_ViewPosAt(c, NetClient_Alpha(c));
+    const float alpha = NetClient_Alpha(c);
+    v.position = NetClient_ViewPosAt(c, alpha);
     v.yaw = n->look.yaw;
     v.pitch = n->look.pitch;
+    float aimView, leanView;
+    NetClient_BlendsAt(c, alpha, &aimView, &leanView);            // the sights and the lean, blended between ticks like the eye (single play: main.c)
+    v.aimBlend = aimView; v.leanBlend = leanView;
     PlayerSyncCamera(&v);
     *out = v.camera;
-    out->fovy = PlayerViewFov(&v, 0.0f);
+    out->fovy = PlayerViewFov(&v, aimView);
     if (c->vit.status == NETV_DOWNED) { out->position.y -= 0.9f; out->target.y -= 0.9f; }   // down on the floor: the eye is near it (a drop of 0.9 m from a standing eye)
 }
 
@@ -80,6 +91,7 @@ bool NetPlay_SpectateCamera(NetPlay *n, const NetClient *c, double nowMs, Camera
     if (!NetClient_RemoteView(c, (uint8_t)n->spectateId, nowMs, &pos, &yaw)) return false;
     PlayerController v = c->player;
     v.position = pos; v.yaw = yaw; v.pitch = 0.0f;
+    v.aimBlend = 0.0f; v.leanBlend = 0.0f;                         // a teammate's eyes are level and at the hip (their lean is not on the wire)
     PlayerSyncCamera(&v);
     *out = v.camera;
     out->fovy = PlayerViewFov(&v, 0.0f);

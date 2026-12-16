@@ -411,6 +411,7 @@ static void NetWalkFrame(void)
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
     InputFrame in;
     Input_Update(&ictx, &in);
+    NetPlay_SetSights(&g_netPlay, me->adsFov, me->aimBlend);   // the view turns less per pixel while zoomed in
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
     const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
     if (!standing) g_netBagOpen = false;
@@ -426,12 +427,13 @@ static void NetWalkFrame(void)
         ArsenalEvents hev;
         const float spreadBefore = Arsenal_SpreadDeg(&g_hands.arsenal);                           // the spread a shot uses is the gun's from before it heated
         if (PlayHands_Update(&g_hands, dt, in.fire, in.reload, standing, &hev)) AudioEvents_Melee(false);
-        if (hev.shot && hev.def) { AudioEvents_Shot((int)hev.def->id); shotDef = hev.def; shotSpread = spreadBefore; }
+        if (hev.shot && hev.def) { AudioEvents_Shot((int)hev.def->id); shotDef = hev.def; shotSpread = Weapon_AimedSpreadDeg(hev.def, spreadBefore, PlayerAimAmount(me)); }   // the sights narrow it (the server's shot is narrowed the same way)
         if (hev.dryFire) AudioEvents_DryFire();
         if (hev.reloadStart) AudioEvents_Reload(0);
         if (hev.reloadRound) AudioEvents_Reload(1);
         if (hev.reloadDone && hev.def) AudioEvents_Reload(hev.def->reloadPerRound ? 3 : 2);
     }
+    g_session.client.aimReady = standing && !g_netBagOpen && Arsenal_AimReady(&g_hands.arsenal);   // the sights need a gun in hand that is ready, and no screen over the game (single play's gate)
     {
         static bool prevFire = false;                                                          // the audience: a tap of fire watches the next player
         if (g_session.client.vit.status == NETV_AUDIENCE && in.fire && !prevFire) NetPlay_SpectateNext(&g_netPlay, &g_session.client);
@@ -516,6 +518,9 @@ static void NetWalkFrame(void)
         PlayFx_SetBodies(views, NetClient_MonsterViews(&g_session.client, nowMs, views, NET_MAX_MONSTERS), g_session.client.map.seed, cam.position);
         PlayFx_Step(dt, &g_session.client.map);
     }
+    float aimView = 0.0f, leanView = 0.0f;
+    NetClient_BlendsAt(&g_session.client, NetClient_Alpha(&g_session.client), &aimView, &leanView);   // the sights between the last two ticks (the lean is in the camera already)
+    (void)leanView;
     BeginDrawing();
         ClearBackground(BLACK);
         Highp_Begin();
@@ -526,7 +531,10 @@ static void NetWalkFrame(void)
             DrawProjectilesSystem(cam.position);                                                  // the tracers: light that adds to what is behind it, after everything opaque
             if (standing) {                                   // the hands, over everything else in the 3D view, as in single play (not downed, not in the audience)
                 const AimFrame aim = Aim_FromCamera(&cam);
-                Viewmodel_Draw(&g_hands.arsenal, &aim, PlayHands_Walk01(PlayerSpeed(me), PLAYER_WALK_SPEED, me->isGrounded), (float)GetTime(), Lighting_AtPoint(me->position));
+                static float strafeSway = 0.0f;                                                    // aimed and moving sideways, the gun tilts a little toward the move (as in single play)
+                strafeSway = Viewmodel_StrafeSwayStep(strafeSway, PlayerStrafe01(me), dt);
+                Viewmodel_DrawAimedSway(&g_hands.arsenal, &aim, PlayHands_Walk01(PlayerSpeed(me), PLAYER_WALK_SPEED, me->isGrounded), (float)GetTime(), Lighting_AtPoint(me->position),
+                                        PlayerAimEase(aimView), strafeSway);
             }
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
@@ -544,6 +552,7 @@ static void NetWalkFrame(void)
         {   // the hit marker: white for a hit, red for a kill
             float hitM, killM;
             PlayFx_Marker(dt, &hitM, &killM);
+            if (standing) ScreenFx_DrawCrosshairAimed(screenWidth, screenHeight, PlayerAimEase(aimView));     // the dot, fainter the further into the sights (single play has it; a session had none)
             ScreenFx_DrawHitMarker(screenWidth, screenHeight, hitM, killM);
         }
         Highp_End();

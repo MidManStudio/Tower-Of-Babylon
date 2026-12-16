@@ -65,6 +65,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     NetW_F32(w, o->stimLeft); NetW_F32(w, o->stimTotal); NetW_F32(w, o->stimStaminaRate);
     for (int i = 0; i < NET_BAG_SLOTS; ++i) { NetW_U8(w, o->bagItem[i]); NetW_U8(w, o->bagCount[i]); }
     NetW_U8(w, o->torchOn); NetW_F32(w, o->torchCharge);
+    NetW_F32(w, o->aimBlend); NetW_F32(w, o->leanBlend); NetW_F32(w, o->leanDwell); NetW_I8(w, o->leanDir);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -85,6 +86,11 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     }
     o->torchOn = NetR_U8(r); o->torchCharge = NetR_F32(r);
     if (o->torchOn > 1 || !isfinite(o->torchCharge) || o->torchCharge < 0.0f) return false;
+    o->aimBlend = NetR_F32(r); o->leanBlend = NetR_F32(r); o->leanDwell = NetR_F32(r); o->leanDir = NetR_I8(r);
+    if (!isfinite(o->aimBlend) || o->aimBlend < 0.0f || o->aimBlend > 1.0f) return false;                       // a blend outside its range is not a state the controller can be in
+    if (!isfinite(o->leanBlend) || o->leanBlend < -1.0f || o->leanBlend > 1.0f) return false;
+    if (!isfinite(o->leanDwell) || o->leanDwell < 0.0f || o->leanDwell > 1.0f) return false;
+    if (o->leanDir < -1 || o->leanDir > 1) return false;
     return o->status <= NET_STATUS_MAX && o->w0 <= NET_GEAR_MAX_ID && o->w1 <= NET_GEAR_MAX_ID && o->cur <= NET_GEAR_MAX_ID && !(o->cheat & ~NET_CHEAT_ALL);
 }
 

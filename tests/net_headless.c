@@ -258,7 +258,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int OWN_BAG_BYTES = 12 + 24 + 5, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot, 12 slots of the bag and the flashlight's on byte and charge), and the first one's flags byte
+        const int OWN_BAG_BYTES = 12 + 24 + 5 + 13, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot, 12 slots of the bag, the flashlight's on byte and charge, and the sights' and the lean's three floats and direction byte), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte: weapon 7 (and the audience bit)
@@ -282,7 +282,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 5 - 24, OWN_TORCH = NREM_AT - 5, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 13 - 5 - 24, OWN_TORCH = NREM_AT - 13 - 5, OWN_AIM = NREM_AT - 13, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
@@ -324,6 +324,36 @@ int main(void)
                 Check(!NetProto_Decode(buf, lens[4], &o), "a NaN charge is refused"); memcpy(buf, save, lens[4]);
                 memcpy(buf + OWN_TORCH + 1, &neg, 4);
                 Check(!NetProto_Decode(buf, lens[4], &o), "and a charge below nothing"); memcpy(buf, save, lens[4]);
+                // the sights and the lean (protocol 16, docs/aim_lean.md): aimBlend, leanBlend, leanDwell, leanDir
+                {
+                    NetMsg own = msgs[4];
+                    own.u.snap.owner.aimBlend = 0.75f; own.u.snap.owner.leanBlend = -0.4f; own.u.snap.owner.leanDwell = 0.05f; own.u.snap.owner.leanDir = -1;
+                    uint8_t b2[NET_MTU]; const size_t n2 = NetProto_Encode(&own, b2, sizeof b2);
+                    NetMsg back;
+                    Check(n2 == lens[4] && NetProto_Decode(b2, n2, &back) && back.u.snap.owner.aimBlend == 0.75f && back.u.snap.owner.leanBlend == -0.4f && back.u.snap.owner.leanDwell == 0.05f && back.u.snap.owner.leanDir == -1, "the sights' and the lean's state comes back as it went");
+                    const float two = 2.0f, mtwo = -2.0f, tiny = -0.01f;
+                    memcpy(b2 + OWN_AIM, &two, 4);       Check(!NetProto_Decode(b2, n2, &back), "an aim blend above 1 is refused");
+                    memcpy(b2 + OWN_AIM, &tiny, 4);      Check(!NetProto_Decode(b2, n2, &back), "an aim blend below 0 is refused");
+                    memcpy(b2 + OWN_AIM, &nan, 4);       Check(!NetProto_Decode(b2, n2, &back), "a NaN aim blend is refused");
+                    const float okAim = 1.0f; memcpy(b2 + OWN_AIM, &okAim, 4);  Check(NetProto_Decode(b2, n2, &back), "(an aim blend of exactly 1 is fine)");
+                    memcpy(b2 + OWN_AIM + 4, &two, 4);   Check(!NetProto_Decode(b2, n2, &back), "a lean blend above 1 is refused");
+                    memcpy(b2 + OWN_AIM + 4, &mtwo, 4);  Check(!NetProto_Decode(b2, n2, &back), "and one below -1");
+                    const float okLean = -1.0f; memcpy(b2 + OWN_AIM + 4, &okLean, 4);   Check(NetProto_Decode(b2, n2, &back), "(a full lean to the left is fine)");
+                    const float okLeanR = 1.0f; memcpy(b2 + OWN_AIM + 4, &okLeanR, 4);  Check(NetProto_Decode(b2, n2, &back), "(and a full lean to the right)");
+                    memcpy(b2 + OWN_AIM + 4, &nan, 4);   Check(!NetProto_Decode(b2, n2, &back), "a NaN lean blend is refused");
+                    memcpy(b2 + OWN_AIM + 4, &okLean, 4);
+                    memcpy(b2 + OWN_AIM + 8, &two, 4);   Check(!NetProto_Decode(b2, n2, &back), "a dwell time of two seconds is refused");
+                    memcpy(b2 + OWN_AIM + 8, &tiny, 4);  Check(!NetProto_Decode(b2, n2, &back), "and a negative one");
+                    memcpy(b2 + OWN_AIM + 8, &nan, 4);   Check(!NetProto_Decode(b2, n2, &back), "and a NaN one");
+                    memcpy(b2 + OWN_AIM + 8, &own.u.snap.owner.leanDwell, 4);
+                    b2[OWN_AIM + 12] = 2;                Check(!NetProto_Decode(b2, n2, &back), "a lean direction of 2 is refused");
+                    b2[OWN_AIM + 12] = 0xFE;             Check(!NetProto_Decode(b2, n2, &back), "and one of -2");
+                    b2[OWN_AIM + 12] = 0xFF;             Check(NetProto_Decode(b2, n2, &back) && back.u.snap.owner.leanDir == -1, "(-1 is the left)");
+                    b2[OWN_AIM + 12] = 1;                Check(NetProto_Decode(b2, n2, &back) && back.u.snap.owner.leanDir == 1, "(and 1 the right)");
+                    own.u.snap.owner.aimBlend = 0.0f; own.u.snap.owner.leanBlend = 0.0f; own.u.snap.owner.leanDwell = 0.0f; own.u.snap.owner.leanDir = 0;
+                    NetProto_Encode(&own, b2, sizeof b2);
+                    Check(NetProto_Decode(b2, n2, &back) && back.u.snap.owner.aimBlend == 0.0f && back.u.snap.owner.leanDir == 0, "and a player at the hip and upright is all zeros");
+                }
                 buf[OWN_TORCH] = 0;
                 Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.torchOn == 0, "(the light off is fine)"); memcpy(buf, save, lens[4]);
                 buf[FLAGS_AT + 3] = 2;
