@@ -24,7 +24,7 @@ typedef struct {
 void      FloorWindow_Init(FloorWindow *w, uint32_t towerSeed, int startFloor);       // 45 by 45 floors
 
 // The same with floors of tiles by tiles (FLOOR_TILES_MIN to FLOOR_TILES_MAX). The stair code has to be told the size of the floor in
-// play as well (Staircase_SetFrame); GameSim_Init does both.
+// play as well (round R5: the stairs read the floor itself, there is nothing to set); GameSim_Init does the rest.
 void      FloorWindow_InitSized(FloorWindow *w, uint32_t towerSeed, int startFloor, int tiles);
 FloorMap *FloorWindow_Current(FloorWindow *w);
 

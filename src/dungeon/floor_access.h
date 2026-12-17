@@ -35,8 +35,28 @@
 static inline int Floor_Width(const FloorMap *f) { return f->w; }    // tiles along x
 static inline int Floor_Depth(const FloorMap *f) { return f->h; }    // tiles along z (not a height in metres)
 
-// The stair shell of this floor (its size's alcoves, doors, pads, arrival and approach points).
-static inline FloorShell Floor_Shell(const FloorMap *f) { return FloorShell_Make(f->w, f->h); }
+// ---- the stair bays (round R5) ---------------------------------------------------------------------------------------------------
+// Whether corner c holds a flight, how many do, and which bay a tile is in (-1 for none): the 9 by 9 block of the corner, border and ring
+// included. Floor_BayInterior is the open 7 by 7 inside of a bay that holds a flight, the part with no ceiling.
+static inline bool Floor_StairActive(const FloorMap *f, int corner) { return ((f->stairMask >> corner) & 1) != 0; }
+static inline int  Floor_StairCount(const FloorMap *f) { int n = 0; for (int c = 0; c < CORNERS; ++c) n += (f->stairMask >> c) & 1; return n; }
+static inline int  Floor_BayAt(const FloorMap *f, int x, int z)
+{
+    for (int c = 0; c < CORNERS; ++c) {
+        int x0, z0, x1, z1;
+        Bay_Block(f->w, f->h, c, &x0, &z0, &x1, &z1);
+        if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return c;
+    }
+    return -1;
+}
+static inline int Floor_BayInterior(const FloorMap *f, int x, int z)
+{
+    const int c = Floor_BayAt(f, x, z);
+    if (c < 0 || !Floor_StairActive(f, c)) return -1;
+    int x0, z0, x1, z1;
+    Bay_Block(f->w, f->h, c, &x0, &z0, &x1, &z1);
+    return (x > x0 && x < x1 && z > z0 && z < z1) ? c : -1;
+}
 
 static inline bool Floor_InBounds(const FloorMap *f, int x, int z)
 {
@@ -187,12 +207,11 @@ static inline uint8_t Floor_Flags(const FloorMap *f, int x, int z)
 static inline bool Floor_Reserved(const FloorMap *f, int x, int z) { return (Floor_Flags(f, x, z) & CELL_RESERVED) != 0; }
 
 // ---- ceilings -------------------------------------------------------------------------------------------------------------
-// Whether the column over tile (x, z) has a ceiling. The two stair alcoves (east of the shell's wallX, north of its upAlcoveZ1 or
-// south of its downAlcoveZ0) are open to the shaft above, and so is everything outside the floor.
+// Whether the column over tile (x, z) has a ceiling. The inside of a stair bay that holds a flight is open to the shaft above (round R5:
+// the shaft is 32 m tall, stair_collision.h), and so is everything outside the floor.
 static inline bool Floor_HasCeiling(const FloorMap *f, int x, int z)
 {
-    const FloorShell s = Floor_Shell(f);
-    return Floor_InBounds(f, x, z) && !(x >= s.wallX && (z <= s.upAlcoveZ1 || z >= s.downAlcoveZ0));
+    return Floor_InBounds(f, x, z) && Floor_BayInterior(f, x, z) < 0;
 }
 
 // The lowest ceiling above height `y` at world point (x, z), or FLOOR_NO_CEILING where the column has none: 6 m, or in the stacked
@@ -387,12 +406,83 @@ static inline bool Floor_ConsolePoint(const FloorMap *f, float *x, float *z)
     return true;
 }
 
-// Whether tile (tx, tz) is within `tiles` tiles of the middle of any start room: where nothing hostile may spawn.
+// ---- spawn rooms, the elevator, the generator (round R5) -----------------------------------------------------------------------
+// The four spawn rooms stand at the middle of the north (0), east (1), south (2) and west (3) edge on every floor. Which team starts in which
+// room rotates from floor to floor: with one, three or four teams team t is in room (floor - 1 + t) mod 4 (a floor's number counts from 1), with
+// two teams they take rooms that face each other (t * 2). The portal at the top of a staircase leads to the room of the team that climbed it.
+static inline int Floor_SpawnRoomFor(const FloorMap *f, int team, int teams)
+{
+    const int step = teams == 2 ? 2 : 1;
+    return ((f->floorNumber > 0 ? f->floorNumber - 1 : 0) + team * step) & 3;
+}
+
+static inline bool Floor_SpawnPoint(const FloorMap *f, int room, float *x, float *z, float *yaw)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_SPAWN || s->slot != room) continue;
+        *x = ((float)s->x0 + (float)s->x1) * 0.5f * TILE_SIZE;
+        *z = ((float)s->z0 + (float)s->z1) * 0.5f * TILE_SIZE;
+        const float pi2 = 1.5707963f;
+        *yaw = s->dir == DIR_EAST ? pi2 : (s->dir == DIR_WEST ? -pi2 : (s->dir == DIR_SOUTH ? 0.0f : 2.0f * pi2));
+        return true;
+    }
+    return false;
+}
+
+// The generator's socket (world x, z of its middle), or false when the floor has none (a boss floor has no console and so none either).
+static inline bool Floor_PowerPoint(const FloorMap *f, float *x, float *z)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_POWER) continue;
+        *x = ((float)s->x0 + (float)s->x1) * 0.5f * TILE_SIZE;
+        *z = ((float)s->z0 + (float)s->z1) * 0.5f * TILE_SIZE;
+        return true;
+    }
+    return false;
+}
+
+// The distance in metres from a world point to the middle of the nearest start room or spawn room (a large number when the floor has none).
+static inline float Floor_ArrivalDist(const FloorMap *f, float x, float z)
+{
+    float best = 1e9f;
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_START && s->kind != SOCKET_SPAWN) continue;
+        const float dx = x - ((float)s->x0 + (float)s->x1) * 0.5f * TILE_SIZE, dz = z - ((float)s->z0 + (float)s->z1) * 0.5f * TILE_SIZE;
+        const float d = sqrtf(dx * dx + dz * dz);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+// Whether tile (tx, tz) is within `tiles` tiles of the middle of any start room or spawn room, or of the foot of a staircase that is built:
+// where nothing hostile may spawn.
+static inline bool Floor_NearArrival(const FloorMap *f, int tx, int tz, int tiles)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *s = &f->sockets[i];
+        if (s->kind != SOCKET_START && s->kind != SOCKET_SPAWN) continue;
+        const int dx = tx - (s->x0 + s->x1) / 2, dz = tz - (s->z0 + s->z1) / 2;
+        if (dx * dx + dz * dz < tiles * tiles) return true;
+    }
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Floor_StairActive(f, c)) continue;
+        int ax, az;
+        Bay_Approach(f->w, f->h, c, &ax, &az);
+        const int dx = tx - ax, dz = tz - az;
+        if (dx * dx + dz * dz < tiles * tiles) return true;
+    }
+    return false;
+}
+
+// Whether tile (tx, tz) is within `tiles` tiles of the middle of any start room or spawn room: where nothing hostile may spawn.
 static inline bool Floor_NearStart(const FloorMap *f, int tx, int tz, int tiles)
 {
     for (int i = 0; i < f->socketCount; ++i) {
         const Socket *s = &f->sockets[i];
-        if (s->kind != SOCKET_START) continue;
+        if (s->kind != SOCKET_START && s->kind != SOCKET_SPAWN) continue;
         const int dx = tx - (s->x0 + s->x1) / 2, dz = tz - (s->z0 + s->z1) / 2;
         if (dx * dx + dz * dz < tiles * tiles) return true;
     }

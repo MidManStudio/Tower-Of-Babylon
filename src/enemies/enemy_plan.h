@@ -19,7 +19,7 @@
 // (every test and program lists its sources, and these need nothing but the floor): one copy of the rules, so a session and the solo game cannot drift.
 
 #define ENEMY_LATTICE     3      // candidate spawn tiles sit on every third tile
-#define ENEMY_SAFE_TILES  16.0f  // no spawns this close to either arrival point
+#define ENEMY_SAFE_TILES  8.0f   // no spawns this close to a spawn room or the foot of a staircase (round R5: there are eight such places, so the radius is half what it was for two)
 #define ENEMY_MAX_CANDIDATES 2048        // 256 was enough for 45 by 45; the lattice of a 128 by 128 floor has about 1,700 points
 
 typedef struct { float x, z; uint32_t hash; } EnemySpawn;      // where, and the hash that gives its looks and variant
@@ -174,10 +174,7 @@ static inline bool EnemyPlan_Candidate(const FloorMap *map, int x, int z)
     if (Floor_Reserved(map, x, z) || Floor_NoSpawn(map, x, z)) return false;      // not in a start room, nor in the safe zone or at its gates
     const TileType type = Floor_Type(map, 0, x, z);
     if (type != TILE_FLOOR && type != TILE_CORRIDOR) return false;
-    const FloorShell sh = Floor_Shell(map);                                   // the arrival points of a floor of this size
-    if (hypotf((float)(x - sh.arriveBelowX), (float)(z - sh.arriveBelowZ)) < ENEMY_SAFE_TILES) return false;
-    if (hypotf((float)(x - sh.arriveAboveX), (float)(z - sh.arriveAboveZ)) < ENEMY_SAFE_TILES) return false;
-    if (Floor_NearStart(map, x, z, (int)ENEMY_SAFE_TILES)) return false;     // nor near a start room (floor 1)
+    if (Floor_NearArrival(map, x, z, (int)ENEMY_SAFE_TILES)) return false;   // nor near a spawn room or the foot of a staircase
     return true;
 }
 

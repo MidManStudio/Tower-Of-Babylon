@@ -185,6 +185,15 @@ static int FileHas(const char *path, const char *const *words, int n, char *foun
     return bad;
 }
 
+// Round R5: the top landing of the first staircase that is built, in front of its portal (where the tests stand to be taken through it).
+static Vector3 PortalTop(const FloorMap *m)
+{
+    Vector3 at = { 0.0f, 0.0f, 0.0f };
+    float yaw = 0.0f;
+    for (int c = 0; c < CORNERS; ++c) if (Floor_StairActive(m, c)) { Staircase_TopPoint(m, c, &at, &yaw); break; }
+    return at;
+}
+
 int main(void)
 {
     printf("game_sim_headless: the simulation with no window\n");
@@ -253,29 +262,31 @@ int main(void)
         Check(FloorGame_Phase() == 1, "the clock waits for the console");
     }
 
-    printf("\n-- the start room\n");
-    {   // 24 towers of 64 by 64 floors (a 45 by 45 floor only has rooms on its west edge, so every door faces east): the player starts inside
-        // the first start room, looking at its door. The direction is read off the camera the player
-        // really has, not worked out again from a formula, so a sign wrong in Floor_StartPoint shows here (the north and south rooms once were).
-        int inside = 0, faces = 0, seen[4] = { 0, 0, 0, 0 };
+    printf("\n-- the spawn room\n");
+    {   // 24 towers of 64 by 64 floors: the player starts inside the spawn room that the rotation gives floor 1 (room 0, north), looking straight at its door.
+        // The direction is read off the camera the player really has, not worked out again from a formula, so a sign wrong in Floor_SpawnPoint shows here.
+        int inside = 0, faces = 0;
         for (unsigned seed = 1; seed <= 24; ++seed) {
             BootSized(seed, 64);
             const FloorMap *fm = sim.map;
+            const int room = Floor_SpawnRoomFor(fm, 0, 1);
             for (int i = 0; i < fm->socketCount; ++i) {
                 const Socket *k = &fm->sockets[i];
-                if (k->kind != SOCKET_START || k->slot != 0) continue;
+                if (k->kind != SOCKET_SPAWN || k->slot != room) continue;
                 const int tx = Floor_TileOfWorld(sim.player.position.x), tz = Floor_TileOfWorld(sim.player.position.z);
                 if (tx > k->x0 && tx < k->x1 && tz > k->z0 && tz < k->z1) ++inside;
                 const float dx = k->dir == DIR_EAST ? 1.0f : (k->dir == DIR_WEST ? -1.0f : 0.0f), dz = k->dir == DIR_SOUTH ? 1.0f : (k->dir == DIR_NORTH ? -1.0f : 0.0f);
                 const float lx = sim.player.camera.target.x - sim.player.camera.position.x, lz = sim.player.camera.target.z - sim.player.camera.position.z;
                 const float len = sqrtf(lx * lx + lz * lz);
                 if (len > 0.0f && (lx * dx + lz * dz) / len > 0.99f) ++faces;
-                ++seen[k->dir & 3];
             }
         }
-        Check(inside == 24, "on 24 towers of 64 by 64 floors the player starts inside the first start room");
+        Check(inside == 24, "on 24 towers of 64 by 64 floors the player starts inside the spawn room that floor 1 gives (the north one)");
         Check(faces == 24, "and looks straight at its door");
-        Check(seen[DIR_EAST] > 0 && seen[DIR_NORTH] > 0 && seen[DIR_SOUTH] > 0, "(and those 24 rooms have doors facing east, north and south, so every yaw a room can need is tried; none faces west, the east column has no room)");
+        float rx, rz, ry;
+        int seen = 0;
+        for (int r = 0; r < SPAWN_ROOMS; ++r) { Boot(1); if (GameSim_CheatToSpawn(&sim, r) && Floor_SpawnPoint(sim.map, r, &rx, &rz, &ry) && hypotf(sim.player.position.x - rx, sim.player.position.z - rz) < 0.5f) ++seen; }
+        Check(seen == SPAWN_ROOMS, "the cheat panel's GO TO SPAWN ROOM puts the player in each of the four rooms");
     }
 
     printf("\n-- the flashlight, which says on and off\n");
@@ -810,7 +821,7 @@ int main(void)
         TallyClear();
         for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }       // pinned there: the monsters the console calls would push a player off it
         Check(T.snd[SIMSND_CONSOLE_START] >= 1, "holding USE at the console: the console starts, with its sound");
-        Check(T.snd[SIMSND_UNLOCKED] == 1 && Said("STAIRS UNLOCKED"), "the hold finishes: the unlocked sound and message, once");
+        Check(T.snd[SIMSND_UNLOCKED] == 1 && Said("TERMINAL DONE"), "the hold finishes: the unlocked sound and message, once (the portals open with the clock; the elevator needs the power too)");
         Check(FloorGame_Phase() == 2, "the clock is counting down");
         for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
         unsigned ticks = T.sndArgs[SIMSND_COUNT_TICK];
@@ -818,23 +829,21 @@ int main(void)
         for (int s = 1; s <= 10; ++s) if (!(ticks & (1u << s))) allTen = 0;
         Check(allTen, "the last ten seconds are counted out loud, each with its number");
         Check(T.snd[SIMSND_COLLAPSE] == 1, "the collapse begins, with its sound, once");
-        Check(Said("THE DOOR IS OPEN"), "the top door opens and says so");
+        Check(Said("THE PORTALS ARE OPEN"), "the portals at the top of the staircases open and say so");
         float cx, cz, cr;
         FloorGame_CollapseWave(&cx, &cz, &cr);
         Check(FloorGame_Phase() == 3 && cr >= 0.0f, "the collapse wave is read back from the clock (not pushed to a renderer), and has started");
-        // up through the door
-        float dx, dz;
-        Staircase_DoorPosition(DOOR_UP, &dx, &dz);
-        Vector3 at = { dx - 1.0f, 0.0f, dz };
-        for (float y = 0.0f; y < 12.0f; y += 0.25f) { Vector3 p = { dx - 1.0f, y, dz }; if (Staircase_DoorInRange(DOOR_UP, p)) { at = p; break; } }
+        // up through a portal: a player who steps into an open one is taken through it
+        const Vector3 at = PortalTop(sim.map);
         GoTo(at);
         TallyClear();
-        SimCmd use = None();
-        for (int i = 0; i < 4 * 30; ++i) { use.use = (i == 3); God(); Stp(use); }
-        Check(T.snd[SIMSND_DOOR] == 1, "using the open door: the door sound, once");
+        for (int i = 0; i < 4 * 30; ++i) { God(); Stp(None()); }
+        Check(T.snd[SIMSND_DOOR] == 1, "stepping into the open portal: the door sound, once");
         Check(sim.window.currentFloor == 2 && T.floorArg == 2 && T.kind[SIMEV_FLOOR] == 1, "the floor changes to 2 and is announced once");
         Check(T.kind[SIMEV_FADE_IN] == 1, "and the screen is asked to fade in, once");
-        Check(sim.seq == SEQ_NONE && sim.fadeOut == 0.0f, "the door sequence has finished");
+        Check(sim.seq == SEQ_NONE && sim.fadeOut == 0.0f, "the sequence has finished");
+        { float sx, sz, sy; Floor_SpawnPoint(sim.map, Floor_SpawnRoomFor(sim.map, 0, 1), &sx, &sz, &sy);
+          Check(hypotf(sim.player.position.x - sx, sim.player.position.z - sz) < 1.5f, "and the player stands in the spawn room that floor 2 gives the team (the rotation moved it on one)"); }
         FloorGame_CollapseWave(&cx, &cz, &cr);
         Check(cr < 0.0f && FloorGame_Phase() == 1, "the new floor has no collapse wave and a clock waiting for its console");
     }
@@ -890,14 +899,13 @@ int main(void)
                 for (int k = 0; k < 3; ++k) if (sim.window.loaded[k]) { ++loadedSlots; if (sim.window.floors[k].w != n || sim.window.floors[k].h != n) mapOk = 0; }
                 if (loadedSlots < 1) mapOk = 0;
                 if (sim.map->w != n || sim.map->h != n) mapOk = 0;
-                if (fabsf(Stair_FrameX() - (float)(n - MAP_WIDTH) * TILE_SIZE) > 1e-4f || fabsf(Stair_FrameZ() - (float)(n - MAP_HEIGHT) * TILE_SIZE) > 1e-4f) frameOk = 0;
+                if (Floor_StairCount(sim.map) < 2 || Floor_StairCount(sim.map) > 4) frameOk = 0;       // the stairs follow the floor: 2 to 4 flights in the corners of this size
                 if (Pickups_Count() < 6) pickupsOk = 0;
                 float cx = 0, cz = 0;
                 if (!FloorGame_ConsolePosition(&cx, &cz)) consoleOk = 0;
                 else {
                     const int tx = Floor_TileOfWorld(cx), tz = Floor_TileOfWorld(cz);
-                    const FloorShell sh = Floor_Shell(sim.map);
-                    if (Floor_Solid(sim.map, 0, tx, tz) || (tx >= sh.wallX && (tz <= sh.upAlcoveZ1 || tz >= sh.downAlcoveZ0))) consoleOk = 0;
+                    if (Floor_Solid(sim.map, 0, tx, tz) || Floor_BayAt(sim.map, tx, tz) >= 0) consoleOk = 0;
                 }
                 int enemies = 0;
                 for (int i = 0; i < MAX_FLOOR_ENEMIES; ++i) { const Enemy *e = Enemies_At(i); if (e && e->active) ++enemies; }
@@ -932,26 +940,19 @@ int main(void)
             // The console can stand 300 m from the door on a floor of 128 (the layout puts it far from the stairs), and the collapse wave
             // comes in from the far edge: a player who waits at the console is gone when the door opens. A player walks to the door during
             // the countdown, so the test does the same (it puts the player at the door as the hold ends) and waits the clock out there.
-            float dx, dz;
-            Staircase_DoorPosition(DOOR_UP, &dx, &dz);
-            Vector3 at = { dx - 1.0f, 0.0f, dz };
-            for (float y = 0.0f; y < 12.0f; y += 0.25f) { Vector3 p = { dx - 1.0f, y, dz }; if (Staircase_DoorInRange(DOOR_UP, p)) { at = p; break; } }
+            const Vector3 at = PortalTop(sim.map);
             GoTo(at);
             for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
-            if (FloorGame_Phase() != 3) climbOk = 0;
-            GoTo(at);
-            SimCmd use = None();
-            for (int i = 0; i < 4 * 30; ++i) { use.use = (i == 3); God(); Stp(use); }
+            if (FloorGame_Phase() != 3 && sim.window.currentFloor != 2) climbOk = 0;      // the player is at the portal as it opens: it may take them through at once
+            if (sim.window.currentFloor != 2) { GoTo(at); for (int i = 0; i < 4 * 30; ++i) { God(); Stp(None()); } }
             if (sim.window.currentFloor != 2) climbOk = 0;
             if (sim.map->w != n || sim.map->h != n || sim.map->floorNumber != 2) nextSizeOk = 0;
-            const FloorShell sh = Floor_Shell(sim.map);
-            const int tx = Floor_TileOfWorld(sim.player.position.x), tz = Floor_TileOfWorld(sim.player.position.z);
-            Vector3 below; float yaw; Staircase_SpawnBelow(&below, &yaw);
-            if (!(tx >= sh.wallX && tz >= sh.downAlcoveZ0) || fabsf(sim.player.position.x - below.x) > 1.5f || fabsf(sim.player.position.z - below.z) > 1.5f) arriveOk = 0;
+            float sx, sz, sy;
+            if (!Floor_SpawnPoint(sim.map, Floor_SpawnRoomFor(sim.map, 0, 1), &sx, &sz, &sy) || hypotf(sim.player.position.x - sx, sim.player.position.z - sz) > 1.5f) arriveOk = 0;
         }
-        Check(climbOk, "on 45, 64 and 128: the console unlocks, the clock runs out, and the top door takes the player to floor 2");
+        Check(climbOk, "on 45, 64 and 128: the console unlocks, the clock runs out, and a portal takes the player to floor 2");
         Check(nextSizeOk, "the floor 2 that comes in is the same size");
-        Check(arriveOk, "and the player arrives in its down alcove, at the arrival point of that size");
+        Check(arriveOk, "and the player arrives in the spawn room that floor gives the team");
         GameSim_Init(&sim, 1);                                                                  // leave the stair code on the default size
     }
 
@@ -1021,8 +1022,8 @@ int main(void)
         Check(!GameSim_UseItem(&sim, ITEM_MEDKIT) && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a player who is dead uses nothing");
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
-        sim.seq = SEQ_OPENING;
-        Check(!GameSim_UseItem(&sim, ITEM_MEDKIT), "and nothing is used while a door opens");
+        sim.seq = SEQ_FADING;
+        Check(!GameSim_UseItem(&sim, ITEM_MEDKIT), "and nothing is used while a floor changes");
         Boot(1);
         Check(!GameSim_UseItem(&sim, ITEM_STIM), "no item, nothing used");
     }

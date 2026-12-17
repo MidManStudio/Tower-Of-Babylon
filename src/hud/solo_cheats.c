@@ -42,6 +42,12 @@ const char *SoloCheat_Label(int op)
         case SCO_TO_DOOR:    return "GO TO UP DOOR";
         case SCO_TO_STAIR:   return "GO TO DECK STAIR";
         case SCO_NEXT_STACK: return "NEXT STACKED";
+        case SCO_TO_BAY:       return "GO TO STAIR FOOT";
+        case SCO_TO_PORTAL:    return "GO TO PORTAL";
+        case SCO_TO_ELEVATOR:  return "GO TO ELEVATOR";
+        case SCO_TO_GENERATOR: return "GO TO GENERATOR";
+        case SCO_POWER_ON:     return "POWER ON";
+        case SCO_TO_SPAWN:     return "GO TO SPAWN ROOM";
         case SCO_GO:         return "GO";
         default:             return "";
     }
@@ -54,7 +60,7 @@ UiRect SoloCheat_Exit(void)   { return HudLayout_StatsClose(); }
 UiRect SoloCheat_Tab(int page)
 {
     const UiRect p = SoloCheat_Panel();
-    return (UiRect){ p.x + 10.0f + (float)(page == SCP_FLOOR ? 1 : 0) * 104.0f, p.y + 8.0f, 98.0f, 30.0f };
+    return (UiRect){ p.x + 10.0f + (float)page * 104.0f, p.y + 8.0f, 98.0f, 30.0f };
 }
 
 // CHEATS: two columns under the tabs: ops 1 to 6 on the left, 7 to 12 on the right; op 13 has a row of its own across both.
@@ -65,6 +71,16 @@ UiRect SoloCheat_Row(int op)
     const int col = op <= 6 || op > 12 ? 0 : 1, row = op > 12 ? 6 : (op <= 6 ? op - 1 : op - 7);
     const float w = (p.w - 30.0f) * 0.5f;
     return (UiRect){ p.x + 10.0f + (float)col * (w + 10.0f), p.y + 48.0f + (float)row * 31.0f, op > 12 ? p.w - 20.0f : w, 28.0f };
+}
+
+// PLACES (round R5): two columns of three under the tabs, in the order of the ops.
+UiRect SoloCheat_PlaceRow(int op)
+{
+    if (op < SCO_PLACE_FIRST || op > SCO_PLACE_LAST) return (UiRect){ 0.0f, 0.0f, 0.0f, 0.0f };
+    const UiRect p = SoloCheat_Panel();
+    const int k = op - SCO_PLACE_FIRST, col = k / 3, row = k % 3;
+    const float w = (p.w - 30.0f) * 0.5f;
+    return (UiRect){ p.x + 10.0f + (float)col * (w + 10.0f), p.y + 48.0f + (float)row * 31.0f, w, 28.0f };
 }
 
 // FLOOR: the floor number's step buttons and presets, then the size's, then the line about the recipe, GO, and what is in play.
@@ -114,10 +130,13 @@ bool SoloCheat_Tap(float x, float y, SoloCheatOp *op)
     if (UiRect_Contains(SoloCheat_Button(), x, y)) { g_open = !g_open; return true; }
     if (!g_open) return false;
     if (UiRect_Contains(SoloCheat_Exit(), x, y)) { g_open = false; return true; }
-    for (int pg = 0; pg < 2; ++pg) if (UiRect_Contains(SoloCheat_Tab(pg), x, y)) { g_page = pg; return true; }
+    for (int pg = 0; pg < SCP_COUNT; ++pg) if (UiRect_Contains(SoloCheat_Tab(pg), x, y)) { g_page = pg; return true; }
     if (g_page == SCP_CHEATS) {
         for (int i = 1; i <= SCO_PAGE_OPS; ++i)
             if (UiRect_Contains(SoloCheat_Row(i), x, y)) { if (op) *op = (SoloCheatOp)i; return true; }
+    } else if (g_page == SCP_PLACES) {
+        for (int i = SCO_PLACE_FIRST; i <= SCO_PLACE_LAST; ++i)
+            if (UiRect_Contains(SoloCheat_PlaceRow(i), x, y)) { if (op) *op = (SoloCheatOp)i; return true; }
     } else {
         for (int row = 0; row < 2; ++row) {
             for (int k = 0; k < 4; ++k)

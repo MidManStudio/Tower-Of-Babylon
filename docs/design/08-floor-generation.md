@@ -411,3 +411,12 @@ Defaults are used if you do not say.
 - The measurements in `09` section 5 were taken on an x86-64 sandbox core, with gcc, on synthetic floors, and with one shared core; single runs differed by up to about 1.7 times, so the tables use medians of five runs and only the order and the order of magnitude should be trusted. Nothing was measured on the phone, in the WASM build or on ARM.
 - The mid-math `Pcg32` was read and re-implemented twice (in C and in Python, which agree); the Rust crate itself was not run.
 - Licences of the assets are the ones shown on listings and search results at the time of research; each must be read on its own page when a model is taken.
+
+
+## Round R5 (built): stair bays, spawn rooms, the elevator, the generator
+
+The round that was named R5 here, themes and dressing, is **R6** now. R5 is the layout of the tower: four stair bays in the corners (two to four of them with a
+four-storey, 32 m flight and a warp portal at the top), four spawn rooms at the middles of the edges that rotate between teams from floor to floor, the elevator on
+the middle (terminal and power, opened and shut by hand, one way), and a generator that draws monsters as a stand-in for the power mission. What was built and
+what is left: `docs/dungeon.md`, "Round R5". Decided on 2026-12-12 and 13: the terminal unlocks the stairs and the elevator, the elevator needs power as well, the
+power is a separate mission (details later), the shafts are 32 m, there are always four spawn areas.

@@ -18,15 +18,17 @@
 #include "fg_rng.h"
 #include "fg_template.h"
 
-#define FG_GRID_MAX 8                          // zones along one side of the grid, at most (a 128 floor has 7 by 8)
+#define FG_GRID_MAX 9                          // zones along one side of the grid, at most (a 128 floor has 7 by 7)
 #define FG_ZONE_MIN_INTERIOR 8                 // no zone is narrower or lower than this inside
-#define FG_FAIR_PERCENT 125                    // fairness: the farthest start may be this percent of the nearest, at most
+#define FG_FAIR_PERCENT 125                    // (round R1 to R4: the fairness of the floor-1 start rooms; round R5 has none, the spawn rooms are symmetric by construction)
+#define FG_CORNER_ZONE_MIN 14                  // the grid's boundary nearest a corner is at least this far from it: the zone holds a 9 by 9 stair bay and a lane
+#define FG_CENTRE_HALF 8                       // the middle cell of the grid reaches this far from the middle of the floor each way: room for the elevator and a spawn room
 #define FG_EDGES_MAX 320
 #define FG_SAFE_MIN_INTERIOR 13               // a safe zone is at least this big inside: its shop room (7 by 7) and the lane all round it
 
 typedef struct {
     int cols, rows;
-    int bx[FG_GRID_MAX + 1];                   // the wall columns: bx[0] = 0 (the west wall) ... bx[cols] = w - 9 (the east strip's wall)
+    int bx[FG_GRID_MAX + 1];                   // the wall columns: bx[0] = 0 (the west wall) ... bx[cols] = w - 1 (the east wall)
     int bz[FG_GRID_MAX + 1];                   // the wall rows: bz[0] = 0 (the north wall) ... bz[rows] = h - 1 (the south wall)
     int openCount;                             // the wall segments that merging two cells took away
     struct { uint8_t vertical, coord, lo, hi; } open[FG_GRID_MAX * FG_GRID_MAX];
@@ -44,42 +46,60 @@ static inline int FgIAbs(int a) { return a < 0 ? -a : a; }
 static inline int FgIClamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // ---- stage 1: the skeleton -------------------------------------------------------------------------------------------------------
-// About 16 tiles to a zone: round((w - 10) / 16) columns by round((h - 2) / 16) rows west of the east strip, the boundaries of the
-// grid moved a little (at most 3 tiles), now and then two neighbouring cells merged into one zone, and the middle of the east
-// strip as a zone of its own. Fills f->zones and f->zoneCount.
-// With `arena` (a boss floor) the whole hall west of the strip is one zone: no grid, no merges.
+// Round R5: the grid covers the whole floor (no east strip any more). An odd number of columns and of rows, about 16 tiles to a zone
+// (floor((w - 2) / 16), made odd, 3 to 9), so that the middle cell is on the middle of the floor: the elevator stands in it and a spawn room
+// stands against the edge in each of the four middle cells. The boundaries are moved a little (at most 3 tiles) but the one nearest each
+// corner keeps FG_CORNER_ZONE_MIN tiles from it (the corner zone holds a stair bay) and the middle cell keeps FG_CENTRE_HALF tiles on each
+// side of the middle. Now and then two neighbouring inner cells are merged into one zone; the corner cells, the edge cells and the middle
+// cell never are. Fills f->zones and f->zoneCount. With `arena` (a boss floor) the whole hall is one zone: no grid, no merges.
+static inline int FgGrid_Count(int size)
+{
+    int n = (size - 2) / 16;
+    if ((n & 1) == 0) ++n;
+    return FgIClamp(n, 3, FG_GRID_MAX);
+}
+
+// The boundaries of one axis: b[0] = 0 ... b[n] = size - 1. cornerMin keeps the first and last cell wide enough for a bay.
+static inline void FgGrid_Axis(FgPcg32 *rng, int size, int n, int *b)
+{
+    const int span = size - 1, mid = size / 2, m = n / 2;
+    b[0] = 0; b[n] = span;
+    for (int i = 1; i < n; ++i) {
+        int v = i * span / n + FgRng_Int(rng, -3, 3);
+        int lo = b[i - 1] + FG_ZONE_MIN_INTERIOR + 1, hi = span - (FG_ZONE_MIN_INTERIOR + 1) * (n - i);
+        if (i == 1)     lo = FgIMax(lo, FG_CORNER_ZONE_MIN);
+        if (i == n - 1) hi = FgIMin(hi, span - FG_CORNER_ZONE_MIN);
+        if (i == m)     hi = FgIMin(hi, mid - FG_CENTRE_HALF);
+        if (i == m + 1) lo = FgIMax(lo, mid + FG_CENTRE_HALF);
+        if (hi < lo) hi = lo;
+        b[i] = FgIClamp(v, lo, hi);
+    }
+}
+
 static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk, bool arena)
 {
     const int w = f->w, h = f->h;
-    int cols = (w - 10 + 8) / 16, rows = (h - 2 + 8) / 16;
+    int cols = FgGrid_Count(w), rows = FgGrid_Count(h);
     if (arena) cols = rows = 1;
-    cols = FgIClamp(cols, 1, FG_GRID_MAX);
-    rows = FgIClamp(rows, 1, FG_GRID_MAX);
     sk->cols = cols;
     sk->rows = rows;
-    const int spanX = w - 9, spanZ = h - 1;
-    sk->bx[0] = 0; sk->bx[cols] = spanX;
-    for (int i = 1; i < cols; ++i) {
-        const int nominal = i * spanX / cols + FgRng_Int(rng, -3, 3);
-        sk->bx[i] = FgIClamp(nominal, sk->bx[i - 1] + FG_ZONE_MIN_INTERIOR + 1, spanX - (FG_ZONE_MIN_INTERIOR + 1) * (cols - i));
-    }
-    sk->bz[0] = 0; sk->bz[rows] = spanZ;
-    for (int j = 1; j < rows; ++j) {
-        const int nominal = j * spanZ / rows + FgRng_Int(rng, -3, 3);
-        sk->bz[j] = FgIClamp(nominal, sk->bz[j - 1] + FG_ZONE_MIN_INTERIOR + 1, spanZ - (FG_ZONE_MIN_INTERIOR + 1) * (rows - j));
-    }
+    if (arena) { sk->bx[0] = 0; sk->bx[1] = w - 1; sk->bz[0] = 0; sk->bz[1] = h - 1; }
+    else { FgGrid_Axis(rng, w, cols, sk->bx); FgGrid_Axis(rng, h, rows, sk->bz); }
 
-    // Merges: a cell with its right neighbour, or failing that the one below, in about one case in six, at most one per five cells.
+    // Merges: a cell with its right neighbour, or failing that the one below, in about one case in six, at most one per five cells; only inner
+    // cells (not on the edge of the grid) and never the middle one.
     uint8_t used[FG_GRID_MAX][FG_GRID_MAX], mergeKind[FG_GRID_MAX][FG_GRID_MAX];   // mergeKind: 0 none, 1 with the right cell, 2 with the one below
     for (int r = 0; r < rows; ++r) for (int c = 0; c < cols; ++c) { used[r][c] = 0; mergeKind[r][c] = 0; }
-    const int mergeMax = (cols * rows) / 5;
+    const int mergeMax = arena ? 0 : (cols * rows) / 5;
     int merges = 0;
-    for (int r = 0; r < rows && merges < mergeMax; ++r)
-        for (int c = 0; c < cols && merges < mergeMax; ++c) {
-            if (used[r][c]) continue;
+    for (int r = 1; r < rows - 1 && merges < mergeMax; ++r)
+        for (int c = 1; c < cols - 1 && merges < mergeMax; ++c) {
+            if (used[r][c] || (r == rows / 2 && c == cols / 2)) continue;
             if (!FgRng_Chance(rng, 170)) continue;
-            if (c + 1 < cols && !used[r][c + 1])      { used[r][c] = used[r][c + 1] = 1; mergeKind[r][c] = 1; ++merges; }
-            else if (r + 1 < rows && !used[r + 1][c]) { used[r][c] = used[r + 1][c] = 1; mergeKind[r][c] = 2; ++merges; }
+            const bool rightOk = c + 1 < cols - 1 && !used[r][c + 1] && !(r == rows / 2 && c + 1 == cols / 2);
+            const bool belowOk = r + 1 < rows - 1 && !used[r + 1][c] && !(r + 1 == rows / 2 && c == cols / 2);
+            if (rightOk)      { used[r][c] = used[r][c + 1] = 1; mergeKind[r][c] = 1; ++merges; }
+            else if (belowOk) { used[r][c] = used[r + 1][c] = 1; mergeKind[r][c] = 2; ++merges; }
         }
 
     // The zones, in raster order; a merged pair is one zone and leaves a gap in the wall between its cells.
@@ -110,11 +130,6 @@ static inline void FgSkeleton_Build(FloorMap *f, FgPcg32 *rng, FgSkeleton *sk, b
             }
             f->zones[count++] = z;
         }
-    // The middle of the east strip, between the two alcoves.
-    Zone strip;
-    strip.x0 = (uint8_t)(w - 8); strip.x1 = (uint8_t)(w - 2); strip.z0 = 9; strip.z1 = (uint8_t)(h - 10);
-    strip.kind = ZONE_STRIP; strip.fill = ZONE_FILL_HALL;
-    f->zones[count++] = strip;
     f->zoneCount = count;
 }
 
@@ -216,6 +231,23 @@ static inline bool FgGraph_JoinedWithout(const FgEdge *e, int n, int zones, int 
     return true;
 }
 
+// Does the zone hold a stair bay, a spawn room or the elevator? Known from the floor's size alone, so it can be asked before the sockets are
+// given out (the safe zone is chosen first and never goes to such a zone: the bunker is a place of its own, round R5).
+static inline bool FgZone_FixedSite(const FloorMap *f, int zi)
+{
+    const Zone *q = &f->zones[zi];
+    const int w = f->w, h = f->h;
+    int pts[9][2], n = 0;
+    for (int c = 0; c < CORNERS; ++c) { int x0, z0, x1, z1; Bay_Block(w, h, c, &x0, &z0, &x1, &z1); pts[n][0] = (x0 + x1) / 2; pts[n][1] = (z0 + z1) / 2; ++n; }
+    pts[n][0] = w / 2; pts[n][1] = 2;       ++n;
+    pts[n][0] = w - 3; pts[n][1] = h / 2;   ++n;
+    pts[n][0] = w / 2; pts[n][1] = h - 3;   ++n;
+    pts[n][0] = 2;     pts[n][1] = h / 2;   ++n;
+    for (int i = 0; i < n; ++i)
+        if (pts[i][0] >= q->x0 && pts[i][0] <= q->x1 && pts[i][1] >= q->z0 && pts[i][1] <= q->z1) return true;
+    return pts[0][0] < 0 || (w / 2 >= q->x0 && w / 2 <= q->x1 && h / 2 >= q->z0 && h / 2 <= q->z1);
+}
+
 // The safe zone (round R3): a normal zone at least FG_SAFE_MIN_INTERIOR inside each way, with two or more chosen edges, that is not a cut
 // vertex (the rest of the floor stays joined without it), cut down to exactly two of them, its two gates, in a way that makes no new
 // bridge. The zones are tried in a shuffled order from `rng`. Returns the zone, or -1 when none will do; the edges are cut in place.
@@ -225,7 +257,7 @@ static inline int FgGraph_PickSafe(const FloorMap *f, FgEdge *e, int n, FgPcg32 
     int order[ZONES_MAX], oc = 0;
     for (int i = 0; i < Z; ++i) {
         const Zone *q = &f->zones[i];
-        if (q->kind != ZONE_NORMAL || q->x1 - q->x0 + 1 < FG_SAFE_MIN_INTERIOR || q->z1 - q->z0 + 1 < FG_SAFE_MIN_INTERIOR) continue;
+        if (q->kind != ZONE_NORMAL || q->x1 - q->x0 + 1 < FG_SAFE_MIN_INTERIOR || q->z1 - q->z0 + 1 < FG_SAFE_MIN_INTERIOR || FgZone_FixedSite(f, i)) continue;
         int chosen = 0;
         for (int k = 0; k < n; ++k) if (e[k].chosen && (e[k].a == i || e[k].b == i)) ++chosen;
         if (chosen >= 2) order[oc++] = i;
@@ -385,39 +417,6 @@ static inline void FgAddSocket(FloorMap *f, int kind, int zone, int x0, int z0, 
     s->slot = (uint8_t)slot; s->dir = (uint8_t)dir;
 }
 
-// One try at giving out the sockets, with the stream `rng`: start rooms (floor 1 only, one per team), then the console, then the elevator.
-// The choice is made with fairness in mind rather than checked afterwards: a new start has to be within FG_FAIR_PERCENT percent of
-// the starts already chosen in its walking distance to the up stairs (the farthest of those that are, from the starts so far, so the
-// teams are apart), and the console is the zone, of those that keep every start within the same ratio of each other, that is as far
-// from the starts as it can be. fairPercent is FG_FAIR_PERCENT, or something huge to take any choice (the fallback floor). Returns false when there is no such choice for as many starts as teams (two or more), in which case
-// the caller tries again with the next stream; a single team always succeeds. Clears and fills f->sockets, f->startCount, f->consoleSet.
-// Start rooms round a boss arena (round R3): all in the one zone, one per team up to 4, on the west edge, the north edge twice and the south
-// edge, apart. There is no fairness to choose: every room looks at the same arena. Returns how many fit.
-static inline int FgArena_Starts(FloorMap *f, FgPcg32 *rng, int teams, int zone)
-{
-    const Zone *q = &f->zones[zone];
-    const int h = f->h, zw = q->x1 - q->x0 + 1;
-    const int R = (q->x1 - START_ROOM_TILES) - (q->x0 + 1) + 1;            // the room's top-left x can be this many different tiles
-    int placed = 0;
-    for (int s = 0; s < FgIMin(teams, 4); ++s) {
-        if (s == 0) {                                                       // west, near the middle of the wall
-            const int lo = FgIClamp(h / 2 - 8, q->z0 + 1, q->z1 - START_ROOM_TILES), hi = FgIClamp(h / 2 - 1, lo, q->z1 - START_ROOM_TILES);
-            const int zr = FgRng_Int(rng, lo, hi);
-            FgAddSocket(f, SOCKET_START, zone, 0, zr, START_ROOM_TILES - 1, zr + START_ROOM_TILES - 1, s, DIR_EAST);
-        } else {
-            if (zw < 2 * START_ROOM_TILES + 8 || R < 20) break;
-            const bool north = s == 1, left = s != 3;                       // slot 1 north-left, slot 2 south-left, slot 3 south-right
-            const int a = left ? q->x0 + 1 : q->x0 + 1 + R / 2 + 5, b = left ? q->x0 + 1 + R / 2 - 5 : q->x1 - START_ROOM_TILES;
-            if (b < a) break;
-            const int xr = FgRng_Int(rng, a, b);
-            if (north) FgAddSocket(f, SOCKET_START, zone, xr, 0, xr + START_ROOM_TILES - 1, START_ROOM_TILES - 1, s, DIR_SOUTH);
-            else       FgAddSocket(f, SOCKET_START, zone, xr, h - START_ROOM_TILES, xr + START_ROOM_TILES - 1, h - 1, s, DIR_NORTH);
-        }
-        ++placed;
-    }
-    return placed;
-}
-
 // The sockets of rooms (round R3): the safe zone, then mission sites (large, medium, small) and special rooms as the recipe asks. Each goes
 // to the zone, of those with room for one of its templates and no other room, that is farthest from the console, the starts and the rooms
 // already given out. The footprint is left empty: the generator stamps a template in the zone and fills it in. Fewer than asked is fine.
@@ -441,7 +440,6 @@ static inline void FgSockets_Rooms(FloorMap *f, const FgGraph *g, const FgRecipe
                 int score = 1 << 30;
                 for (int k = 0; k < f->socketCount; ++k) {
                     const Socket *sk = &f->sockets[k];
-                    if (sk->kind == SOCKET_ELEVATOR) continue;
                     if (sk->zone == i) { busy = true; break; }
                     if (g->dist[i][sk->zone] < score) score = g->dist[i][sk->zone];
                 }
@@ -455,112 +453,134 @@ static inline void FgSockets_Rooms(FloorMap *f, const FgGraph *g, const FgRecipe
         }
 }
 
-static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g, int teams, int fairPercent, const FgRecipe *rec, const FgTemplateSet *tpls)
+// ---- round R5: where the fixed things stand ------------------------------------------------------------------------------------
+// The four spawn rooms stand against the middle of the four edges, always in the same place (index 0 north, 1 east, 2 south, 3 west), 9 long by
+// 5 deep, the door in the long side that faces in. The four stair bays are the corners. The elevator is the 5 by 5 block on the middle of the
+// floor (not on a boss floor, where the boss stands in the middle). The console and the generator are 3 by 3 and go where a zone has room.
+static inline void FgSpawnRoom_Rect(int w, int h, int room, int *x0, int *z0, int *x1, int *z1, int *dir)
 {
-    const int w = f->w, h = f->h;
-    const FloorShell sh = FloorShell_Make(w, h);
-    f->socketCount = 0; f->startCount = 0; f->consoleSet = false;
-    const int zUp = FgZoneAt(f, sh.upApproachX, sh.upApproachZ), zDown = FgZoneAt(f, sh.downApproachX, sh.downApproachZ);
+    const int cx = w / 2, cz = h / 2, L = SPAWN_LONG_TILES / 2;      // 4
+    switch (room) {
+        case 0:  *x0 = cx - L; *x1 = cx + L; *z0 = 0;                    *z1 = SPAWN_DEEP_TILES - 1;           *dir = DIR_SOUTH; break;
+        case 1:  *x0 = w - SPAWN_DEEP_TILES; *x1 = w - 1; *z0 = cz - L;  *z1 = cz + L;                         *dir = DIR_WEST;  break;
+        case 2:  *x0 = cx - L; *x1 = cx + L; *z0 = h - SPAWN_DEEP_TILES; *z1 = h - 1;                          *dir = DIR_NORTH; break;
+        default: *x0 = 0; *x1 = SPAWN_DEEP_TILES - 1; *z0 = cz - L;      *z1 = cz + L;                         *dir = DIR_EAST;  break;
+    }
+}
 
-    int startZone[4];
-    int starts = 0, wanted = 0;
-    const int safeZone = f->safeZone - 1;
-    if (rec->kind == FLOOR_KIND_BOSS && teams >= 1) {
-        int az = -1;
-        for (int i = 0; i < f->zoneCount; ++i) if (f->zones[i].kind == ZONE_NORMAL) { az = i; break; }
-        if (az >= 0) {
-            starts = FgArena_Starts(f, rng, teams, az);
-            for (int s = 0; s < starts; ++s) startZone[s] = az;
-            f->startCount = starts;
+// Is the rectangle (grown by `margin` tiles) clear of every socket already given out and of every portal (grown by 1)? The doors' lanes count.
+static inline bool FgRect_Clear(const FloorMap *f, int x0, int z0, int x1, int z1, int margin)
+{
+    x0 -= margin; z0 -= margin; x1 += margin; z1 += margin;
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *k = &f->sockets[i];
+        if (k->kind == 0 || k->kind == SOCKET_SAFE) continue;
+        int a0 = k->x0, b0 = k->z0, a1 = k->x1, b1 = k->z1;
+        if (FgSocket_HasRing(k->kind)) {
+            int lx0, lz0, lx1, lz1;
+            FgDoor_Lane(k, &lx0, &lz0, &lx1, &lz1);
+            if (!(lx1 < x0 || x1 < lx0 || lz1 < z0 || z1 < lz0)) return false;
         }
-    } else if (f->floorNumber == 1 && teams >= 1) {
-        // Edge zones away from the stairs that are big enough for a 9 by 9 room and a lane in front of its door.
-        int cand[ZONES_MAX], cn = 0;
+        if (!(a1 < x0 || x1 < a0 || b1 < z0 || z1 < b0)) return false;
+    }
+    for (int i = 0; i < f->portalCount; ++i) {
+        const Portal *p = &f->portals[i];
+        if (!(p->x1 + 1 < x0 || x1 < p->x0 - 1 || p->z1 + 1 < z0 || z1 < p->z0 - 1)) return false;
+    }
+    return true;
+}
+
+// A 3 by 3 socket in zone `zone`: the place nearest the zone's middle (then in raster order) that is clear of everything with a margin of 1
+// (and of every door's lane) and keeps 2 tiles from the zone's walls. False when the zone has none.
+static inline bool FgPlace3x3(const FloorMap *f, int zone, int *outX, int *outZ)
+{
+    const Zone *q = &f->zones[zone];
+    const int mx = FgZoneCx(q), mz = FgZoneCz(q);
+    int best = 1 << 30, bx = 0, bz = 0;
+    for (int z = q->z0 + 2; z <= q->z1 - 2; ++z)
+        for (int x = q->x0 + 2; x <= q->x1 - 2; ++x) {
+            const int d = FgIAbs(x - mx) + FgIAbs(z - mz);
+            if (d >= best || !FgRect_Clear(f, x - 1, z - 1, x + 1, z + 1, 1)) continue;
+            best = d; bx = x; bz = z;
+        }
+    if (best == 1 << 30) return false;
+    *outX = bx; *outZ = bz;
+    return true;
+}
+
+// Zones that hold a stair bay, a spawn room or the elevator: the console and the generator keep to the others where they can.
+static inline bool FgZone_Special(const FloorMap *f, int zone)
+{
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *k = &f->sockets[i];
+        if (k->zone == zone && (k->kind == SOCKET_STAIRS || k->kind == SOCKET_SPAWN || k->kind == SOCKET_ELEVATOR)) return true;
+    }
+    return false;
+}
+
+// Gives a 3 by 3 socket of `kind` to the best zone: the one farthest (graph distance) from the zones in avoid[0..n), preferring ordinary zones
+// and then ones with three or more portals. A zone with no room is passed over. Returns false when no zone can hold it.
+static inline bool FgSockets_Place3x3(FloorMap *f, const FgGraph *g, int kind, const int *avoid, int nAvoid, int skipZone)
+{
+    const int safeZone = f->safeZone - 1;
+    int bestZone = -1, bestScore = -1, bestX = 0, bestZ = 0;
+    for (int pass = 0; pass < 3 && bestZone < 0; ++pass)
         for (int i = 0; i < f->zoneCount; ++i) {
             const Zone *q = &f->zones[i];
-            if (q->kind != ZONE_NORMAL || q->x1 == w - 10 || i == safeZone) continue;
-            if (!(q->x0 == 1 || q->z0 == 1 || q->z1 == h - 2)) continue;
-            if (q->x1 - q->x0 + 1 < START_ROOM_TILES + 2 || q->z1 - q->z0 + 1 < START_ROOM_TILES + 2) continue;
-            cand[cn++] = i;
+            if (q->kind != ZONE_NORMAL || i == safeZone || i == skipZone) continue;
+            if (pass == 0 && (FgZone_Special(f, i) || g->degree[i] < 3)) continue;
+            if (pass == 1 && FgZone_Special(f, i)) continue;
+            int near = 1 << 30;
+            for (int k = 0; k < nAvoid; ++k) if (g->dist[i][avoid[k]] < near) near = g->dist[i][avoid[k]];
+            if (nAvoid == 0) near = 0;
+            if (near <= bestScore) continue;
+            int px, pz;
+            if (!FgPlace3x3(f, i, &px, &pz)) continue;
+            bestScore = near; bestZone = i; bestX = px; bestZ = pz;
         }
-        wanted = FgIMin(FgIMin(teams, 4), cn);
-        if (wanted > 0) {
-            startZone[starts++] = cand[FgRng_Int(rng, 0, cn - 1)];
-            while (starts < wanted) {
-                int best = -1, bestD = -1;
-                for (int k = 0; k < cn; ++k) {
-                    int taken = 0, fair = 1, nearest = 1 << 30;
-                    const int dk = zUp >= 0 ? g->dist[cand[k]][zUp] : 0;
-                    for (int s = 0; s < starts; ++s) {
-                        if (startZone[s] == cand[k]) taken = 1;
-                        const int ds = zUp >= 0 ? g->dist[startZone[s]][zUp] : 0;
-                        if (dk * 100 > ds * fairPercent || ds * 100 > dk * fairPercent) fair = 0;
-                        const int d = FgIAbs(FgZoneCx(&f->zones[cand[k]]) - FgZoneCx(&f->zones[startZone[s]])) + FgIAbs(FgZoneCz(&f->zones[cand[k]]) - FgZoneCz(&f->zones[startZone[s]]));
-                        if (d < nearest) nearest = d;
-                    }
-                    if (!taken && fair && nearest > bestD) { bestD = nearest; best = cand[k]; }
-                }
-                if (best < 0) break;
-                startZone[starts++] = best;
-            }
-            if (starts < wanted) return false;                      // no fair set of starts from this first one
-        }
-        for (int s = 0; s < starts; ++s) {
-            const Zone *q = &f->zones[startZone[s]];
-            if (q->x0 == 1) {                                       // the west edge: the room's west wall is the floor's own
-                const int zr = FgRng_Int(rng, q->z0 + 1, q->z1 - START_ROOM_TILES);
-                FgAddSocket(f, SOCKET_START, startZone[s], 0, zr, START_ROOM_TILES - 1, zr + START_ROOM_TILES - 1, s, DIR_EAST);
-            } else if (q->z0 == 1) {                                // the north edge
-                const int xr = FgRng_Int(rng, q->x0 + 1, q->x1 - START_ROOM_TILES);
-                FgAddSocket(f, SOCKET_START, startZone[s], xr, 0, xr + START_ROOM_TILES - 1, START_ROOM_TILES - 1, s, DIR_SOUTH);
-            } else {                                                // the south edge
-                const int xr = FgRng_Int(rng, q->x0 + 1, q->x1 - START_ROOM_TILES);
-                FgAddSocket(f, SOCKET_START, startZone[s], xr, h - START_ROOM_TILES, xr + START_ROOM_TILES - 1, h - 1, s, DIR_NORTH);
-            }
-        }
-        f->startCount = starts;
-    }
+    if (bestZone < 0) return false;
+    FgAddSocket(f, kind, bestZone, bestX - 1, bestZ - 1, bestX + 1, bestZ + 1, 0, 0);
+    return true;
+}
 
-    // The console: not the stairs' zone (a boss floor's arena is the stairs' zone and the only one, so it is allowed there), not a start, with at least three portals where there is one; with starts, only a zone that
-    // keeps them within the ratio of each other, and the one farthest from the nearest of them; with none, farthest from the arrival.
-    {
-        int best = -1, bestScore = -1;
-        for (int pass = 0; pass < 2 && best < 0; ++pass)
-            for (int i = 0; i < f->zoneCount; ++i) {
-                const Zone *q = &f->zones[i];
-                if (q->kind != ZONE_NORMAL || i == safeZone) continue;
-                if (rec->kind != FLOOR_KIND_BOSS && (i == zUp || i == zDown)) continue;     // on a boss floor the one zone is the stairs' zone too
-                int isStart = 0;
-                for (int s = 0; s < starts; ++s) if (startZone[s] == i) isStart = 1;
-                if (isStart && rec->kind != FLOOR_KIND_BOSS) continue;          // on a boss floor the one zone is both
-                if (pass == 0 && g->degree[i] < 3) continue;
-                if (q->x1 - q->x0 + 1 < 5 || q->z1 - q->z0 + 1 < 5) continue;
-                int score;
-                if (starts > 0) {
-                    int lo = 1 << 30, hi = 0;
-                    for (int s = 0; s < starts; ++s) { const int d = g->dist[startZone[s]][i]; if (d < lo) lo = d; if (d > hi) hi = d; }
-                    if (starts >= 2 && hi * 100 > lo * fairPercent) continue;
-                    score = lo;
-                } else score = zDown >= 0 ? g->dist[zDown][i] : 0;
-                if (score > bestScore) { bestScore = score; best = i; }
-            }
-        if (best >= 0) {
-            const Zone *q = &f->zones[best];
-            const int cx = FgZoneCx(q), cz = FgZoneCz(q);
-            FgAddSocket(f, SOCKET_CONSOLE, best, cx - 1, cz - 1, cx + 1, cz + 1, 0, 0);
-            f->consoleSet = true;
-        } else if (starts >= 2) return false;                       // no console that is fair to all the starts
+// The sockets of a floor, in this order: the four stair bays, the four spawn rooms, the elevator (not on a boss floor), the console, the
+// generator, then the rooms the recipe asks for. Nothing here depends on the number of teams (the spawn rooms are always all four) and
+// nothing is chosen for fairness: the layout is the same seen from every spawn room. Clears and fills f->sockets and f->consoleSet.
+static inline bool FgSockets_Assign(FloorMap *f, FgPcg32 *rng, const FgGraph *g, int teams, int fairPercent, const FgRecipe *rec, const FgTemplateSet *tpls)
+{
+    (void)rng; (void)teams; (void)fairPercent;
+    const int w = f->w, h = f->h;
+    f->socketCount = 0; f->startCount = 0; f->consoleSet = false;
+    for (int c = 0; c < CORNERS; ++c) {
+        int x0, z0, x1, z1;
+        Bay_Block(w, h, c, &x0, &z0, &x1, &z1);
+        FgAddSocket(f, SOCKET_STAIRS, FgZoneAt(f, (x0 + x1) / 2, (z0 + z1) / 2), x0, z0, x1, z1, c, Bay_DoorDir(c));
     }
-
-    // The elevator: next to the stair shell, in the middle of the east strip.
-    for (int i = 0; i < f->zoneCount; ++i)
-        if (f->zones[i].kind == ZONE_STRIP) {
-            const Zone *q = &f->zones[i];
-            const int cx = FgZoneCx(q), cz = FgZoneCz(q);
-            FgAddSocket(f, SOCKET_ELEVATOR, i, cx - 1, cz - 1, cx + 1, cz + 1, 0, 0);
-            break;
-        }
-    FgSockets_Rooms(f, g, rec, tpls, startZone, starts);
+    int spawnZone[SPAWN_ROOMS];
+    for (int r = 0; r < SPAWN_ROOMS; ++r) {
+        int x0, z0, x1, z1, dir;
+        FgSpawnRoom_Rect(w, h, r, &x0, &z0, &x1, &z1, &dir);
+        spawnZone[r] = FgZoneAt(f, (x0 + x1) / 2, (z0 + z1) / 2);
+        if (spawnZone[r] < 0) return false;
+        FgAddSocket(f, SOCKET_SPAWN, spawnZone[r], x0, z0, x1, z1, r, dir);
+    }
+    if (rec->kind != FLOOR_KIND_BOSS) {
+        static const uint8_t doorDir[4] = { DIR_SOUTH, DIR_EAST, DIR_NORTH, DIR_WEST };
+        const int cx = w / 2, cz = h / 2, zone = FgZoneAt(f, cx, cz);
+        if (zone < 0) return false;
+        FgAddSocket(f, SOCKET_ELEVATOR, zone, cx - 2, cz - 2, cx + 2, cz + 2, 0, doorDir[f->floorNumber & 3]);
+    }
+    // The console: farthest from the spawn rooms; the generator: farthest from the console and the spawn rooms.
+    int avoid[SPAWN_ROOMS + 1], na = 0;
+    for (int r = 0; r < SPAWN_ROOMS; ++r) avoid[na++] = spawnZone[r];
+    f->consoleSet = FgSockets_Place3x3(f, g, SOCKET_CONSOLE, avoid, na, -1);
+    if (f->consoleSet) {
+        int consoleZone = 0;
+        for (int i = 0; i < f->socketCount; ++i) if (f->sockets[i].kind == SOCKET_CONSOLE) consoleZone = f->sockets[i].zone;
+        avoid[na++] = consoleZone;
+        if (rec->kind != FLOOR_KIND_BOSS) FgSockets_Place3x3(f, g, SOCKET_POWER, avoid, na, -1);          // no generator in the arena of a boss floor; the console's own zone is the last choice, not out of the question
+    }
+    FgSockets_Rooms(f, g, rec, tpls, spawnZone, 0);
     return true;
 }
 

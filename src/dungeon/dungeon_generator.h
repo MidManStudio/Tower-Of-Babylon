@@ -26,6 +26,8 @@ void GenerateFloorMapSized(FloorMap *outFloor, int floorNum, uint32_t baseSeed, 
 // room (1 to 4; one room each, as many as fit and can be made fair; other floors have none).
 typedef struct { int w, h, teams; } GenParams;
 void GenerateFloorMapEx(FloorMap *outFloor, int floorNum, uint32_t baseSeed, const GenParams *params);
+// For tests only: with it on, floors made afterwards have the ground round the first spawn room opened (the network tests need room to sprint and dive).
+void FloorGen_TestOpenSpawn(int on);
 
 // The data a floor is built from besides its seed (round R3): the recipe numbers and the room templates, baked from assets/config/floorgen.mdix and
 // templates.mdix into src/floorgen/fg_data_baked.h. A test can put its own and take them back with NULL; nothing in the game does.

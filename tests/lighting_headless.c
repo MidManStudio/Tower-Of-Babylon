@@ -44,8 +44,10 @@ static void Fill(FloorMap *f, int wallX)
             f->grid[z][x].type = (x == 0 || z == 0 || x == MAP_WIDTH - 1 || z == MAP_HEIGHT - 1 || x == wallX) ? TILE_WALL : TILE_FLOOR;
             f->grid[z][x].variant = 0;
             f->grid[z][x].flags = 0;
+            f->grid[z][x].cover = 0;                 // a floor generated before has left its cover walls behind, and a low wall lets light over it
         }
     f->seed = 5u; f->floorNumber = 1;
+    f->w = MAP_WIDTH; f->h = MAP_HEIGHT; f->socketCount = 0; f->zoneCount = 0; f->portalCount = 0; f->stairMask = 0; f->stack.levels = 0;     // a hand-made floor: no bays, no rooms, no stack
 }
 
 int main(void)
@@ -69,9 +71,9 @@ int main(void)
         }
     }
     Check(onOpen, "every panel hangs over an open tile or a cover wall (light passes over it; a full wall has no ceiling to hang from)");
-    Check(hasCeiling, "and a tile that has a ceiling (none over the stair alcoves)");
+    Check(hasCeiling, "and a tile that has a ceiling (none over the inside of a stair bay that holds a flight)");
     Check(spacingOk, "and no two panels sit on top of each other");
-    Check(lamps == 2, "the two stair alcoves have one steady lamp each, with no panel");
+    Check(lamps >= 2 + SPAWN_ROOMS + 1 && lamps <= CORNERS + SPAWN_ROOMS + 1, "a steady lamp, with no panel, in each stair bay that holds a flight (2 to 4), each spawn room and the elevator");
     int lookup = 1, perTile = 0;
     for (int i = 0; i < n; ++i) { const Fixture *f = Lighting_Fixture(i); if (f->hasPanel) { if (Lighting_PanelOnTile(f->tx, f->tz) != f) lookup = 0; ++perTile; } }
     Check(lookup && perTile == panels, "each panel is found by the tile it hangs over, one per tile");
@@ -134,19 +136,26 @@ int main(void)
     Check(cornersOk, "and so is the light at every corner");
     Check(Lighting_Corner(-3, 4) == 0.0f && Lighting_Corner(4, 999) == 0.0f, "outside the map there is none");
 
-    // The arrival points are always lit.
-    const float up = Lighting_Tile(UP_APPROACH_X, UP_APPROACH_Z), dn = Lighting_Tile(DOWN_APPROACH_X, DOWN_APPROACH_Z);
+    // The ground before the stairs' doors and in the spawn rooms is always lit.
     int arrivalsLit = 1;
     for (int floorNo = 1; floorNo <= 20; ++floorNo) {
         GenerateFloorMap(&g_floor, floorNo, 4000u + (unsigned)floorNo * 31u);
         Lighting_BuildForFloor(&g_floor, floorNo);
         for (int k = 0; k < 8; ++k) {
             Lighting_Update(0.37f * (float)k + 1.0f);
-            if (Lighting_Tile(UP_PAD_X - 2, UP_PAD_Z) < 0.4f || Lighting_Tile(DOWN_PAD_X - 2, DOWN_PAD_Z) < 0.4f) arrivalsLit = 0;
+            for (int c = 0; c < CORNERS; ++c) {
+                if (!Floor_StairActive(&g_floor, c)) continue;
+                int ax, az;
+                Bay_Approach(g_floor.w, g_floor.h, c, &ax, &az);
+                if (Lighting_Tile(ax, az) < 0.4f) arrivalsLit = 0;
+            }
+            for (int r = 0; r < SPAWN_ROOMS; ++r) {
+                float x, z, yaw;
+                if (Floor_SpawnPoint(&g_floor, r, &x, &z, &yaw) && Lighting_Tile(Floor_TileOfWorld(x), Floor_TileOfWorld(z)) < 0.4f) arrivalsLit = 0;
+            }
         }
     }
-    printf("    floor 1 up approach %.2f  down approach %.2f\n", up, dn);
-    Check(arrivalsLit, "the ground by both stair alcoves is lit on all 20 floors, at all times tried");
+    Check(arrivalsLit, "the ground before every staircase that is built and in every spawn room is lit on all 20 floors, at all times tried");
 
     printf("Light does not go through walls\n");
     Fill(&g_floor, 12);
@@ -223,7 +232,7 @@ int main(void)
     {
         int found = 0;
         for (int n = 2; n < 3000 && !found; ++n) {
-            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 100, 100);       // round R5: a stacked zone needs 100 tiles or more
             if (g_floor.stack.levels == 2) found = n;
         }
         Check(found != 0, "(a floor with a stacked zone was found)");
@@ -246,7 +255,7 @@ int main(void)
             Check(Lighting_FixtureCount() <= LIGHT_MAX_FIXTURES - 4, "the fixtures still fit the cap");
             Lighting_Update(3.0f);
             int litDeck = 0, outside = 0;
-            for (int cj = 0; cj <= 60; ++cj) for (int ci = 0; ci <= 60; ++ci) {
+            for (int cj = 0; cj <= g_floor.h; ++cj) for (int ci = 0; ci <= g_floor.w; ++ci) {
                 const float v = Lighting_CornerAt(1, ci, cj);
                 const int in = ci >= s->x0 && ci <= s->x1 + 1 && cj >= s->z0 && cj <= s->z1 + 1;
                 if (in && v > 0.05f) ++litDeck;

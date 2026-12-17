@@ -15,6 +15,7 @@
 #include <stdio.h>
 
 #include "dungeon/dungeon_generator.h"
+#include "dungeon/floor_access.h"
 #include "player/player_controller.h"
 #include "ui/screen_fx.h"
 
@@ -61,7 +62,14 @@ static void Run(PlayerController *p, float secs)
 
 int main(void)
 {
-    GenerateFloorMap(&g_floor, 2, 12345u);
+    for (int n = 2; n < 400; ++n) { GenerateFloorMap(&g_floor, n, 12345u); if (Floor_StairActive(&g_floor, CORNER_SE)) break; }       // a floor whose south east bay holds a flight: the test pushes a player into its west wall
+    // Open ground for the plain knockback: a tile with six open tiles to the east of it and a tile of clearance either side.
+    float kx = 70.0f, kz = 10.0f;
+    for (int z = 3; z < 40; ++z) for (int x = 10; x < 30; ++x) {
+        int ok = 1;
+        for (int d = -2; d <= 6 && ok; ++d) for (int e = -1; e <= 1 && ok; ++e) if (Floor_Solid(&g_floor, 0, x + d, z + e)) ok = 0;
+        if (ok) { kx = (float)x * TILE_SIZE; kz = (float)z * TILE_SIZE; z = 99; break; }
+    }
 
     printf("Damage\n");
     PlayerController p = Place(70.0f, 10.0f, 0.0f);
@@ -76,17 +84,17 @@ int main(void)
     Check(p.hitFlash == 0.0f && p.shake == 0.0f, "flash and shake have faded out");
 
     printf("Knockback\n");
-    p = Place(70.0f, 10.0f, 0.0f);
-    DamagePlayer(&p, 10.0f, (Vector3){ 66.0f, 0.0f, 10.0f });     // blow from the west
+    p = Place(kx, kz, 0.0f);
+    DamagePlayer(&p, 10.0f, (Vector3){ kx - 4.0f, 0.0f, kz });     // blow from the west
     Run(&p, 1.0f);
-    Check(p.position.x - 70.0f > 0.8f && p.position.x - 70.0f < 2.0f, "knocked 1 to 2 m, away from the source");
-    Check(fabsf(p.position.z - 10.0f) < 0.01f, "straight along the line from the source");
+    Check(p.position.x - kx > 0.8f && p.position.x - kx < 2.0f, "knocked 1 to 2 m, away from the source");
+    Check(fabsf(p.position.z - kz) < 0.01f, "straight along the line from the source");
     Check(fabsf(p.knock.x) < 0.06f && fabsf(p.knock.z) < 0.06f, "and the push has died away");
-    p = Place(70.0f, 10.0f, 1.0f);
-    DamagePlayer(&p, 10.0f, (Vector3){ 70.0f, 0.0f, 10.0f });     // from exactly the same spot
+    p = Place(kx, kz, 1.0f);
+    DamagePlayer(&p, 10.0f, (Vector3){ kx, 0.0f, kz });     // from exactly the same spot
     Run(&p, 0.5f);
-    Check(hypotf(p.position.x - 70.0f, p.position.z - 10.0f) > 0.5f, "a blow from the player's own position still pushes, backwards");
-    p = Place(74.0f, 76.0f, 0.0f);                                // down alcove, 1 m from its west wall
+    Check(hypotf(p.position.x - kx, p.position.z - kz) > 0.5f, "a blow from the player's own position still pushes, backwards");
+    p = Place(74.0f, 76.0f, 0.0f);                                // the south east bay, 1 m from its west wall
     DamagePlayer(&p, 10.0f, (Vector3){ 80.0f, 0.0f, 76.0f });     // blow from the east: pushed into the wall
     Run(&p, 1.0f);
     Check(p.position.x >= 73.44f, "a knockback into a wall stops 0.45 m short of it");

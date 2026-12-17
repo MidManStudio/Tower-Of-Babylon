@@ -11,6 +11,7 @@
 
 #include "dungeon/stair_collision.h"
 #include "swarm/swarm.h"
+#include "dungeon/floor_access.h"
 
 extern const MdixBaked g_bakedSwarm;
 
@@ -166,10 +167,10 @@ int main(void)
         for (uint32_t seed = 1; seed <= 30; ++seed) {
             if (!Swarm_Spawn(&g_a, &c, &g_map, seed)) { okPlace = 0; continue; }
             const float x = g_a.core.x, z = g_a.core.z;
-            if (hypotf(x - g_map.startX, z - g_map.startZ) < c.spawnMinDist || hypotf(x - g_map.arriveAboveX, z - g_map.arriveAboveZ) < c.spawnMinDist) far = 0;
+            if (hypotf(x - g_map.startX, z - g_map.startZ) < c.spawnMinDist || Floor_ArrivalDist(&g_map, x, z) < c.spawnMinDist) far = 0;
             const int tx = (int)floorf((x + 1.0f) / 2.0f), tz = (int)floorf((z + 1.0f) / 2.0f);
             for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) if (Tile_IsSolid(&g_map, tx + dx, tz + dz)) clear = 0;
-            if (tx >= 36 && tx <= 44 && (tz <= 8 || tz >= 36)) clear = 0;
+            if (Floor_BayAt(&g_map, tx, tz) >= 0) clear = 0;
             Swarm_Spawn(&g_b, &c, &g_map, seed);
             if (memcmp(g_a.p, g_b.p, sizeof(Vector3) * (size_t)g_a.count) != 0) deterministic = 0;
             if (seed == 1) { firstX = x; firstZ = z; } else if (x != firstX || z != firstZ) differ = 1;
@@ -329,14 +330,16 @@ int main(void)
 
         // The flight of stairs.
         Walls(); Room(36, 1, 43, 7);
+        g_map.stairMask = 1u << CORNER_NE;                      // round R5: the flight is the north east bay's
         Swarm_SpawnAt(&g_a, &c, 76.0f, 8.0f, 5u);
         const StairBox *box = Stair_Box(0);
         Check(box != NULL, "the flight has boxes to test against");
         if (box) {
             g_a.p[0] = (Vector3){ (box->x0 + box->x1) * 0.5f, (box->y0 + box->y1) * 0.5f, (box->z0 + box->z1) * 0.5f }; g_a.q[0] = g_a.p[0];
             Swarm_Step(&g_a, DT, &g_map, NULL);
-            Check(Stair_SurfaceDistance(g_a.p[0]) > c.dotRadius - R_EPS || g_a.p[0].y > box->y1, "a dot inside a step is pushed out of the flight");
+            Check(Stair_SurfaceDistance(&g_map, g_a.p[0]) > c.dotRadius - R_EPS || g_a.p[0].y > box->y1, "a dot inside a step is pushed out of the flight");
         }
+        g_map.stairMask = 0;
 
         // The player's body.
         Walls(); Room(3, 3, 41, 41);

@@ -63,8 +63,8 @@ typedef struct GameSim {
     float blockToastT;               // keeps "AMMO FULL" from repeating at every step
     unsigned lastHitCount, lastKillCount;
     DoorSeq seq;                     // a door opening, then the screen fading, then the floor changing
-    DoorId seqDoor;
-    float doorOpen[DOOR_COUNT];      // 0..1, for drawing
+    int seqDoor;                     // the corner whose portal is being used, or -1 for the elevator (round R5)
+    float portalOpen[CORNERS];       // 0..1, for drawing (1 once the clock has ended)
     float fadeOut;                   // 0..1 while leaving through a door, for drawing
     float deathT;                    // seconds since the player died
     unsigned long steps;             // how many steps have run
@@ -104,7 +104,7 @@ void GameSim_CheatHeal(GameSim *s);                       // health to the top (
 int  GameSim_CheatKillAll(GameSim *s);                    // every creature of the floor dies, the swarm's health goes too; how many were killed (0: none were left)
 bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id);    // in the hand, loaded, with a box of its ammo in the bag; a full arsenal gives up the one in hand; false for the hands or a dead player
 bool GameSim_CheatToConsole(GameSim *s);                  // stand at the floor's console; false when the floor has none
-void GameSim_CheatToDoor(GameSim *s);                     // stand at the door that goes up, in reach of it (USE opens it once the clock has run)
+void GameSim_CheatToDoor(GameSim *s);                     // the older name: the top landing of the first staircase, in front of its portal (GameSim_CheatToPortal(s, 0))                     // stand at the door that goes up, in reach of it (USE opens it once the clock has run)
 bool GameSim_CheatToStair(GameSim *s);                    // stand at the foot of the stacked zone's first stair, facing up it; false when the floor has none
 int  GameSim_NextStackedFloor(const GameSim *s, int after);   // the first floor above `after` (then from 1) whose recipe asks for a stacked zone
 void GameSim_EquipSlot(GameSim *s, int slot);
@@ -112,8 +112,18 @@ void GameSim_EquipSlot(GameSim *s, int slot);
 // The flashlight drains by time and its beam follows the view, so it runs every frame, not every step (docs/sim.md).
 void GameSim_TorchFrame(GameSim *s, float dt);
 
-// Which door, pickup or console is within reach now (-1 for none).
+// Which portal (the corner of its staircase), pickup or console is within reach now (-1 for none).
 void GameSim_FindNear(const GameSim *s, int *nearDoor, int *nearPickup, bool *nearConsole);
+// Round R5: the generator and the elevator. nearGen: the generator is within reach and not yet started. elev: 0 nothing, 1 the button outside
+// would open it, 2 the button inside would close it, 3 it is within reach but cannot be used yet (the terminal or the power is missing).
+void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev);
+// The testing tools for the new places: teleports (false when there is nothing to go to) and the power.
+bool GameSim_CheatToBay(GameSim *s, int n);               // the foot of the n-th staircase that is built, facing in
+bool GameSim_CheatToPortal(GameSim *s, int n);            // the top landing of the n-th staircase, in front of its portal
+bool GameSim_CheatToElevator(GameSim *s);                 // in front of the elevator's door
+bool GameSim_CheatToGenerator(GameSim *s);
+bool GameSim_CheatToSpawn(GameSim *s, int room);          // into spawn room 0 north, 1 east, 2 south, 3 west
+void GameSim_CheatPowerOn(GameSim *s);                    // the power is on at once
 bool GameSim_SlideButtonShown(const GameSim *s);      // a forward sprint, or a slide in progress
 void GameSim_FlatForward(const GameSim *s, float *fx, float *fz);   // forward on the floor plane, from the camera
 

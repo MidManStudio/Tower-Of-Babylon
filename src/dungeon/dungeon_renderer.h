@@ -31,6 +31,8 @@ void DrawFloorMapKeepDark(bool keep);
 // The collapse: floor tiles farther than radius from (cx, cz) are not drawn (they have fallen away; the ceiling stays). A negative
 // radius turns it off. Set each frame by src/floor.
 void DrawFloorMapCollapse(float cx, float cz, float radius);
+// Round R5: a floor held up by several portals, up to four: the floor is gone where it is farther than `radius` from every one of them.
+void DrawFloorMapCollapseMulti(const float *cx, const float *cz, int count, float radius);
 
 // The flashlight, for the renderer. Pass the flashlight and where the light is before drawing each frame (NULL, or a light
 // that is off, clears it). Two things change:

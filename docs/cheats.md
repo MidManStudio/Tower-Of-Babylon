@@ -77,3 +77,9 @@ The layout and the taps with no drawing (`solo_cheats_draw.c` draws), like `chea
 - A keyboard shortcut to open either panel (tap CHEAT). More cheats (spawn a ghoul, noclip, set the floor). The cheat flags are lost when a player leaves (they start again off).
 
 **Found with the shooting slice (round 14):** `InitPlayerController` did not set `speedMul`, so a controller that was not zeroed first (the movement and sim tests start one on the stack) read garbage: `movement_headless.c` failed 24 to 49 checks, a different number on each build. It sets it to 0 now (the ordinary speed). The game was not affected (its controllers start zeroed), but a controller started again would have kept the double speed.
+
+## The PLACES page (round R5)
+
+A third tab on the single-play panel, six buttons: GO TO STAIR FOOT and GO TO PORTAL (each tap goes to the next staircase that is built, wrapping), GO TO ELEVATOR
+(in front of its door), GO TO GENERATOR, POWER ON (the power at once: with the terminal done the elevator is ready) and GO TO SPAWN ROOM (north, east, south, west in turn).
+The older GO TO DOOR goes to the first portal's top landing. Everything that is new in round R5 can be reached from here. `GameSim_CheatToBay/Portal/Elevator/Generator/Spawn`, `GameSim_CheatPowerOn`.

@@ -245,6 +245,73 @@ int main(void)
         FloorConfig_LoadFrom(MdixDoc_FromBaked(&g_bakedFloor), err, sizeof err);                // leave the shipped numbers in place
     }
 
+    // ---- round R5: several portals, the generator and the elevator ----------------------------------------------------------------
+    printf("\nSeveral portals, the generator, the elevator (round R5)\n");
+    {
+        FloorRunConfig cfg;
+        FloorRun_DefaultConfig(&cfg);
+        FloorRun r;
+        const float dxs[3] = { 0.0f, 100.0f, 0.0f }, dzs[3] = { 0.0f, 0.0f, 100.0f };
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, dxs[0], dzs[0], 140.0f);
+        FloorRun_SetDoors(&r, 3, dxs, dzs, 140.0f);
+        r.phase = RUN_COLLAPSING; r.waveRadius = 10.0f;
+        Check(!FloorRun_Gone(&r, 5.0f, 5.0f) && !FloorRun_Gone(&r, 95.0f, 5.0f) && !FloorRun_Gone(&r, 5.0f, 95.0f), "the front closes in on every portal: the floor near any of them is still there");
+        Check(FloorRun_Gone(&r, 60.0f, 60.0f), "and what is far from all of them has gone");
+
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetGenerator(&r, 20.0f, 20.0f);
+        FloorRun_SetElevator(&r, 40.0f, 40.0f);
+        Check(r.power == POWER_OFF && r.elev == ELEV_LOCKED && !FloorRun_PowerOn(&r), "a floor with a generator and an elevator: power off, elevator locked");
+        FloorRun_StepElevator(&r, 0.1f, 1);
+        Check(!FloorRun_ElevatorPress(&r, false) && r.elev == ELEV_LOCKED, "the button does nothing while it is locked");
+        // the terminal alone does not unlock the elevator (it needs the power too)
+        for (int i = 0; i < 40 * 30; ++i) FloorRun_Step(&r, 1.0f / 30.0f, true, true);
+        Check(r.terminalDone && r.elev == ELEV_LOCKED, "the terminal done: the elevator is still locked, it needs the power");
+        // the generator: hold, let go (it drains), hold again to the end
+        FloorRun_StepPower(&r, 2.0f, true, true);
+        const float part = r.genProgress;
+        FloorRun_StepPower(&r, 1.0f, true, false);
+        Check(part > 0.0f && r.genProgress < part && r.power == POWER_OFF, "a hold let go of drains away");
+        int monsters = 0, onEv = 0, started = 0;
+        RunEvent e;
+        for (int i = 0; i < 20 * 30 && r.power == POWER_OFF; ++i) { FloorRun_StepPower(&r, 1.0f / 30.0f, true, true); while (FloorRun_PopEvent(&r, &e)) if (e.kind == RUN_EV_GEN_START) ++started; }
+        Check(r.power == POWER_RUNNING, "held long enough it starts running");
+        for (int i = 0; i < 50 * 30 && r.power != POWER_ON; ++i) {
+            FloorRun_StepPower(&r, 1.0f / 30.0f, false, false);
+            while (FloorRun_PopEvent(&r, &e)) { if (e.kind == RUN_EV_GEN_MONSTER) ++monsters; if (e.kind == RUN_EV_POWER_ON) ++onEv; }
+        }
+        while (FloorRun_PopEvent(&r, &e)) { if (e.kind == RUN_EV_GEN_MONSTER) ++monsters; if (e.kind == RUN_EV_POWER_ON) ++onEv; }
+        Check(r.power == POWER_ON && onEv == 1 && started >= 1, "it runs by itself (nobody has to stay) and the power comes on, once");
+        Check(monsters == cfg.genMonsters, "it called exactly the monsters the config says, spread over the run");
+        Check(r.elev == ELEV_SHUT, "power on with the terminal done: the elevator is ready");
+        // the elevator: open from outside, close from inside, the trip, the arrival
+        Check(!FloorRun_ElevatorPress(&r, true), "the button inside does nothing while the door is shut");
+        Check(FloorRun_ElevatorPress(&r, false) && r.elev == ELEV_OPENING, "outside, it opens the door");
+        for (int i = 0; i < 3 * 30; ++i) FloorRun_StepElevator(&r, 1.0f / 30.0f, 0);
+        Check(r.elev == ELEV_OPEN && FloorRun_ElevatorOpen01(&r) == 1.0f, "which takes the door's time, and then it is open");
+        Check(!FloorRun_ElevatorPress(&r, false), "pressing it from outside again does nothing");
+        Check(FloorRun_ElevatorPress(&r, true) && r.elev == ELEV_CLOSING, "from inside it closes the door");
+        FloorRun_StepElevator(&r, 0.2f, 0);
+        Check(r.elev == ELEV_OPENING, "a car that is empty as the door closes opens again: it will not go with nobody in it");
+        for (int i = 0; i < 3 * 30; ++i) FloorRun_StepElevator(&r, 1.0f / 30.0f, 1);
+        FloorRun_ElevatorPress(&r, true);
+        int moved = 0, arrived = 0;
+        for (int i = 0; i < 12 * 30; ++i) {
+            FloorRun_StepElevator(&r, 1.0f / 30.0f, 1);
+            while (FloorRun_PopEvent(&r, &e)) { if (e.kind == RUN_EV_ELEV_MOVE) ++moved; if (e.kind == RUN_EV_ELEV_ARRIVE) ++arrived; }
+        }
+        Check(moved == 1 && arrived == 1 && r.elev == ELEV_ARRIVED, "shut, it moves (it does not really) and arrives, once each: the caller loads the next floor");
+        // no generator on the floor: the terminal alone unlocks the elevator
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetElevator(&r, 40.0f, 40.0f);
+        for (int i = 0; i < 40 * 30; ++i) FloorRun_Step(&r, 1.0f / 30.0f, true, true);
+        Check(r.elev == ELEV_SHUT, "a floor with no generator needs no power: the terminal alone unlocks the elevator");
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetGenerator(&r, 20.0f, 20.0f);
+        FloorRun_ForcePower(&r);
+        Check(r.power == POWER_ON, "the cheat panel can switch the power on at once");
+    }
+
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

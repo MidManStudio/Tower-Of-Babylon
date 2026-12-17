@@ -7,25 +7,13 @@
 #include <math.h>
 #include <stddef.h>
 
+#include "floor_access.h"
 #include "stair_layout.h"
 
-#define MAX_BOXES 48
+#define MAX_BOXES 200
 static StairBox g_boxes[MAX_BOXES];
 static int  g_count = 0;
 static bool g_built = false;
-
-// The frame: how far the shell of the floor in use stands from where it stands on a 45 by 45 floor. The box table and the route
-// are laid out for 45 by 45; every query shifts its x into that layout and shifts what it hands back out again. The up flight lies
-// in the north alcove, so only x moves.
-static float g_ox = 0.0f, g_oz = 0.0f;
-
-void Staircase_SetFrame(int floorW, int floorH)
-{
-    g_ox = (float)(floorW - MAP_WIDTH) * TILE_SIZE;
-    g_oz = (float)(floorH - MAP_HEIGHT) * TILE_SIZE;
-}
-float Stair_FrameX(void) { return g_ox; }
-float Stair_FrameZ(void) { return g_oz; }
 
 static void AddBox(float x0, float x1, float z0, float z1, float y0, float y1, unsigned char kind)
 {
@@ -33,173 +21,264 @@ static void AddBox(float x0, float x1, float z0, float z1, float y0, float y1, u
     g_boxes[g_count++] = (StairBox){ x0, x1, z0, z1, y0, y1, kind };
 }
 
+// A step or landing whose top is at `top`. Storey 0 stands on the floor; the upper storeys' are slabs half a metre thick, so the floor under
+// them (and the storeys under them) stay open.
+static void Solid(int storey, float x0, float x1, float z0, float z1, float top)
+{
+    AddBox(x0, x1, z0, z1, storey == 0 ? 0.0f : top - 0.5f, top, STAIR_BOX_SOLID);
+}
+
 static void Build(void)
 {
     if (g_built) return;
     g_built = true;
     g_count = 0;
-
-    for (int j = 0; j < RUN_STEPS; ++j) {                      // run A
-        const float x0 = RUN_X_LOW + (float)j * STEP_TREAD;
-        AddBox(x0, x0 + STEP_TREAD, LANE_A_Z0, LANE_A_Z1, 0.0f, (float)(j + 1) * STEP_RISE, STAIR_BOX_SOLID);
+    for (int s = 0; s < STAIR_STOREYS; ++s) {
+        const float B = (float)s * STAIR_STOREY_RISE;
+        for (int j = 0; j < RUN_STEPS; ++j) {                      // run A
+            const float x0 = RUN_X_LOW + (float)j * STEP_TREAD;
+            Solid(s, x0, x0 + STEP_TREAD, LANE_A_Z0, LANE_A_Z1, B + (float)(j + 1) * STEP_RISE);
+        }
+        Solid(s, RUN_X_HIGH, ALC_X1, LANE_A_Z0, LANE_B_Z1, B + RUN_RISE);                 // landing
+        for (int j = 0; j < RUN_STEPS; ++j) {                      // run B
+            const float x1 = RUN_X_HIGH - (float)j * STEP_TREAD;
+            Solid(s, x1 - STEP_TREAD, x1, LANE_B_Z0, LANE_B_Z1, B + RUN_RISE + (float)(j + 1) * STEP_RISE);
+        }
+        Solid(s, ALC_X0, RUN_X_LOW, LANE_B_Z0, LANE_B_Z1, B + 2.0f * RUN_RISE);           // top landing
+        if (s < STAIR_STOREYS - 1)                                  // the connector to the next storey's foot, always a slab (the doorway is under it on storey 0)
+            AddBox(ALC_X0, RUN_X_LOW, LANE_A_Z0, LANE_B_Z0, B + 2.0f * RUN_RISE - 0.5f, B + 2.0f * RUN_RISE, STAIR_BOX_SOLID);
+        // Railings. They block, they are never stood on.
+        const float rt = B + RUN_RISE + 1.0f;
+        AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + STEP_RISE, rt, STAIR_BOX_RAIL);
+        AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z1 - RAIL_HALF, LANE_A_Z1 + RAIL_HALF, B + STEP_RISE, rt, STAIR_BOX_RAIL);
+        AddBox(RUN_X_HIGH, ALC_X1, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + RUN_RISE, rt, STAIR_BOX_RAIL);
+        AddBox(RUN_X_HIGH - RAIL_HALF, RUN_X_HIGH + RAIL_HALF, LANE_A_Z1, LANE_B_Z0, B + RUN_RISE, rt, STAIR_BOX_RAIL);
+        const float bx0 = (s < STAIR_STOREYS - 1) ? RUN_X_LOW : ALC_X0;          // run B's north rail; the connector is open to the next foot
+        AddBox(bx0, RUN_X_HIGH, LANE_B_Z0 - RAIL_HALF, LANE_B_Z0 + RAIL_HALF, B + RUN_RISE + STEP_RISE, B + 2.0f * RUN_RISE + 1.0f, STAIR_BOX_RAIL);
+        if (s < STAIR_STOREYS - 1)                                  // the connector's open north edge
+            AddBox(ALC_X0, RUN_X_LOW, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + 2.0f * RUN_RISE, B + 2.0f * RUN_RISE + 1.0f, STAIR_BOX_RAIL);
     }
-    AddBox(RUN_X_HIGH, ALC_X1, LANE_A_Z0, LANE_B_Z1, 0.0f, RUN_RISE, STAIR_BOX_SOLID);   // landing
-    for (int j = 0; j < RUN_STEPS; ++j) {                      // run B
-        const float x1 = RUN_X_HIGH - (float)j * STEP_TREAD;
-        AddBox(x1 - STEP_TREAD, x1, LANE_B_Z0, LANE_B_Z1, 0.0f, RUN_RISE + (float)(j + 1) * STEP_RISE, STAIR_BOX_SOLID);
-    }
-    AddBox(ALC_X0, RUN_X_LOW, LANE_B_Z0, LANE_B_Z1, 0.0f, 2.0f * RUN_RISE, STAIR_BOX_SOLID);   // top landing
-
-    // Railings. They block, they are never stood on.
-    AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, STEP_RISE, RUN_RISE + 1.0f, STAIR_BOX_RAIL);
-    AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z1 - RAIL_HALF, LANE_A_Z1 + RAIL_HALF, STEP_RISE, RUN_RISE + 1.0f, STAIR_BOX_RAIL);
-    AddBox(RUN_X_HIGH, ALC_X1, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, RUN_RISE, RUN_RISE + 1.0f, STAIR_BOX_RAIL);
-    AddBox(RUN_X_HIGH - RAIL_HALF, RUN_X_HIGH + RAIL_HALF, LANE_A_Z1, LANE_B_Z0, RUN_RISE, RUN_RISE + 1.0f, STAIR_BOX_RAIL);
-    AddBox(ALC_X0, RUN_X_HIGH, LANE_B_Z0 - RAIL_HALF, LANE_B_Z0 + RAIL_HALF, RUN_RISE + STEP_RISE, 2.0f * RUN_RISE + 1.0f, STAIR_BOX_RAIL);
+    // The shaft's own walls above the tile walls (6 m): they keep a body on the flight and shut the doorway above head height.
+    const float xa = ALC_X0 - TILE_SIZE * 0.5f, xb = ALC_X1 + TILE_SIZE * 0.5f, za = UP_Z0 - TILE_SIZE * 0.5f, zb = UP_Z1 + TILE_SIZE * 0.5f;
+    AddBox(xa, xb, za, UP_Z0, SHAFT_WALL_Y0, SHAFT_TOP_Y, STAIR_BOX_WALL);          // north
+    AddBox(xa, xb, UP_Z1, zb, SHAFT_WALL_Y0, SHAFT_TOP_Y, STAIR_BOX_WALL);          // south
+    AddBox(ALC_X1, xb, UP_Z0, UP_Z1, SHAFT_WALL_Y0, SHAFT_TOP_Y, STAIR_BOX_WALL);   // east
+    AddBox(xa, ALC_X0, UP_Z0, UP_Z1, SHAFT_WALL_Y0, SHAFT_TOP_Y, STAIR_BOX_WALL);   // west
 }
 
-const StairBox *Stair_Box(int i)
+const StairBox *Stair_Box(int i) { Build(); return (i >= 0 && i < g_count) ? &g_boxes[i] : NULL; }
+int Stair_BoxCount(void) { Build(); return g_count; }
+
+// ---- the frames --------------------------------------------------------------------------------------------------------------------
+static inline float LX(const FloorMap *f, int c, float x) { return Bay_LocalX(f->w, c, x); }
+static inline float LZ(const FloorMap *f, int c, float z) { return Bay_LocalZ(f->h, c, z); }
+static inline float WX(const FloorMap *f, int c, float x) { return Bay_WorldX(f->w, c, x); }
+static inline float WZ(const FloorMap *f, int c, float z) { return Bay_WorldZ(f->h, c, z); }
+
+StairBox Stair_WorldBox(const FloorMap *f, int c, const StairBox *b)
 {
-    Build();
-    return (i >= 0 && i < g_count) ? &g_boxes[i] : NULL;
+    StairBox o = *b;
+    float a = WX(f, c, b->x0), d = WX(f, c, b->x1);
+    o.x0 = a < d ? a : d; o.x1 = a < d ? d : a;
+    a = WZ(f, c, b->z0); d = WZ(f, c, b->z1);
+    o.z0 = a < d ? a : d; o.z1 = a < d ? d : a;
+    return o;
 }
 
-// ---- The player's queries (declared in staircase.h) ------------------------
-float Staircase_GroundHeight(float x, float z, float y)
+bool Stair_InBay(const FloorMap *f, int c, float x, float z, float margin)
+{
+    if (!Floor_StairActive(f, c)) return false;
+    const float lx = LX(f, c, x), lz = LZ(f, c, z);
+    return lx >= ALC_X0 - TILE_SIZE - margin && lx <= ALC_X1 + TILE_SIZE + margin && lz >= UP_Z0 - TILE_SIZE - margin && lz <= UP_Z1 + TILE_SIZE + margin;
+}
+
+// ---- the player's queries (declared in staircase.h) --------------------------------------------------------------------------------
+float Staircase_GroundHeight(const FloorMap *f, float x, float z, float y)
 {
     Build();
-    x -= g_ox;
     float ground = 0.0f;
     const float reach = y + STEP_UP_MAX + 0.001f;
-    for (int i = 0; i < g_count; ++i) {
-        const StairBox *b = &g_boxes[i];
-        if (b->kind != STAIR_BOX_SOLID) continue;
-        if (x < b->x0 || x > b->x1 || z < b->z0 || z > b->z1) continue;
-        if (b->y1 <= reach && b->y1 > ground) ground = b->y1;
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Stair_InBay(f, c, x, z, 0.0f)) continue;
+        const float lx = LX(f, c, x), lz = LZ(f, c, z);
+        for (int i = 0; i < g_count; ++i) {
+            const StairBox *b = &g_boxes[i];
+            if (b->kind != STAIR_BOX_SOLID) continue;
+            if (lx < b->x0 || lx > b->x1 || lz < b->z0 || lz > b->z1) continue;
+            if (b->y1 <= reach && b->y1 > ground) ground = b->y1;
+        }
     }
     return ground;
 }
 
-bool Staircase_Blocked(float x, float z, float radius, float y, float height)
+bool Staircase_Blocked(const FloorMap *f, float x, float z, float radius, float y, float height)
 {
     Build();
-    x -= g_ox;
     const float reach = y + STEP_UP_MAX + 0.001f;
-    for (int i = 0; i < g_count; ++i) {
-        const StairBox *b = &g_boxes[i];
-        if (x < b->x0 - radius || x > b->x1 + radius || z < b->z0 - radius || z > b->z1 + radius) continue;
-        if (b->y1 > reach && b->y0 < y + height - 0.05f) return true;
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Stair_InBay(f, c, x, z, radius)) continue;
+        const float lx = LX(f, c, x), lz = LZ(f, c, z);
+        for (int i = 0; i < g_count; ++i) {
+            const StairBox *b = &g_boxes[i];
+            if (lx < b->x0 - radius || lx > b->x1 + radius || lz < b->z0 - radius || lz > b->z1 + radius) continue;
+            if (b->y1 > reach && b->y0 < y + height - 0.05f) return true;
+        }
     }
     return false;
 }
 
-// ---- Shots and spiders ------------------------------------------------------
-bool Stair_Raycast(Vector3 o, Vector3 d, float maxDist, float *tOut, Vector3 *nOut)
+// ---- shots and spiders -------------------------------------------------------------------------------------------------------------
+bool Stair_Raycast(const FloorMap *f, Vector3 o0, Vector3 d0, float maxDist, float *tOut, Vector3 *nOut)
 {
     Build();
-    o.x -= g_ox;
-    const float org[3] = { o.x, o.y, o.z }, dir[3] = { d.x, d.y, d.z };
     float best = maxDist;
     bool hit = false;
-    int bestAxis = 0;
+    int bestAxis = 0, bestCorner = 0;
     float bestSign = 1.0f;
-
-    for (int i = 0; i < g_count; ++i) {
-        const StairBox *b = &g_boxes[i];
-        if (b->kind != STAIR_BOX_SOLID) continue;
-        const float lo[3] = { b->x0, b->y0, b->z0 }, hi[3] = { b->x1, b->y1, b->z1 };
-        if (org[0] > lo[0] && org[0] < hi[0] && org[1] > lo[1] && org[1] < hi[1] && org[2] > lo[2] && org[2] < hi[2]) continue;   // starts inside
-
-        float tmin = 0.0f, tmax = best;
-        int axis = -1;
-        float sign = 1.0f;
-        bool miss = false;
-        for (int a = 0; a < 3; ++a) {
-            if (fabsf(dir[a]) < 1e-8f) {
-                if (org[a] < lo[a] || org[a] > hi[a]) { miss = true; break; }
-                continue;
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Floor_StairActive(f, c)) continue;
+        const float org[3] = { LX(f, c, o0.x), o0.y, LZ(f, c, o0.z) };
+        const float dir[3] = { Bay_East(c) ? d0.x : -d0.x, d0.y, Bay_South(c) ? -d0.z : d0.z };
+        // A ray that never comes near this bay cannot hit it: a cheap test on the ray's segment against the bay's plan.
+        const float ex = org[0] + dir[0] * best, ez = org[2] + dir[2] * best;
+        const float lo0 = ALC_X0 - TILE_SIZE, hi0 = ALC_X1 + TILE_SIZE, lo2 = UP_Z0 - TILE_SIZE, hi2 = UP_Z1 + TILE_SIZE;
+        if ((org[0] < lo0 && ex < lo0) || (org[0] > hi0 && ex > hi0) || (org[2] < lo2 && ez < lo2) || (org[2] > hi2 && ez > hi2)) continue;
+        for (int i = 0; i < g_count; ++i) {
+            const StairBox *b = &g_boxes[i];
+            if (b->kind == STAIR_BOX_RAIL) continue;
+            const float lo[3] = { b->x0, b->y0, b->z0 }, hi[3] = { b->x1, b->y1, b->z1 };
+            if (org[0] > lo[0] && org[0] < hi[0] && org[1] > lo[1] && org[1] < hi[1] && org[2] > lo[2] && org[2] < hi[2]) continue;   // starts inside
+            float tmin = 0.0f, tmax = best;
+            int axis = -1;
+            float sign = 1.0f;
+            bool miss = false;
+            for (int a = 0; a < 3; ++a) {
+                if (fabsf(dir[a]) < 1e-8f) {
+                    if (org[a] < lo[a] || org[a] > hi[a]) { miss = true; break; }
+                    continue;
+                }
+                const float inv = 1.0f / dir[a];
+                float t0 = (lo[a] - org[a]) * inv, t1 = (hi[a] - org[a]) * inv, sg = -1.0f;    // through the low face: the normal points the other way
+                if (t0 > t1) { const float t = t0; t0 = t1; t1 = t; sg = 1.0f; }
+                if (t0 > tmin) { tmin = t0; axis = a; sign = sg; }
+                if (t1 < tmax) tmax = t1;
+                if (tmin > tmax) { miss = true; break; }
             }
-            const float inv = 1.0f / dir[a];
-            float t0 = (lo[a] - org[a]) * inv, t1 = (hi[a] - org[a]) * inv, sg = -1.0f;    // through the low face: the normal points the other way
-            if (t0 > t1) { const float t = t0; t0 = t1; t1 = t; sg = 1.0f; }
-            if (t0 > tmin) { tmin = t0; axis = a; sign = sg; }
-            if (t1 < tmax) tmax = t1;
-            if (tmin > tmax) { miss = true; break; }
+            if (miss || axis < 0) continue;
+            if (tmin < best) { best = tmin; hit = true; bestAxis = axis; bestSign = sign; bestCorner = c; }
         }
-        if (miss || axis < 0) continue;
-        if (tmin < best) { best = tmin; hit = true; bestAxis = axis; bestSign = sign; }
     }
     if (!hit) return false;
     if (tOut) *tOut = best;
     if (nOut) {
         *nOut = (Vector3){ 0.0f, 0.0f, 0.0f };
-        if (bestAxis == 0) nOut->x = bestSign; else if (bestAxis == 1) nOut->y = bestSign; else nOut->z = bestSign;
+        if (bestAxis == 0) nOut->x = Bay_East(bestCorner) ? bestSign : -bestSign;
+        else if (bestAxis == 1) nOut->y = bestSign;
+        else nOut->z = Bay_South(bestCorner) ? -bestSign : bestSign;
     }
     return true;
 }
 
 static float Clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-bool Stair_PushOutSphere(Vector3 *c, float r)
+bool Stair_PushOutSphere(const FloorMap *f, Vector3 *cw, float r)
 {
     Build();
-    c->x -= g_ox;
     bool moved = false;
-    for (int i = 0; i < g_count; ++i) {
-        const StairBox *b = &g_boxes[i];
-        if (b->kind != STAIR_BOX_SOLID) continue;
-        if (c->x < b->x0 - r || c->x > b->x1 + r || c->y < b->y0 - r || c->y > b->y1 + r || c->z < b->z0 - r || c->z > b->z1 + r) continue;
-        const float cx = Clampf(c->x, b->x0, b->x1), cy = Clampf(c->y, b->y0, b->y1), cz = Clampf(c->z, b->z0, b->z1);
-        const float dx = c->x - cx, dy = c->y - cy, dz = c->z - cz;
-        const float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= r * r) continue;
-        if (d2 > 1e-10f) {
-            const float dl = sqrtf(d2), k = (r - dl) / dl;
-            c->x += dx * k; c->y += dy * k; c->z += dz * k;
-        } else {                                                   // the centre is inside: leave by the nearest face
-            const float gap[6] = { c->x - b->x0, b->x1 - c->x, c->y - b->y0, b->y1 - c->y, c->z - b->z0, b->z1 - c->z };
-            int face = 0;
-            for (int k = 1; k < 6; ++k) if (gap[k] < gap[face]) face = k;
-            switch (face) {
-                case 0: c->x = b->x0 - r; break;
-                case 1: c->x = b->x1 + r; break;
-                case 2: c->y = b->y0 - r; break;
-                case 3: c->y = b->y1 + r; break;
-                case 4: c->z = b->z0 - r; break;
-                default: c->z = b->z1 + r; break;
+    for (int cn = 0; cn < CORNERS; ++cn) {
+        if (!Stair_InBay(f, cn, cw->x, cw->z, r)) continue;
+        Vector3 cl = { LX(f, cn, cw->x), cw->y, LZ(f, cn, cw->z) };
+        Vector3 *c = &cl;
+        bool movedHere = false;
+        for (int i = 0; i < g_count; ++i) {
+            const StairBox *b = &g_boxes[i];
+            if (b->kind == STAIR_BOX_RAIL) continue;
+            if (c->x < b->x0 - r || c->x > b->x1 + r || c->y < b->y0 - r || c->y > b->y1 + r || c->z < b->z0 - r || c->z > b->z1 + r) continue;
+            const float cx = Clampf(c->x, b->x0, b->x1), cy = Clampf(c->y, b->y0, b->y1), cz = Clampf(c->z, b->z0, b->z1);
+            const float dx = c->x - cx, dy = c->y - cy, dz = c->z - cz;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 >= r * r) continue;
+            if (d2 > 1e-10f) {
+                const float dl = sqrtf(d2), k = (r - dl) / dl;
+                c->x += dx * k; c->y += dy * k; c->z += dz * k;
+            } else {                                                   // the centre is inside: leave by the nearest face
+                const float gap[6] = { c->x - b->x0, b->x1 - c->x, c->y - b->y0, b->y1 - c->y, c->z - b->z0, b->z1 - c->z };
+                int face = 0;
+                for (int k = 1; k < 6; ++k) if (gap[k] < gap[face]) face = k;
+                switch (face) {
+                    case 0: c->x = b->x0 - r; break;
+                    case 1: c->x = b->x1 + r; break;
+                    case 2: c->y = b->y0 - r; break;
+                    case 3: c->y = b->y1 + r; break;
+                    case 4: c->z = b->z0 - r; break;
+                    default: c->z = b->z1 + r; break;
+                }
             }
+            movedHere = true;
         }
-        moved = true;
+        if (movedHere) { cw->x = WX(f, cn, cl.x); cw->y = cl.y; cw->z = WZ(f, cn, cl.z); moved = true; }
     }
-    c->x += g_ox;
     return moved;
 }
 
-float Stair_SurfaceDistance(Vector3 p)
+float Stair_SurfaceDistance(const FloorMap *f, Vector3 p)
 {
     Build();
-    p.x -= g_ox;
     float best = 1e9f;
-    for (int i = 0; i < g_count; ++i) {
-        const StairBox *b = &g_boxes[i];
-        if (b->kind != STAIR_BOX_SOLID) continue;
-        const float dx = p.x - Clampf(p.x, b->x0, b->x1), dy = p.y - Clampf(p.y, b->y0, b->y1), dz = p.z - Clampf(p.z, b->z0, b->z1);
-        const float d = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (d < best) best = d;
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Stair_InBay(f, c, p.x, p.z, 12.0f)) continue;
+        const float lx = LX(f, c, p.x), lz = LZ(f, c, p.z);
+        for (int i = 0; i < g_count; ++i) {
+            const StairBox *b = &g_boxes[i];
+            if (b->kind == STAIR_BOX_RAIL) continue;
+            const float dx = lx - Clampf(lx, b->x0, b->x1), dy = p.y - Clampf(p.y, b->y0, b->y1), dz = lz - Clampf(lz, b->z0, b->z1);
+            const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d < best) best = d;
+        }
     }
     return best;
 }
 
-// ---- The route of a walking monster -----------------------------------------
-// The flight is a switchback, and a monster that only steers straight at its target runs into a railing. These four points
-// are the middle of the way up: the foot of run A, the far end of run A and the landing, the start of run B, the top landing.
-#define ROUTE_N 4
+// ---- the route of a walking monster ----------------------------------------------------------------------------------------------
+// A flight is a switchback, and a monster that only steers straight at its target runs into a railing. The route is a polyline over the
+// storeys: per storey the foot of run A, the far end of run A and the landing, the start of run B, the top landing; from the second storey
+// on a connector point first, where the previous top landing is joined to this foot (the segment from that landing to the connector point
+// is the first of the storey's part of the route). The storey a point is on follows from its height.
 #define LANE_A_MID ((LANE_A_Z0 + LANE_A_Z1) * 0.5f)
 #define LANE_B_MID ((LANE_B_Z0 + LANE_B_Z1) * 0.5f)
 #define LANDING_MID ((RUN_X_HIGH + ALC_X1) * 0.5f)
-#define GATE_X (ALC_X0 - 3.0f)                      // in the hall, in front of the doorway into the alcove
-static const float k_rx[ROUTE_N] = { RUN_X_LOW - 1.0f, LANDING_MID, LANDING_MID, (ALC_X0 + RUN_X_LOW) * 0.5f };
-static const float k_rz[ROUTE_N] = { LANE_A_MID, LANE_A_MID, LANE_B_MID, LANE_B_MID };
+#define TOP_MID_X ((ALC_X0 + RUN_X_LOW) * 0.5f)
+#define GATE_X (ALC_X0 - 3.0f)                      // in the hall, in front of the doorway into the bay
+#define ROUTE_MAX_N (STAIR_STOREYS * 5)
+
+static float k_rx[ROUTE_MAX_N], k_rz[ROUTE_MAX_N];
+static int   k_rn = 0, k_first[STAIR_STOREYS], k_last[STAIR_STOREYS];
+static bool  k_routeBuilt = false;
+
+static void BuildRoute(void)
+{
+    if (k_routeBuilt) return;
+    k_routeBuilt = true;
+    k_rn = 0;
+    for (int s = 0; s < STAIR_STOREYS; ++s) {
+        if (s > 0) { k_first[s] = k_rn - 1; k_rx[k_rn] = TOP_MID_X; k_rz[k_rn++] = LANE_A_MID; } else k_first[s] = k_rn;     // storey s starts at the previous top landing: the connector is its first segment
+        k_rx[k_rn] = RUN_X_LOW - 1.0f;  k_rz[k_rn++] = LANE_A_MID;
+        k_rx[k_rn] = LANDING_MID;       k_rz[k_rn++] = LANE_A_MID;
+        k_rx[k_rn] = LANDING_MID;       k_rz[k_rn++] = LANE_B_MID;
+        k_rx[k_rn] = TOP_MID_X;         k_rz[k_rn++] = LANE_B_MID;
+        k_last[s] = k_rn - 1;
+    }
+}
+
+// The storey a point on the flight belongs to, from its height. The top landing of a storey is level with the next storey's foot and stands over
+// the same plan, so a point of lane B (the top landing and the last tread of run B) at exactly that height is still this storey's; the
+// connector (z below lane B) is the next storey's.
+static int StoreyOf(float x, float z, float y)
+{
+    int s = (int)((y + 0.01f) / STAIR_STOREY_RISE);
+    if (s > 0 && x <= RUN_X_HIGH && z >= LANE_B_Z0 && y - (float)s * STAIR_STOREY_RISE < 0.05f) --s;
+    return s < 0 ? 0 : (s >= STAIR_STOREYS ? STAIR_STOREYS - 1 : s);
+}
 
 static float RouteS(int vertex)                     // distance along the route of a vertex
 {
@@ -208,15 +287,14 @@ static float RouteS(int vertex)                     // distance along the route 
     return s;
 }
 
-static float RouteProject(float px, float pz)       // distance along the route of the nearest point on it
+static float RouteProject(float px, float pz, int storey)       // distance along the route of the nearest point on the storey's part of it
 {
-    float bestD2 = 1e30f, bestS = 0.0f, acc = 0.0f;
-    for (int i = 0; i < ROUTE_N - 1; ++i) {
+    float bestD2 = 1e30f, bestS = RouteS(k_first[storey]);
+    for (int i = k_first[storey]; i < k_last[storey]; ++i) {
         const float sx = k_rx[i + 1] - k_rx[i], sz = k_rz[i + 1] - k_rz[i], len = hypotf(sx, sz);
         const float t = Clampf(((px - k_rx[i]) * sx + (pz - k_rz[i]) * sz) / (len * len), 0.0f, 1.0f);
         const float qx = k_rx[i] + sx * t - px, qz = k_rz[i] + sz * t - pz, d2 = qx * qx + qz * qz;
-        if (d2 < bestD2) { bestD2 = d2; bestS = acc + len * t; }
-        acc += len;
+        if (d2 <= bestD2 + 1e-4f) { if (d2 < bestD2) bestD2 = d2; bestS = RouteS(i) + len * t; }       // a tie goes to the later segment: the top landing is also where the connector starts
     }
     return bestS;
 }
@@ -226,33 +304,37 @@ static bool OnFlightBase(float x, float z, float y)
     return x >= ALC_X0 && x <= ALC_X1 && z >= LANE_A_Z0 && z <= LANE_B_Z1 && y > 0.2f;
 }
 
-bool Stair_OnFlight(float x, float z, float y) { return OnFlightBase(x - g_ox, z, y); }
+bool Stair_OnFlight(const FloorMap *f, float x, float z, float y)
+{
+    for (int c = 0; c < CORNERS; ++c)
+        if (Stair_InBay(f, c, x, z, 0.0f) && OnFlightBase(LX(f, c, x), LZ(f, c, z), y)) return true;
+    return false;
+}
 
 static bool ChaseWaypointBase(Vector3 from, Vector3 to, float *wx, float *wz)
 {
+    BuildRoute();
     const bool onE = OnFlightBase(from.x, from.z, from.y), onT = OnFlightBase(to.x, to.z, to.y);
     if (!onE && !onT) return false;
-
     if (!onE) {                                     // on the floor, the target is up on the flight
-        // Outside the alcove: to the doorway first (until in front of it and in line with it), then in through it to the foot.
+        // Outside the bay: to the doorway first (until in front of it and in line with it), then in through it to the foot.
         if (from.x < ALC_X0 - 0.5f && (from.x < GATE_X - 0.5f || fabsf(from.z - LANE_A_MID) > 2.5f)) { *wx = GATE_X; *wz = LANE_A_MID; return true; }
         if (hypotf(from.x - k_rx[0], from.z - k_rz[0]) > 1.0f) { *wx = k_rx[0]; *wz = k_rz[0]; return true; }    // inside: to the foot of run A
         *wx = k_rx[1]; *wz = k_rz[1];               // at the foot: walk onto it
         return true;
     }
-
-    const float sE = RouteProject(from.x, from.z);
-    const float sT = onT ? RouteProject(to.x, to.z) : -1.0f;
+    const float sE = RouteProject(from.x, from.z, StoreyOf(from.x, from.z, from.y));
+    const float sT = onT ? RouteProject(to.x, to.z, StoreyOf(to.x, to.z, to.y)) : -1.0f;
     if (sT < sE - 0.6f) {                           // the target is below: back down the way it came
         int v = -1;
-        for (int i = 0; i < ROUTE_N; ++i) if (RouteS(i) < sE - 0.05f) v = i;
+        for (int i = 0; i < k_rn; ++i) if (RouteS(i) < sE - 0.05f) v = i;
         if (v < 0) return false;                    // at the very foot: walk off at it
         *wx = k_rx[v]; *wz = k_rz[v];
         return true;
     }
     if (sT > sE + 0.6f) {                           // the target is above: on to the next corner, unless it is before it
         int v = -1;
-        for (int i = 0; i < ROUTE_N; ++i) if (RouteS(i) > sE + 0.05f) { v = i; break; }
+        for (int i = 0; i < k_rn; ++i) if (RouteS(i) > sE + 0.05f) { v = i; break; }
         if (v < 0 || sT <= RouteS(v)) return false;
         *wx = k_rx[v]; *wz = k_rz[v];
         return true;
@@ -260,11 +342,38 @@ static bool ChaseWaypointBase(Vector3 from, Vector3 to, float *wx, float *wz)
     return false;                                   // close enough: straight at it
 }
 
-bool Stair_ChaseWaypoint(Vector3 from, Vector3 to, float *wx, float *wz)
+bool Stair_ChaseWaypoint(const FloorMap *f, Vector3 from, Vector3 to, float *wx, float *wz)
 {
-    from.x -= g_ox;
-    to.x -= g_ox;
-    if (!ChaseWaypointBase(from, to, wx, wz)) return false;
-    *wx += g_ox;
-    return true;
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Floor_StairActive(f, c)) continue;
+        const bool nearE = Stair_InBay(f, c, from.x, from.z, 1.0f), nearT = Stair_InBay(f, c, to.x, to.z, 1.0f);
+        if (!nearE && !nearT) continue;
+        const Vector3 lf = { LX(f, c, from.x), from.y, LZ(f, c, from.z) }, lt = { LX(f, c, to.x), to.y, LZ(f, c, to.z) };
+        float bx, bz;
+        if (!ChaseWaypointBase(lf, lt, &bx, &bz)) continue;
+        *wx = WX(f, c, bx); *wz = WZ(f, c, bz);
+        return true;
+    }
+    return false;
+}
+
+// ---- the portal ----------------------------------------------------------------------------------------------------------------------
+void Stair_PortalPoint(const FloorMap *f, int c, float *x, float *y, float *z, float *facingYaw)
+{
+    *x = WX(f, c, ALC_X0);
+    *y = STAIR_TOP_Y + PORTAL_H * 0.5f;
+    *z = WZ(f, c, PORTAL_Z);
+    // The yaw of a player looking at the portal from inside the bay: west in the base frame (the portal is in the west wall), east in a bay
+    // on the west side. The player looks along (sin yaw, cos yaw), so west is -pi/2.
+    *facingYaw = Bay_East(c) ? -1.5707963f : 1.5707963f;
+}
+
+int Stair_PortalNear(const FloorMap *f, Vector3 p)
+{
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Stair_InBay(f, c, p.x, p.z, 0.0f)) continue;
+        const float lx = LX(f, c, p.x), lz = LZ(f, c, p.z);
+        if (lx < ALC_X0 + 2.0f && fabsf(lz - PORTAL_Z) < PORTAL_W * 0.5f + 0.4f && p.y > STAIR_TOP_Y - 0.6f && p.y < STAIR_TOP_Y + 1.6f) return c;
+    }
+    return -1;
 }

@@ -17,7 +17,7 @@
 #define HUNT_MAX_TILES   120
 #define CHASE_SPEED      SPIDER_CHASE_SPEED
 #define ATTACK_DIST      1.35f   // a spider closes to this distance from the player, then bites
-#define SPIDER_SAFE_TILES 18.0f  // no spawns this close to either arrival point
+#define SPIDER_SAFE_TILES 9.0f   // no spawns this close to a spawn room or the foot of a staircase (round R5: there are eight such places, so the radius is half what it was for two)
 #define NAV_REFRESH_SECS 0.5f
 #define MAX_CANDIDATES   1024             // 256 was enough for 45 by 45; a 128 by 128 floor has about 960 lattice points
 
@@ -155,13 +155,10 @@ void Spiders_SpawnForFloor(const FloorMap *f, int tier)
 
     int cand[MAX_CANDIDATES], n = 0;
     const int W = f->w;
-    const FloorShell sh = Floor_Shell(f);
     for (int z = 4; z < f->h - 3 && n < MAX_CANDIDATES; z += 4)
         for (int x = 4; x < W - 3 && n < MAX_CANDIDATES; x += 4) {
             if (Floor_Reserved(f, x, z) || Floor_NoSpawn(f, x, z) || Floor_Solid(f, 0, x, z)) continue;
-            if (hypotf((float)(x - sh.arriveBelowX), (float)(z - sh.arriveBelowZ)) < SPIDER_SAFE_TILES) continue;
-            if (hypotf((float)(x - sh.arriveAboveX), (float)(z - sh.arriveAboveZ)) < SPIDER_SAFE_TILES) continue;
-            if (Floor_NearStart(f, x, z, (int)SPIDER_SAFE_TILES)) continue;                  // nor near a start room (floor 1)
+            if (Floor_NearArrival(f, x, z, (int)SPIDER_SAFE_TILES)) continue;               // nor near a spawn room or the foot of a staircase
             cand[n++] = z * W + x;
         }
 

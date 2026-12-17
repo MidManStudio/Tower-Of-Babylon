@@ -300,8 +300,8 @@ int main(void)
             char what[160];
             snprintf(what, sizeof what, "looking %s: nothing that is on screen is dropped", names[k]);
             Check(missing == 0, what);
-            snprintf(what, sizeof what, "looking %s: well under 80%% of everything is drawn (75%% before cover walls: they are low, and in view from the corner)", names[k]);
-            Check(nCulled < nAll * 4 / 5, what);
+            snprintf(what, sizeof what, "looking %s: under 92%% of everything is drawn (round R5: the floor in view is more open, 90%% measured; 75%% before cover walls and the new layout)", names[k]);
+            Check(nCulled < nAll * 23 / 25, what);
         }
     }
 
@@ -389,7 +389,7 @@ int main(void)
     {
         int found = 0;
         for (int n = 2; n < 3000 && !found; ++n) {        // a zone with deck tiles far from its one hole
-            GenerateFloorMapSized(&g_floor, n, 12345678u, 64, 64);
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 128, 128);       // round R5: a stacked zone needs a floor of 100 tiles or more
             const Stack *t = &g_floor.stack;
             if (t->levels == 2 && t->connectorCount == 1 && ((t->x1 - t->x0 >= 22 && t->conn[0].x0 - t->x0 >= 10) || (t->z1 - t->z0 >= 22 && t->conn[0].z0 - t->z0 >= 10))) found = n;
         }

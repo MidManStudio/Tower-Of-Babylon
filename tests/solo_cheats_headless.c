@@ -25,6 +25,7 @@
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/floor_access.h"
 #include "dungeon/staircase.h"
+#include "dungeon/stair_collision.h"
 #include "enemies/enemy_manager.h"
 #include "floor/floor_game.h"
 #include "floorgen/fg_hash.h"
@@ -231,8 +232,7 @@ int main(void)
                 if (!sim.player.health.isAlive || sim.player.health.hp != sim.player.health.maxHp || sim.seq != SEQ_NONE) ++badAlive;
                 const int tx = (int)(sim.player.position.x / TILE_SIZE), tz = (int)(sim.player.position.z / TILE_SIZE);
                 if (tx < 0 || tz < 0 || tx >= sz || tz >= sz || Floor_Solid(sim.map, 0, tx, tz)) ++badSpot;
-                if (fl == 1) { float x, z, a; if (!Floor_StartPoint(sim.map, 0, &x, &z, &a) || !Near2(sim.player.position, x, z, 1.5f)) ++badNear; }
-                else { float x, z; Staircase_DoorPosition(DOOR_DOWN, &x, &z); if (!Near2(sim.player.position, x, z, 8.0f)) ++badNear; }
+                { float x, z, a; if (!Floor_SpawnPoint(sim.map, Floor_SpawnRoomFor(sim.map, 0, 1), &x, &z, &a) || !Near2(sim.player.position, x, z, 1.5f)) ++badNear; }     // round R5: every floor starts in a spawn room
                 if (g_floorEvents < 1 || g_floorArg != fl) ++badEvent;
                 FgRecipe rec; GenerateRecipeFor(fl, seed, &rec);
                 if ((sim.map->floorKind == FLOOR_KIND_BOSS) != (rec.kind == FLOOR_KIND_BOSS) || (fl % 10 == 0) != (sim.map->floorKind == FLOOR_KIND_BOSS)) ++badKind;
@@ -399,17 +399,17 @@ int main(void)
         GameSim_JumpToFloor(&sim, 2, 128);
         Check(GameSim_CheatToConsole(&sim) && FloorGame_NearConsole(sim.player.position), "go to the console: the player is within reach of it (on a floor of 128)");
         GameSim_CheatToDoor(&sim);
-        Check(Staircase_DoorInRange(DOOR_UP, sim.player.position), "go to the up door: the player is at the door that goes up");
-        sim.seq = SEQ_OPENING;
-        Check(!GameSim_CheatToConsole(&sim), "neither works while a door is opening");
+        Check(Stair_PortalNear(sim.map, sim.player.position) >= 0, "go to the portal: the player is on a top landing, in reach of the portal");
+        sim.seq = SEQ_FADING;
+        Check(!GameSim_CheatToConsole(&sim), "neither works while a floor is changing");
         sim.seq = SEQ_NONE;
     }
 
     printf("\nThe stacked zone: its cheats, and a fall from a deck (round R4)\n");
     {
-        BootSized(5, 45);
+        BootSized(5, 100);                            // round R5: a stacked zone needs a floor of 100 tiles or more
         int n = 1;
-        for (int tries = 0; tries < 8 && sim.map->stack.levels < 2; ++tries) { n = GameSim_NextStackedFloor(&sim, n); GameSim_JumpToFloor(&sim, n, 45); }
+        for (int tries = 0; tries < 8 && sim.map->stack.levels < 2; ++tries) { n = GameSim_NextStackedFloor(&sim, n); GameSim_JumpToFloor(&sim, n, 100); }
         const int stacked = sim.map->stack.levels >= 2;
         Check(stacked, "NEXT STACKED finds a floor with a stacked zone, and the jump builds it");
         if (stacked) {
@@ -424,8 +424,8 @@ int main(void)
             const float px = sim.player.position.x, pz = sim.player.position.z;
             Check(Floor_StairU(c, px, pz) < -0.5f && Floor_StairU(c, px, pz) > -2.6f && !(px > x0 && px < x1 && pz > z0 && pz < z1), "just before the stair's first step");
             Check(Floor_Solid(sim.map, 0, Floor_TileOfWorld(px), Floor_TileOfWorld(pz)) == false, "on open floor");
-            sim.seq = SEQ_OPENING;
-            Check(!GameSim_CheatToStair(&sim), "it does nothing while a door is opening");
+            sim.seq = SEQ_FADING;
+            Check(!GameSim_CheatToStair(&sim), "it does nothing while a floor is changing");
             sim.seq = SEQ_NONE;
 
             // a fall: from the deck through the open drop beside the stair

@@ -2,15 +2,15 @@
 // NOTICE: Full documentation, design decisions, and fix history for this file
 // live in docs/floorgen.md, section "floorgen_skeleton_headless.c"
 // ============================================================================
-// The zone skeleton, the zone graph, the sockets and the start rooms (docs/design/08, sections 5.2 to 5.4 and 10), checked against
-// oracles written in this file straight from the tiles. 1,000 seeds at each of four sizes (45 by 45, 64 by 64, 81 by 81, 128 by 128):
-// the zones are disjoint and inside the floor and every open tile is in one of them (or a portal, or the stair shell); every border
-// between two zones is wall except where a portal is cut; the zone graph is connected; nothing is cut off; the portals are 3 to 5
-// tiles wide; floor 1 has its start room (9 by 9, 7 by 7 inside, one door of three tiles, in an edge zone, reachable, facing its
-// door) and no other floor has one; every floor has a console and an elevator socket on open ground. Then two to four teams on the
-// sizes made for them: one room each, in different zones, and the farthest start no more than 125 percent of the nearest to the console
-// and to the stairs, the distance recomputed here along the portals. Each rule is also broken on purpose in a copy of the generator
-// (docs/floorgen.md says how). Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
+// The zone skeleton, the zone graph and the fixed places of every floor (docs/design/08, sections 5.2 to 5.4 and 10; round R5), checked against
+// oracles written in this file straight from the tiles and from arithmetic. 1,000 seeds at each of four sizes (45 by 45, 64 by 64, 81 by 81,
+// 128 by 128): the zones are disjoint, inside the floor, and cover every open tile that is not a portal or a stair bay, a spawn room or the
+// elevator; every border between two zones is wall except where a portal is cut; the zone graph is connected and has no bridge; nothing is cut
+// off from the first spawn room; the portals are 3 to 5 tiles wide; the four stair bays are the corners (a flight in 2 to 4 of them, solid
+// all through in the others), the four spawn rooms are the middles of the edges, the elevator is the middle of the floor, each with its
+// door of three tiles, its lane kept clear, and the grid of zones is odd so that the middle cell is the middle of the floor; every floor has a
+// console and (except a boss floor) a generator and an elevator. The number of teams changes nothing on the map. Each rule is also broken on
+// purpose in a copy of the generator (docs/floorgen.md says how). Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
 //   cc -O2 -std=c99 -DFLOORGEN_SKELETON_HEADLESS_TEST -Isrc tests/floorgen_skeleton_headless.c src/dungeon/dungeon_generator.c -lm -o floorgen_skeleton_headless
 // Run:
@@ -51,21 +51,27 @@ static int InZone(const FloorMap *f, int x, int z)
     return -1;
 }
 
-// Open ground that belongs to no zone: the stair shell's alcoves and their doors (docs/design/08, section 2).
-static int InShell(const FloorMap *f, int x, int z)
+// Open ground that belongs to no zone: inside a stair bay, a spawn room or the elevator, by arithmetic (9 by 9 corner blocks, 9 by 5 at the middle of
+// each edge, 5 by 5 on the middle), written here and not read from the sockets.
+static int InFixed(const FloorMap *f, int x, int z)
 {
-    const int wallX = f->w - 9;
-    if (x >= wallX && (z <= 8 || z >= f->h - 9)) return 1;       // the alcoves and the doors in their west wall
+    const int w = f->w, h = f->h, cx = w / 2, cz = h / 2;
+    if ((x <= 8 || x >= w - 9) && (z <= 8 || z >= h - 9)) return 1;                     // the bays
+    if (z <= 4 && x >= cx - 4 && x <= cx + 4) return 1;                                  // north spawn room
+    if (z >= h - 5 && x >= cx - 4 && x <= cx + 4) return 1;                              // south
+    if (x <= 4 && z >= cz - 4 && z <= cz + 4) return 1;                                  // west
+    if (x >= w - 5 && z >= cz - 4 && z <= cz + 4) return 1;                              // east
+    if (x >= cx - 2 && x <= cx + 2 && z >= cz - 2 && z <= cz + 2) return 1;              // the elevator
     return 0;
 }
 
-// Tiles reachable on foot from the arrival in front of the down door, 4-connected.
+// Tiles reachable on foot from the middle of the north spawn room, 4-connected.
 static int g_seen[MAP_MAX * MAP_MAX], g_queue[MAP_MAX * MAP_MAX];
 static int Reach(const FloorMap *f)
 {
     const int W = f->w;
     memset(g_seen, 0, sizeof(int) * (size_t)(f->w * f->h));
-    const int sx = f->w - 7, sz = f->h - 5;
+    const int sx = f->w / 2, sz = 2;                                                     // the middle of the north spawn room
     int head = 0, tail = 0, n = 0;
     g_seen[sz * W + sx] = 1; g_queue[tail++] = sz * W + sx;
     while (head < tail) {
@@ -116,21 +122,21 @@ int main(void)
                 if (f->usedFallback) ++fallbacks;
                 if (!ValidateFloorMap(f, why, sizeof why)) ++badValid;
 
-                // zones: inside the floor, apart, and the strip one of them
+                // zones: inside the floor, apart; an odd grid (so the middle cell holds the middle of the floor)
                 int strips = 0;
                 for (int a = 0; a < f->zoneCount; ++a) {
                     const Zone *A = &f->zones[a];
                     if (A->x0 < 1 || A->z0 < 1 || A->x1 > f->w - 2 || A->z1 > f->h - 2) ++badZones;
-                    if (A->kind == ZONE_STRIP) ++strips;
-                    else if (A->x1 - A->x0 + 1 < 8 || A->z1 - A->z0 + 1 < 8) ++badZones;     // no zone is narrower or lower than 8 inside
+                    if (A->kind != ZONE_NORMAL) ++strips;
+                    else if (A->x1 - A->x0 + 1 < 8 || A->z1 - A->z0 + 1 < 8) ++badZones;
                     for (int b = a + 1; b < f->zoneCount; ++b) { const Zone *B = &f->zones[b]; if (!(A->x1 < B->x0 || B->x1 < A->x0 || A->z1 < B->z0 || B->z1 < A->z0)) ++badZones; }
                 }
-                if (strips != 1 || f->zoneCount < 2) ++badZones;
+                if (strips != 0 || f->zoneCount < 9 || InZone(f, f->w / 2, f->h / 2) < 0 || FgZone_FixedSite(f, InZone(f, f->w / 2, f->h / 2)) == 0) ++badZones;
 
                 // every open tile is in a zone, a portal or the stair shell; every tile of a border between two zones is wall or portal
                 for (int z = 1; z < f->h - 1; ++z)
                     for (int x = 1; x < f->w - 1; ++x)
-                        if (!Solid(f, x, z) && InZone(f, x, z) < 0 && !(f->grid[z][x].flags & CELL_PORTAL) && !InShell(f, x, z)) ++badStray;
+                        if (!Solid(f, x, z) && InZone(f, x, z) < 0 && !(f->grid[z][x].flags & CELL_PORTAL) && !InFixed(f, x, z)) ++badStray;
                 for (int a = 0; a < f->zoneCount; ++a)
                     for (int b = a + 1; b < f->zoneCount; ++b) {
                         const Zone *A = &f->zones[a], *B = &f->zones[b];
@@ -190,65 +196,81 @@ int main(void)
                             if (Built(f, xx, zz)) ++badMargin;
                 }
 
-                // sockets
-                int rooms = 0, consoles = 0, elevators = 0;
+                // the fixed places, from arithmetic
+                int consoles = 0, powers = 0, elevators = 0, spawns = 0, bays = 0, active = 0;
                 for (int i = 0; i < f->socketCount; ++i) {
                     const Socket *s = &f->sockets[i];
-                    if (s->kind == SOCKET_START) {
-                        ++rooms;
-                        const int z = InZone(f, (s->x0 + s->x1) / 2, (s->z0 + s->z1) / 2);
-                        const Zone *q = &f->zones[s->zone];
-                        const int edge = q->x0 == 1 || q->z0 == 1 || q->z1 == f->h - 2;
-                        if (z != s->zone || !edge || q->kind != ZONE_NORMAL || s->x1 - s->x0 != 8 || s->z1 - s->z0 != 8) ++badRoom;
-                        int wallsOnRing = 0, openInside = 0;
-                        for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) {
-                            const int ring = xx == s->x0 || xx == s->x1 || zz == s->z0 || zz == s->z1;
-                            if (ring && Solid(f, xx, zz)) ++wallsOnRing;
-                            if (!ring && !Solid(f, xx, zz) && (f->grid[zz][xx].flags & CELL_RESERVED)) ++openInside;
+                    const int mx = (s->x0 + s->x1) / 2, mz = (s->z0 + s->z1) / 2;
+                    if (s->kind == SOCKET_STAIRS) {
+                        ++bays;
+                        const int east = (s->slot & 1) != 0, south = (s->slot & 2) != 0;
+                        const int x0 = east ? f->w - 9 : 0, z0 = south ? f->h - 9 : 0;
+                        if (s->x0 != x0 || s->z0 != z0 || s->x1 != x0 + 8 || s->z1 != z0 + 8 || s->zone != InZone(f, mx, mz)) ++badRoom;
+                        const int built = (f->stairMask >> s->slot) & 1;
+                        active += built;
+                        int openIn = 0, wallRing = 0;
+                        for (int zz = z0; zz <= z0 + 8; ++zz) for (int xx = x0; xx <= x0 + 8; ++xx) {
+                            const int ring = xx == x0 || xx == x0 + 8 || zz == z0 || zz == z0 + 8;
+                            if (!Solid(f, xx, zz)) { if (ring) ++wallRing; else ++openIn; }
                         }
-                        if (wallsOnRing != 32 - 3 || openInside != 49) ++badRoom;          // a ring of 32 tiles with a door of three, 7 by 7 inside
+                        if (built ? (openIn != 49 || wallRing != 3) : (openIn != 0 || wallRing != 0)) ++badRoom;       // 7 by 7 inside and a door of three tiles, or solid
+                        if (built) {                                                                                   // the door is in the wall that faces the floor, in the middle
+                            const int doorX = east ? x0 : x0 + 8, zc = z0 + 4;
+                            for (int dz = -1; dz <= 1; ++dz) if (Solid(f, doorX, zc + dz)) ++badRoom;
+                            if (Solid(f, east ? x0 - 1 : x0 + 9, zc) || Built(f, east ? x0 - 3 : x0 + 11, zc)) ++badLane;
+                        }
+                    } else if (s->kind == SOCKET_SPAWN) {
+                        ++spawns;
+                        const int cx = f->w / 2, cz = f->h / 2;
+                        int ex0 = 0, ez0 = 0, ex1 = 0, ez1 = 0, edir = 0;
+                        switch (s->slot) {
+                            case 0: ex0 = cx - 4; ex1 = cx + 4; ez0 = 0; ez1 = 4; edir = DIR_SOUTH; break;
+                            case 1: ex0 = f->w - 5; ex1 = f->w - 1; ez0 = cz - 4; ez1 = cz + 4; edir = DIR_WEST; break;
+                            case 2: ex0 = cx - 4; ex1 = cx + 4; ez0 = f->h - 5; ez1 = f->h - 1; edir = DIR_NORTH; break;
+                            default: ex0 = 0; ex1 = 4; ez0 = cz - 4; ez1 = cz + 4; edir = DIR_EAST; break;
+                        }
+                        if (s->x0 != ex0 || s->x1 != ex1 || s->z0 != ez0 || s->z1 != ez1 || s->dir != edir || s->zone != InZone(f, mx, mz)) ++badRoom;
+                        int openIn = 0, wallRing = 0;
+                        for (int zz = ez0; zz <= ez1; ++zz) for (int xx = ex0; xx <= ex1; ++xx) {
+                            const int ring = xx == ex0 || xx == ex1 || zz == ez0 || zz == ez1;
+                            if (!Solid(f, xx, zz)) { if (ring) ++wallRing; else ++openIn; }
+                        }
+                        if (openIn != 7 * 3 || wallRing != 3) ++badRoom;                                               // 7 by 3 inside, a door of three tiles
                         float px, pz, yaw;
-                        if (!Floor_StartPoint(f, s->slot, &px, &pz, &yaw)) { ++badPoint; continue; }
-                        // facing: four tiles ahead of the middle is the door
-                        const int dx = (int)lroundf(sinf(yaw)), dz = (int)lroundf(cosf(yaw));      // the player's forward is (sin yaw, cos yaw), as player_controller.c's look direction
-                        const int mx = (s->x0 + s->x1) / 2, mz = (s->z0 + s->z1) / 2;
-                        if (fabsf(px - (float)mx * TILE_SIZE) > 0.01f || fabsf(pz - (float)mz * TILE_SIZE) > 0.01f) ++badPoint;
-                        if (Solid(f, mx + 4 * dx, mz + 4 * dz) || (dx == 0 && dz == 0)) ++badFacing;
-                        // the lane in front of the door, 5 wide and 3 deep, has nothing built in it
-                        for (int a = 2; a <= 6; ++a)
-                            for (int d = 1; d <= 3; ++d) {
-                                int lx = 0, lz = 0;
-                                switch (s->dir) {
-                                    case DIR_EAST:  lx = s->x1 + d; lz = s->z0 + a; break;
-                                    case DIR_WEST:  lx = s->x0 - d; lz = s->z0 + a; break;
-                                    case DIR_SOUTH: lx = s->x0 + a; lz = s->z1 + d; break;
-                                    default:        lx = s->x0 + a; lz = s->z0 - d; break;
-                                }
-                                if (Built(f, lx, lz)) ++badLane;
+                        if (!Floor_SpawnPoint(f, s->slot, &px, &pz, &yaw) || fabsf(px - (float)mx * TILE_SIZE) > 0.01f || fabsf(pz - (float)mz * TILE_SIZE) > 0.01f) ++badPoint;
+                        const int dx = (int)lroundf(sinf(yaw)), dz = (int)lroundf(cosf(yaw));
+                        if (Solid(f, mx + 3 * dx * (dx != 0 ? 1 : 0) + 3 * dz * 0, mz + 3 * dz) && Solid(f, mx + 4 * dx, mz + 3 * dz)) ++badFacing;   // ahead of the player, through the door
+                        if (dx == 0 && dz == 0) ++badFacing;
+                        for (int a = -2; a <= 2; ++a) for (int d = 1; d <= 3; ++d) {                                   // the lane before the door (5 wide, 3 deep) is clear
+                            int lx = 0, lz = 0;
+                            switch (edir) {
+                                case DIR_SOUTH: lx = mx + a; lz = ez1 + d; break;
+                                case DIR_NORTH: lx = mx + a; lz = ez0 - d; break;
+                                case DIR_EAST:  lx = ex1 + d; lz = mz + a; break;
+                                default:        lx = ex0 - d; lz = mz + a; break;
                             }
-                    } else if (s->kind == SOCKET_CONSOLE) {
-                        ++consoles;
-                        for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) if (Solid(f, xx, zz) || InShell(f, xx, zz)) ++badSock;
-                        for (int zz = s->z0 - 1; zz <= s->z1 + 1; ++zz) for (int xx = s->x0 - 1; xx <= s->x1 + 1; ++xx) if (Built(f, xx, zz)) ++badLane;
-                        {
-                            const FloorShell sh = FloorShell_Make(f->w, f->h);
-                            const int zUp = InZone(f, sh.upApproachX, sh.upApproachZ), zDown = InZone(f, sh.downApproachX, sh.downApproachZ);
-                            if (s->zone == zUp || s->zone == zDown) ++badConsoleZone;                // not in the zone of either stairs
-                            for (int j = 0; j < f->socketCount; ++j) if (f->sockets[j].kind == SOCKET_START && f->sockets[j].zone == s->zone) ++badConsoleZone;   // nor in a start room's zone
+                            if (Built(f, lx, lz)) ++badLane;
                         }
-                        float cx, cz;
-                        if (!Floor_ConsolePoint(f, &cx, &cz) || fabsf(cx - (float)((s->x0 + s->x1) / 2) * TILE_SIZE) > 0.01f) ++badSock;
+                    } else if (s->kind == SOCKET_CONSOLE || s->kind == SOCKET_POWER) {
+                        if (s->kind == SOCKET_CONSOLE) ++consoles; else ++powers;
+                        for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) if (Solid(f, xx, zz) || InFixed(f, xx, zz)) ++badSock;
+                        for (int zz = s->z0 - 1; zz <= s->z1 + 1; ++zz) for (int xx = s->x0 - 1; xx <= s->x1 + 1; ++xx) if (Built(f, xx, zz)) ++badLane;
+                        if (s->kind == SOCKET_CONSOLE) {
+                            float cx, cz;
+                            if (!Floor_ConsolePoint(f, &cx, &cz) || fabsf(cx - (float)mx * TILE_SIZE) > 0.01f) ++badSock;
+                        }
                     } else if (s->kind == SOCKET_ELEVATOR) {
                         ++elevators;
-                        for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx) if (Solid(f, xx, zz)) ++badSock;
-                        if (f->zones[s->zone].kind != ZONE_STRIP) ++badSock;
-                        for (int zz = s->z0 - 1; zz <= s->z1 + 1; ++zz) for (int xx = s->x0 - 1; xx <= s->x1 + 1; ++xx) if (Built(f, xx, zz)) ++badLane;
+                        if (s->x0 != f->w / 2 - 2 || s->x1 != f->w / 2 + 2 || s->z0 != f->h / 2 - 2 || s->z1 != f->h / 2 + 2) ++badSock;                // the exact middle
+                        for (int zz = s->z0 + 1; zz < s->z1; ++zz) for (int xx = s->x0 + 1; xx < s->x1; ++xx) if (Solid(f, xx, zz)) ++badSock;          // the car
+                        int doors = 0;
+                        for (int zz = s->z0; zz <= s->z1; ++zz) for (int xx = s->x0; xx <= s->x1; ++xx)
+                            if ((xx == s->x0 || xx == s->x1 || zz == s->z0 || zz == s->z1) && !Solid(f, xx, zz)) { ++doors; if (!(f->grid[zz][xx].flags & CELL_DOOR)) ++badSock; }
+                        if (doors != 3) ++badSock;
                     }
                 }
-                if (consoles != 1 || elevators != 1) ++badSock;
-                if (floorNo == 1 && rooms != 1) ++badNoStart;
-                if (floorNo != 1 && (rooms != 0 || f->startCount != 0)) ++badNoStart;
-                if (f->startCount != rooms) ++badNoStart;
+                if (bays != 4 || spawns != 4 || active < 2 || active > 4 || f->startCount != 0) ++badNoStart;
+                if (consoles != 1 || (f->floorKind != FLOOR_KIND_BOSS && (elevators != 1 || powers != 1)) || (f->floorKind == FLOOR_KIND_BOSS && (elevators != 0 || powers != 0))) ++badSock;
 
                 // determinism
                 if (k < 100) {
@@ -260,61 +282,39 @@ int main(void)
     }
     Check(floors == 4400, "4,400 floors: floor 1 of 1,000 seeds at each of 45, 64, 81 and 128, and floor 2 of the first 100 of each");
     Check(badValid == 0, "every floor passes ValidateFloorMap, which now checks the skeleton as well");
-    Check(badZones == 0, "the zones lie inside the floor, do not overlap, and there is one east strip zone");
-    Check(badStray == 0, "every open tile is in a zone, a portal or the stair shell");
+    Check(badZones == 0, "the zones lie inside the floor, do not overlap, are 8 or more tiles inside, there are 9 or more of them, and the middle of the floor is in a zone that holds a fixed place");
+    Check(badStray == 0, "every open tile is in a zone, a portal, a stair bay, a spawn room or the elevator");
     Check(badBorder == 0, "a border between two zones is wall everywhere except where a portal is cut");
     Check(badGraph == 0, "the zone graph is connected through the portals");
-    Check(badReach == 0, "every open tile can be reached on foot from the arrival: nothing is cut off");
+    Check(badReach == 0, "every open tile can be reached on foot from the first spawn room: nothing is cut off");
     Check(badPortal == 0, "portals are 3 to 5 tiles wide, open, inside the border they cut, two tiles from its ends where it is long enough");
-    Check(badRoom == 0 && badPoint == 0, "a start room is 9 by 9 with 7 by 7 inside and a door of three tiles, in an edge zone, and Floor_StartPoint is its middle");
-    Check(badFacing == 0, "and the player starts facing its door");
-    Check(badNoStart == 0, "floor 1 has its start room and no other floor has one");
+    Check(badRoom == 0 && badPoint == 0, "the four stair bays are the corner blocks (open 7 by 7 and a door of three tiles where a flight is built, solid where not), the four spawn rooms the middles of the edges (7 by 3 inside, a door of three tiles), and Floor_SpawnPoint is the middle of each");
+    Check(badFacing == 0, "and a player starts facing the door");
+    Check(badNoStart == 0, "every floor has four bays, four spawn rooms, two to four flights, and no start room");
     Check(badBorderRes == 0, "every wall of a border between two zones is reserved, so the layout passes leave it alone");
     Check(badBridge == 0, "no portal is a bridge: close any one and every zone is still reached (no room with one door)");
     Check(badMargin == 0, "nothing is built in a portal or the two tiles in front of it on either side");
-    Check(badLane == 0, "nothing is built in front of a start room's door (5 by 3) or within a tile of the console or the elevator");
-    Check(badConsoleZone == 0, "the console is in neither stairs' zone and not in a start room's zone");
-    Check(badSock == 0, "every floor has one console and one elevator socket, on open ground, the console outside the alcoves");
+    Check(badLane == 0, "nothing is built in front of a bay's or a spawn room's door (5 by 3) or within a tile of the console or the generator");
+    Check(badSock == 0, "every floor has one console, one generator and one elevator (a boss floor: a console only), on open ground outside the fixed places, and the elevator is the exact middle with a car and a door of three tiles flagged CELL_DOOR");
     Check(badDet == 0, "the same seed and size give the same floor, skeleton included (the first 100 seeds)");
     printf("      (%ld of %ld floors fell back to the plain layout)\n", fallbacks, floors);
     Check(fallbacks * 100 <= floors, "at most 1 floor in 100 needs the fallback layout");
 
-    printf("\nTwo to four teams\n");
-    static const struct { int teams, size; } TEAMS[] = { { 2, 64 }, { 2, 81 }, { 3, 81 }, { 3, 100 }, { 4, 100 }, { 4, 128 } };
-    long tFloors = 0, tFallback = 0, badCount = 0, badZoneShare = 0, badFair = 0, badTeamValid = 0;
-    long fairBad[6] = { 0 };
-    for (int ti = 0; ti < 6; ++ti)
-        for (int k = 0; k < 300; ++k) {
-            const GenParams gp = { TEAMS[ti].size, TEAMS[ti].size, TEAMS[ti].teams };
-            char why[100];
-            GenerateFloorMapEx(&g_f, 1, 0x3000u + (uint32_t)k * 6029u, &gp);
-            const FloorMap *f = &g_f;
-            ++tFloors;
-            if (!ValidateFloorMap(f, why, sizeof why)) ++badTeamValid;
-            if (f->usedFallback) { ++tFallback; continue; }                        // the fallback takes any starts: fairness is not promised there
-            if (f->startCount != TEAMS[ti].teams) { ++badCount; continue; }
-            int zones[4], zc = 0, consoleZone = -1;
-            for (int i = 0; i < f->socketCount; ++i) {
-                if (f->sockets[i].kind == SOCKET_START) zones[zc++] = f->sockets[i].zone;
-                if (f->sockets[i].kind == SOCKET_CONSOLE) consoleZone = f->sockets[i].zone;
+    printf("\nThe number of teams changes nothing\n");
+    {
+        long same = 0, total = 0;
+        for (int si = 1; si < 4; ++si)
+            for (int k = 0; k < 40; ++k) {
+                const int n = SIZES[si];
+                const uint32_t seed = 0x3000u + (uint32_t)k * 6029u;
+                GenParams one = { n, n, 1 }, four = { n, n, 4 };
+                GenerateFloorMapEx(&g_f, 1 + k % 9, seed, &one);
+                GenerateFloorMapEx(&g_g, 1 + k % 9, seed, &four);
+                ++total;
+                same += FgFloorHash(&g_f) == FgFloorHash(&g_g);
             }
-            for (int a = 0; a < zc; ++a) for (int b = a + 1; b < zc; ++b) if (zones[a] == zones[b]) ++badZoneShare;
-            const int up = InZone(f, f->w - 10, 4);
-            ZoneDistances(f);
-            for (int metric = 0; metric < 2; ++metric) {
-                const int target = metric == 0 ? consoleZone : up;
-                int lo = 1 << 30, hi = 0;
-                for (int a = 0; a < zc; ++a) { const int d = g_dist[zones[a]][target]; if (d < lo) lo = d; if (d > hi) hi = d; }
-                if (target < 0 || hi * 100 > lo * 125) { ++badFair; ++fairBad[ti]; break; }
-            }
-        }
-    Check(tFloors == 1800, "1,800 floors: 300 seeds for each of 2 teams at 64 and 81, 3 teams at 81 and 100, 4 teams at 100 and 128");
-    Check(badTeamValid == 0, "every one passes ValidateFloorMap");
-    printf("      (%ld of %ld fell back)\n", tFallback, tFloors);
-    Check(tFallback * 50 <= tFloors, "at most 1 floor in 50 needs the fallback layout with several teams");
-    Check(badCount == 0, "every other floor has one start room for each team");
-    Check(badZoneShare == 0, "in different zones");
-    Check(badFair == 0, "and the farthest start is within 125 percent of the nearest to the console and to the up stairs, by distances recomputed along the portals");
+        Check(same == total, "a floor is the same for one team and for four (the four spawn rooms are always all there)");
+    }
 
     if (g_failures) { printf("\nFAILED (%d failure%s)\n", g_failures, g_failures == 1 ? "" : "s"); return 1; }
     printf("\nALL PASSED (0 failures)\n");

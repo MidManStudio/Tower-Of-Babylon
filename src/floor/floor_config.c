@@ -42,6 +42,7 @@ bool FloorConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
     char scratch[160] = { 0 };
     Reader r = { doc, err && errCap > 0 ? err : scratch, err && errCap > 0 ? errCap : (int)sizeof scratch, true };
     FloorRunConfig c;
+    FloorRun_DefaultConfig(&c);                                 // round R5 numbers that are not in the document yet keep their defaults
     c.holdSecs        = F(&r, "console_hold_secs", 1.0f, 60.0f);
     c.drainPerSec     = F(&r, "console_drain_per_sec", 0.0f, 10.0f);
     c.reach           = F(&r, "console_reach", 0.5f, 10.0f);

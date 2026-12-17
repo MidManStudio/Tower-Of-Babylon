@@ -118,7 +118,7 @@ bool Dungeon_Raycast(const FloorMap *f, Vector3 o, Vector3 d, float maxDist, Dun
 
     {   // the flight of stairs in the up alcove is solid too
         float ts; Vector3 ns;
-        if (Stair_Raycast(o, d, bestT, &ts, &ns)) { bestT = ts; bestN = ns; found = true; }
+        if (Stair_Raycast(f, o, d, bestT, &ts, &ns)) { bestT = ts; bestN = ns; found = true; }
     }
 
     if (!found) { if (hit) hit->hit = false; return false; }
@@ -195,7 +195,7 @@ bool Dungeon_PushOutSphere(const FloorMap *f, Vector3 *c, float r)
     // A sphere in a corner can touch two boxes, so repeat until it settles.
     for (int pass = 0; pass < 4; ++pass) {
         bool m = PushOutPass(f, c, r);
-        if (Stair_PushOutSphere(c, r)) m = true;
+        if (Stair_PushOutSphere(f, c, r)) m = true;
         if (c->y < r) { c->y = r; m = true; }
         const float ceilY = Floor_CeilY(f, c->x, c->z, c->y);        // FLOOR_NO_CEILING (huge) over the alcoves, so nothing is clamped there
         if (c->y > ceilY - r) { c->y = ceilY - r; m = true; }
@@ -236,6 +236,6 @@ float Dungeon_SurfaceDistance(const FloorMap *f, Vector3 p)
             if (d < best) best = d;
         }
     }
-    const float sd = Stair_SurfaceDistance(p);
+    const float sd = Stair_SurfaceDistance(f, p);
     return sd < best ? sd : best;
 }

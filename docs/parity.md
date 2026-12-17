@@ -33,3 +33,12 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 - `tests/android_script_check.sh` passes again (`build/android/link.log` keeps every failed attempt; the stage list names gindema).
 - Nothing of the HUD drawing (tags, MODE button, quick-use buttons) is under a headless test: it is raylib; every one of those slices is "compile-checked and tested at the logic, unseen on a phone". The first thing to do after applying any of them is to look.
+
+## Round R5: what moved toward one path
+
+The stairs are instance code (they take the `FloorMap`), so a client, a server and the single player share them, and `play_ui.c` draws the four flights with no
+code of its own. `FloorRun` (pure rules, no raylib) now holds the portals, the generator and the elevator, so a server can host the same rules; `floor_elevator.h`
+is header only and works on any `FloorMap`. What is still two paths: `FloorGame` (the single player's adapter, with process-global state) is the only caller of
+`FloorRun`; `NetServer` does not run the clock, the portals, the generator or the elevator, and does not replicate them; its creature world (`gvex_world.c`) still
+walks with `EnemyWalk_Blocked` (the stairs closed) and measures by plan distance (a ghoul under a deck can reach a player on it). Next: give `NetServer` a `FloorRun` and
+send its phase, the generator's progress and the elevator's state in the snapshot; start players in `Floor_SpawnRoomFor(map, team, teams)` (today room 0).

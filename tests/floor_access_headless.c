@@ -34,11 +34,17 @@ static FloorMap g_floor;
 
 // ---- the oracle: the old direct reads, written out here -------------------------------------------------------------------------
 static int OracleSolid(const FloorMap *f, int x, int z) { return x < 0 || x >= f->w || z < 0 || z >= f->h || f->grid[z][x].type == TILE_WALL; }
-// No ceiling over the two stair alcoves (the east 9 columns, the north 9 rows and the south 9 rows) or outside the floor.
+// No ceiling over the open inside of a stair bay that holds a flight (7 by 7 inside its 9 by 9 block), or outside the floor. Written from the
+// corner arithmetic of the design, not from Floor_BayInterior.
 static int OracleCeiling(const FloorMap *f, int x, int z)
 {
     if (x < 0 || x >= f->w || z < 0 || z >= f->h) return 0;
-    return !(x >= f->w - 9 && (z <= 8 || z >= f->h - 9));
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!((f->stairMask >> c) & 1)) continue;
+        const int x0 = (c & 1) ? f->w - 9 : 0, z0 = (c & 2) ? f->h - 9 : 0;
+        if (x > x0 && x < x0 + 8 && z > z0 && z < z0 + 8) return 0;
+    }
+    return 1;
 }
 
 // ---- the migration guard -------------------------------------------------------------------------------------------------------
@@ -85,15 +91,30 @@ static int ScanFile(const char *path)
 
 int main(void)
 {
-    printf("The shell of the 45 by 45 floor is the old constants\n");
+    printf("The four stair bays (round R5)\n");
     {
-        const FloorShell s = FloorShell_Make(MAP_WIDTH, MAP_HEIGHT);
-        Check(s.hallX0 == HALL_X0 && s.hallX1 == HALL_X1 && s.hallZ0 == HALL_Z0 && s.hallZ1 == HALL_Z1, "the hall");
-        Check(s.wallX == STAIR_WALL_X && s.upAlcoveZ0 == UP_ALCOVE_Z0 && s.upAlcoveZ1 == UP_ALCOVE_Z1 && s.downAlcoveZ0 == DOWN_ALCOVE_Z0 && s.downAlcoveZ1 == DOWN_ALCOVE_Z1, "the alcoves");
-        Check(s.upDoorZ0 == UP_DOOR_Z0 && s.upDoorZ1 == UP_DOOR_Z1 && s.downDoorZ0 == DOWN_DOOR_Z0 && s.downDoorZ1 == DOWN_DOOR_Z1, "the doors");
-        Check(s.upPadX == UP_PAD_X && s.upPadZ == UP_PAD_Z && s.downPadX == DOWN_PAD_X && s.downPadZ == DOWN_PAD_Z, "the pads");
-        Check(s.arriveBelowX == ARRIVE_BELOW_X && s.arriveBelowZ == ARRIVE_BELOW_Z && s.arriveAboveX == ARRIVE_ABOVE_X && s.arriveAboveZ == ARRIVE_ABOVE_Z, "the arrival points");
-        Check(s.upApproachX == UP_APPROACH_X && s.upApproachZ == UP_APPROACH_Z && s.downApproachX == DOWN_APPROACH_X && s.downApproachZ == DOWN_APPROACH_Z, "the approach points");
+        int ok = 1;
+        for (int sz = 0; sz < 3; ++sz) {
+            const int w = sz == 0 ? 45 : (sz == 1 ? 64 : 128), h = w;
+            int x0, z0, x1, z1, ax, az;
+            Bay_Block(w, h, CORNER_NW, &x0, &z0, &x1, &z1); ok &= x0 == 0 && z0 == 0 && x1 == 8 && z1 == 8;
+            Bay_Block(w, h, CORNER_NE, &x0, &z0, &x1, &z1); ok &= x0 == w - 9 && z0 == 0 && x1 == w - 1 && z1 == 8;
+            Bay_Block(w, h, CORNER_SW, &x0, &z0, &x1, &z1); ok &= x0 == 0 && z0 == h - 9 && x1 == 8 && z1 == h - 1;
+            Bay_Block(w, h, CORNER_SE, &x0, &z0, &x1, &z1); ok &= x0 == w - 9 && z0 == h - 9 && x1 == w - 1 && z1 == h - 1;
+            Bay_Approach(w, h, CORNER_NW, &ax, &az); ok &= ax == 9 && az == 4;
+            Bay_Approach(w, h, CORNER_NE, &ax, &az); ok &= ax == w - 10 && az == 4;
+            Bay_Approach(w, h, CORNER_SW, &ax, &az); ok &= ax == 9 && az == h - 5;
+            Bay_Approach(w, h, CORNER_SE, &ax, &az); ok &= ax == w - 10 && az == h - 5;
+            for (int c = 0; c < CORNERS; ++c)                          // the base frame (the north east corner of a 45 floor) goes to the corner and back
+                for (int t = 0; t < 90; t += 7) {
+                    const float xb = (float)t, zb = (float)t * 0.5f;
+                    ok &= fabsf(Bay_LocalX(w, c, Bay_WorldX(w, c, xb)) - xb) < 0.001f && fabsf(Bay_LocalZ(h, c, Bay_WorldZ(h, c, zb)) - zb) < 0.001f;
+                }
+            // The base frame's own tiles: tile 44 of the base (the east border) is the last tile of the east corners and the first of the west ones, in metres too.
+            ok &= Bay_TileX(w, CORNER_NE, 44) == w - 1 && Bay_TileX(w, CORNER_NW, 44) == 0 && Bay_TileZ(h, CORNER_SE, 0) == h - 1 && Bay_TileZ(h, CORNER_NE, 8) == 8;
+            ok &= fabsf(Bay_WorldX(w, CORNER_NW, 88.0f)) < 0.001f && fabsf(Bay_WorldX(w, CORNER_NE, 88.0f) - (float)(w - 1) * TILE_SIZE) < 0.001f;
+        }
+        Check(ok, "the bay blocks, their approach tiles and the mirror of the base frame are what the design says, on floors of 45, 64 and 128");
     }
 
     printf("World to tile\n");
@@ -126,20 +147,34 @@ int main(void)
             if (!ValidateFloorMap(f, why, sizeof why)) { ++badValid; printf("      %dx%d floor %d: %s\n", w, h, k, why); }
             if (!Floor_InBounds(f, 0, 0) || !Floor_InBounds(f, w - 1, h - 1) || Floor_InBounds(f, -1, 0) || Floor_InBounds(f, 0, -1) || Floor_InBounds(f, w, 0) || Floor_InBounds(f, 0, h)) ++badBounds;
 
-            // The shell of this size, from the numbers in the design: east strip 9 in from the east edge, alcoves 9 rows at both ends.
-            const FloorShell s = Floor_Shell(f);
-            if (s.wallX != w - 9 || s.upAlcoveZ0 != 0 || s.upAlcoveZ1 != 8 || s.downAlcoveZ0 != h - 9 || s.downAlcoveZ1 != h - 1 ||
-                s.upDoorZ0 != 3 || s.upDoorZ1 != 5 || s.downDoorZ0 != h - 6 || s.downDoorZ1 != h - 4 || s.upPadX != w - 5 || s.downPadZ != h - 5 ||
-                s.arriveBelowX != w - 7 || s.arriveBelowZ != h - 5 || s.arriveAboveX != w - 7 || s.arriveAboveZ != 4 || s.hallX1 != w - 2 || s.hallZ1 != h - 2) ++badShell;
-            // And the generator built that shell: the pads, doors and alcove wall.
-            if (f->grid[s.upPadZ][s.upPadX].type != TILE_STAIRS_UP || f->grid[s.downPadZ][s.downPadX].type != TILE_STAIRS_DOWN) ++badPads;
-            for (int z = s.upDoorZ0; z <= s.upDoorZ1; ++z) if (f->grid[z][s.wallX].type == TILE_WALL) ++badPads;
-            for (int z = s.downDoorZ0; z <= s.downDoorZ1; ++z) if (f->grid[z][s.wallX].type == TILE_WALL) ++badPads;
-            if (f->grid[s.upAlcoveZ1][s.wallX + 1].type != TILE_WALL || f->grid[s.downAlcoveZ0][s.wallX + 1].type != TILE_WALL) ++badPads;
-            // The arrival point: in front of the down door, except on floor 1, which starts in its first start room.
-            float sx = Tile_ToWorld(s.arriveBelowX), sz = Tile_ToWorld(s.arriveBelowZ), roomYaw;
-            if (f->floorNumber == 1 && f->startCount > 0 && !Floor_StartPoint(f, 0, &sx, &sz, &roomYaw)) ++badPads;
-            if (fabsf(f->startX - sx) > 0.001f || fabsf(f->startZ - sz) > 0.001f) ++badPads;
+            // The bays: 2 to 4 hold a flight (open inside, a door of three tiles); the others are solid all through. Four spawn rooms stand at the middle of
+            // the edges; the elevator is on the middle (not on a boss floor) and the spawn point is the first spawn room's middle.
+            int active = 0;
+            for (int c = 0; c < CORNERS; ++c) {
+                int x0, z0, x1, z1;
+                Bay_Block(w, h, c, &x0, &z0, &x1, &z1);
+                if (Floor_StairActive(f, c)) {
+                    ++active;
+                    int ax, az;
+                    Bay_Approach(w, h, c, &ax, &az);
+                    if (Floor_Solid(f, 0, ax, az) || Floor_Solid(f, 0, (x0 + x1) / 2, (z0 + z1) / 2)) ++badPads;
+                    const int doorX = Bay_East(c) ? x0 : x1;
+                    for (int z = (z0 + z1) / 2 - 1; z <= (z0 + z1) / 2 + 1; ++z) if (Floor_Solid(f, 0, doorX, z)) ++badPads;
+                    if (Floor_BayInterior(f, (x0 + x1) / 2, (z0 + z1) / 2) != c || Floor_HasCeiling(f, (x0 + x1) / 2, (z0 + z1) / 2)) ++badPads;
+                } else {
+                    for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) if (!Floor_Solid(f, 0, x, z)) ++badPads;
+                    if (!Floor_HasCeiling(f, (x0 + x1) / 2, (z0 + z1) / 2)) ++badPads;
+                }
+            }
+            if (active < 2 || active > 4 || active != Floor_StairCount(f)) ++badShell;
+            for (int r = 0; r < SPAWN_ROOMS; ++r) {
+                float rx, rz, ry;
+                if (!Floor_SpawnPoint(f, r, &rx, &rz, &ry)) { ++badShell; continue; }
+                const int tx = Floor_TileOfWorld(rx), tz = Floor_TileOfWorld(rz);
+                if (Floor_Solid(f, 0, tx, tz)) ++badShell;
+                if (r == 0 && (fabsf(f->startX - rx) > 0.001f || fabsf(f->startZ - rz) > 0.001f)) ++badPads;           // the old field is spawn room 0
+            }
+            if (Floor_SpawnRoomFor(f, 0, 1) != ((f->floorNumber - 1) & 3) || Floor_SpawnRoomFor(f, 1, 2) != ((Floor_SpawnRoomFor(f, 0, 2) + 2) & 3)) ++badShell;
 
             for (int z = -3; z < h + 3; ++z)
                 for (int x = -3; x < w + 3; ++x) {
@@ -186,10 +221,10 @@ int main(void)
         }
     Check(floors == 40 && tiles > 0 && walls > 0 && walls < tiles, "the sweep covers 40 floors of five sizes and the ring around them, walls and open ground");
     Check(badSize == 0, "every floor has the size it was asked for, and Floor_Width and Floor_Depth say so");
-    Check(badValid == 0, "every floor passes ValidateFloorMap (shell intact, stairs reachable, nothing walled in)");
+    Check(badValid == 0, "every floor passes ValidateFloorMap (border intact, bays, spawn rooms and the elevator built, everything reachable, nothing walled in)");
     Check(badBounds == 0, "the first and last tile are in the floor and one step outside on any side is not");
-    Check(badShell == 0, "the shell of every size is the east strip 9 in from the edge and the alcoves at both ends");
-    Check(badPads == 0, "and the generator built it: pads, doors, the alcove wall, the arrival point");
+    Check(badShell == 0, "every floor has 2 to 4 flights, four spawn rooms on open ground, and the rotation of the teams: one team by one room a floor, two teams face each other");
+    Check(badPads == 0, "and the generator built the bays: open inside with a door of three tiles and no ceiling where a flight is, solid where it is not, spawn point 0 is the first spawn room");
     Check(bad == 0, "Floor_Solid is the old answer on every tile, and a tile outside the floor is solid");
     Check(badOld == 0, "and Tile_IsSolid (kept for the generator and the tests) agrees with it");
     Check(badClass == 0, "the wall class is open, low, mid or full as the cover byte says, full outside the floor, and light passes everything but a full wall");
@@ -198,7 +233,7 @@ int main(void)
     Check(badType == 0, "Floor_Type is the tile's type (a wall outside the floor)");
     Check(badVariant == 0, "Floor_Variant is the wall style (the shell outside the floor)");
     Check(badFlags == 0 && badReserved == 0, "Floor_Flags and Floor_Reserved are the cell flags (none outside the floor)");
-    Check(badCeil == 0, "Floor_HasCeiling is the ceiling rule: none over the two stair alcoves of this size, none outside the floor");
+    Check(badCeil == 0, "Floor_HasCeiling is the ceiling rule: none over the inside of a bay that holds a flight, none outside the floor");
     Check(badCeilY == 0, "Floor_CeilY is the next ceiling above the height (a deck in the stacked zone) or FLOOR_NO_CEILING, anywhere in the tile");
     Check(badLevel == 0, "an upper level is open only over the open deck of the stacked zone");
 
@@ -224,7 +259,7 @@ int main(void)
         Check(ScanLine("    if (c->type == TILE_WALL) continue;", &found), "the detector catches TILE_WALL");
         Check(ScanLine("    const MapCell *c = map->grid + 3;", &found), "the detector catches an arrow to the grid");
         Check(ScanLine("    for (int x = 0; x < MAP_WIDTH; ++x) {", &found), "the detector catches MAP_WIDTH");
-        Check(ScanLine("    if (x >= STAIR_WALL_X && z <= UP_ALCOVE_Z1) continue;", &found), "the detector catches the 45 by 45 shell constants");
+        Check(ScanLine("    if (x >= STAIR_WALL_X && z <= UP_ALCOVE_Z1) continue;", &found), "the detector catches the old 45 by 45 shell constants");
         Check(ScanLine("    if (!Tile_InBounds(ax, az)) continue;", &found), "the detector catches Tile_InBounds");
         Check(!ScanLine("    return Floor_Solid(f, 0, x, z);   // used to be Tile_IsSolid(f, x, z) and WALL_HEIGHT and MAP_WIDTH", &found), "the detector leaves a comment alone");
         Check(!ScanLine("    const float top = Floor_WallTopY(f, 0, x, z);", &found), "the detector leaves the accessors alone");

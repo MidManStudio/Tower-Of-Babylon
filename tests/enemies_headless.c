@@ -29,6 +29,12 @@ void DrawCylinderEx(Vector3 a, Vector3 b, float r0, float r1, int sides, Color c
 void DrawSphereEx(Vector3 p, float r, int rings, int slices, Color c) { (void)p; (void)r; (void)rings; (void)slices; (void)c; }
 
 static FloorMap g_floor;
+
+// A floor (the floor number from 2 up, so the seed gives a different layout) whose north east stair bay holds a flight: the one the climbing tests use.
+static void GenerateWithNEFlight(FloorMap *f, uint32_t seed)
+{
+    for (int n = 2; n < 400; ++n) { GenerateFloorMap(f, n, seed); if (Floor_StairActive(f, CORNER_NE)) return; }
+}
 static int g_failures = 0;
 static void Check(int ok, const char *what)
 {
@@ -73,8 +79,7 @@ int main(void)
             for (int i = 0; i < found; ++i) {
                 const int tx = (int)floorf(pos[i].x / TILE_SIZE + 0.5f), tz = (int)floorf(pos[i].z / TILE_SIZE + 0.5f);
                 if (Tile_IsSolid(&g_floor, tx, tz)) open = 0;
-                if (hypotf((float)(tx - ARRIVE_BELOW_X), (float)(tz - ARRIVE_BELOW_Z)) < 16.0f) safe = 0;
-                if (hypotf((float)(tx - ARRIVE_ABOVE_X), (float)(tz - ARRIVE_ABOVE_Z)) < 16.0f) safe = 0;
+                if (Floor_NearArrival(&g_floor, tx, tz, 8)) safe = 0;          // no spawn within 8 tiles of a spawn room or the foot of a staircase
             }
             safeOk += safe; wallOk += open;
 
@@ -360,7 +365,7 @@ int main(void)
         int reachedTop = 0, reachedBottom = 0, trials = 0;
         float worstStep = 0.0f, nearestToSolid = 1e9f, slowest = 0.0f;
         for (uint32_t seed = 1; seed <= 4; ++seed) {
-            GenerateFloorMap(&g_floor, 2, seed * 4099u);
+            GenerateWithNEFlight(&g_floor, seed * 4099u);
             InitEnemiesSystem();
             const int slot = Enemies_SpawnAt((Vector3){ 62.0f, 0.0f, 8.0f }, 1, true);
             const Enemy *e = Enemies_At(slot);
@@ -373,7 +378,7 @@ int main(void)
                 t += dt;
                 const float dy = fabsf(e->position.y - prevY); prevY = e->position.y;
                 if (dy > worstStep) worstStep = dy;
-                const float sd = Stair_SurfaceDistance((Vector3){ e->position.x, e->position.y + 1.0f, e->position.z });
+                const float sd = Stair_SurfaceDistance(&g_floor, (Vector3){ e->position.x, e->position.y + 1.0f, e->position.z });
                 if (sd < nearestToSolid) nearestToSolid = sd;
                 if (e->position.y > 7.9f && hypotf(e->position.x - top.x, e->position.z - top.z) < 2.2f) { ++reachedTop; if (t > slowest) slowest = t; break; }
             }
@@ -396,7 +401,7 @@ int main(void)
 
         // A railing stops it like a wall: a monster beside the flight, the player up on it. It must never be inside the railing,
         // and it must still get there, by going round to the foot of the flight.
-        GenerateFloorMap(&g_floor, 2, 4099u);
+        GenerateWithNEFlight(&g_floor, 4099u);
         InitEnemiesSystem();
         const int s2 = Enemies_SpawnAt((Vector3){ 80.0f, 0.0f, 3.0f }, 1, true);       // north of run A, inside the alcove
         Enemies_SetPlayerNoise(200.0f);
@@ -404,7 +409,7 @@ int main(void)
         int inRail = 0, climbedRound = 0;
         for (int i = 0; i < 60 * 30; ++i) {
             UpdateEnemiesSystem(dt, (Vector3){ 80.0f, 2.0f, 8.0f }, &g_floor);
-            if (Staircase_Blocked(e2->position.x, e2->position.z, ENEMY_STAIR_CLEARANCE, e2->position.y, e2->height)) ++inRail;
+            if (Staircase_Blocked(&g_floor, e2->position.x, e2->position.z, ENEMY_STAIR_CLEARANCE, e2->position.y, e2->height)) ++inRail;
             if (e2->position.y > 1.0f) { climbedRound = 1; break; }
         }
         Check(inRail == 0, "a monster beside the flight never walks into the railing on the way to the player on it");
@@ -440,7 +445,7 @@ int main(void)
     {
         int found = 0;
         for (int n = 2; n < 3000 && !found; ++n) {
-            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 100, 100);       // round R5: a stacked zone needs a zone with no bay, spawn room or elevator, so only the floors of 100 tiles and up have one
             if (g_floor.stack.levels == 2 && g_floor.stack.connectorCount == 1) found = n;
         }
         Check(found != 0, "(a floor with two levels and one stair was found)");

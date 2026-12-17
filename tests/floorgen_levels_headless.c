@@ -108,19 +108,22 @@ static void RecipeChecks(void)
 static void GeneratorChecks(void)
 {
     printf("The generator\n");
-    int sizes[3] = { 45, 64, 128 }, counts[3] = { 500, 300, 100 };
+    // Round R5: a stacked zone needs a zone with no stair bay, spawn room or elevator, which a floor of 45 or 64 tiles (3 by 3 zones) does not have: the
+    // statistics are taken on the floors of 100 and 128 tiles, and the floors of 64 tiles are only validated (none has a stack).
+    int sizes[3] = { 64, 100, 128 }, counts[3] = { 100, 400, 200 };
     int total = 0, stacked = 0, lv[LEVELS_MAX + 1] = { 0 }, invalid = 0, askedNot = 0, asked = 0, onOne = 0, onBoss = 0, hashBad = 0;
     int pillarBad = 0, stairBad = 0, holeBad = 0, coverBad = 0, withSocket = 0, noFirst = 0, strayStair = 0, atrium = 0;
     for (int s = 0; s < 3; ++s)
         for (int n = 1; n <= counts[s]; ++n) {
             GenerateFloorMapSized(&g_f, n, TOWER, sizes[s], sizes[s]);
-            ++total;
+            const bool big = sizes[s] >= 100;
+            if (big) ++total;
             char why[160] = "";
             if (!ValidateFloorMap(&g_f, why, sizeof why)) { ++invalid; printf("      invalid: floor %d size %d: %s\n", n, sizes[s], why); }
             FgRecipe rec;
             GenerateRecipeFor(n, TOWER, &rec);
             const Stack *st = &g_f.stack;
-            if (rec.stackLevels) { ++asked; if (!st->levels) ++askedNot; }
+            if (rec.stackLevels && big) { ++asked; if (!st->levels) ++askedNot; }
             if (st->levels && (!rec.stackLevels || st->levels > rec.stackLevels)) ++noFirst;     // built when the recipe did not ask, or more than it asked
             if (!st->levels) {
                 for (int z = 0; z < g_f.h; ++z) for (int x = 0; x < g_f.w; ++x) if (g_f.grid[z][x].flags & CELL_STAIR) ++strayStair;
@@ -174,14 +177,14 @@ static void GeneratorChecks(void)
             }
         }
     printf("    %d floors, %d with a stacked zone (2 levels: %d, 3: %d, 4: %d)\n", total, stacked, lv[2], lv[3], lv[4]);
-    Check(invalid == 0, "every floor, stacked or not, of 45, 64 and 128 tiles passes ValidateFloorMap");
+    Check(invalid == 0, "every floor, stacked or not, of 64, 100 and 128 tiles passes ValidateFloorMap");
     Check(stacked * 100 >= total * 9 && stacked * 100 <= total * 22, "between 9 and 22 floors in 100 have one (the recipe says one in six, from floor 2)");
     Check(lv[2] > lv[3] && lv[3] >= 1, "two levels are the common case and three levels do happen");
     printf("    the recipe asked for a stack %d times and %d got none (no zone free of rooms and big enough)\n", asked, askedNot);
     Check(asked > 0 && askedNot * 100 <= asked * 15, "a floor the recipe asks a stack for gets one (at least 85 in 100: on a small floor every roomy zone may hold a room or be too small)");
     Check(noFirst == 0 && strayStair == 0, "and a floor it did not ask for has none, no more levels than asked, and no stair tile");
     Check(onOne == 0 && onBoss == 0, "never on floor 1 and never on a boss floor");
-    Check(withSocket == 0, "never in a zone that holds a start room, the console, a mission site, a special room or the safe zone");
+    Check(withSocket == 0, "never in a zone that holds a start room, a spawn room, a stair bay, the elevator, the generator, the console, a mission site, a special room or the safe zone");
     Check(atrium == stacked, "the stacked zone is the atrium fill, and it is the only one");
     Check(pillarBad == 0, "every deck pillar stands on a pillar of the ground, and every lattice pillar of the ground has one on every deck");
     Check(coverBad == 0, "cover on a deck keeps 3 tiles from the zone's border");
@@ -200,8 +203,8 @@ static int Breaks(void)    // a broken copy of the floor under test in g_t: is i
 static void ValidationChecks(void)
 {
     printf("\nThe validation notices\n");
-    int n = FindStack(45, 3, 0, 2);
-    if (!n) n = FindStack(64, 3, 0, 2);
+    int n = FindStack(100, 3, 0, 2);
+    if (!n) n = FindStack(128, 3, 0, 2);
     Check(n != 0, "(a floor with three levels was found to break)");
     if (!n) return;
     GenerateFloorMapSized(&g_f, n, TOWER, g_f.w, g_f.h);
@@ -262,10 +265,10 @@ static void ValidationChecks(void)
 static void PlayerChecks(void)
 {
     printf("\nWalking a stacked floor\n");
-    const int n = FindStack(45, 2, 1, 2);
+    const int n = FindStack(100, 2, 1, 2);
     Check(n != 0, "(a floor with two levels and one connector was found)");
     if (!n) return;
-    GenerateFloorMapSized(&g_f, n, TOWER, 45, 45);
+    GenerateFloorMapSized(&g_f, n, TOWER, 100, 100);
     const FloorMap *f = &g_f;
     const Stack *s = &f->stack;
     const Connector *c = &s->conn[0];
@@ -436,18 +439,23 @@ static void PlayerChecks(void)
 static void WorldChecks(void)
 {
     printf("\nRays, sight lines and creatures\n");
-    const int n = FindStack(45, 2, 1, 2);
+    const int n = FindStack(100, 2, 1, 2);
     if (!n) { Check(0, "(a floor was found)"); return; }
-    GenerateFloorMapSized(&g_f, n, TOWER, 45, 45);
+    GenerateFloorMapSized(&g_f, n, TOWER, 100, 100);
     const FloorMap *f = &g_f;
     const Stack *s = &f->stack;
     const Connector *c = &s->conn[0];
 
-    // an open deck tile away from the hole, and the hole's middle
+    // an open deck tile away from the hole, in a row whose west border is wall (not a portal), and the hole's middle
     int ox = 0, oz = 0, found = 0;
-    for (int z = s->z0 + 3; z <= s->z1 - 3 && !found; ++z)
-        for (int x = s->x0 + 3; x <= s->x1 - 3 && !found; ++x)
-            if (FgStack_CellAt(s, 1, x, z) == DECK_OPEN && FgStack_CellAt(s, 1, x + 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x - 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x, z + 1) == DECK_OPEN && FgStack_CellAt(s, 1, x, z - 1) == DECK_OPEN) { ox = x; oz = z; found = 1; }
+    for (int z = s->z0 + 3; z <= s->z1 - 3 && !found; ++z) {
+        int clearWest = Floor_Solid(f, 0, s->x0 - 1, z);                       // from the zone's west wall to here, nothing on the deck in the way of the ray
+        for (int x = s->x0; x <= s->x1 && clearWest; ++x) if (FgStack_CellAt(s, 1, x, z) != DECK_OPEN) { clearWest = x <= s->x0 + 2; }
+        for (int x = s->x0 + 3; x <= s->x1 - 3 && !found; ++x) {
+            for (int xx = s->x0; xx <= x; ++xx) if (FgStack_CellAt(s, 1, xx, z) != DECK_OPEN) { clearWest = 0; break; }
+            if (clearWest && Floor_Solid(f, 0, s->x0 - 1, z) && FgStack_CellAt(s, 1, x, z) == DECK_OPEN && FgStack_CellAt(s, 1, x + 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x - 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x, z + 1) == DECK_OPEN && FgStack_CellAt(s, 1, x, z - 1) == DECK_OPEN) { ox = x; oz = z; found = 1; }
+        }
+    }
     Check(found, "(an open deck tile was found)");
     const int dropX = c->dir == DIR_EAST || c->dir == DIR_WEST ? c->x0 + 2 : c->x0 + (c->side ? 0 : STAIR_WIDE_TILES);
     const int dropZ = c->dir == DIR_EAST || c->dir == DIR_WEST ? c->z0 + (c->side ? 0 : STAIR_WIDE_TILES) : c->z0 + 2;

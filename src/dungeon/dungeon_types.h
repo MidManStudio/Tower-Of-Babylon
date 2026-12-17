@@ -41,7 +41,7 @@
 // The hall is everything inside the border ring. Two stair alcoves sit in the
 // east corners. The generator is never allowed to change them. The numbers below
 // are those of the 45 by 45 floor; a floor of w by h tiles has the same shell
-// anchored to its east and south edges, which FloorShell_Make gives (below).
+// anchored to its east and south edges, which the Bay_* helpers below give.
 //   up alcove   : x 36..43, z 0..8   (door in the west wall at z 3..5)
 //   down alcove : x 36..43, z 36..44 (door in the west wall at z 39..41)
 #define HALL_X0 1
@@ -80,33 +80,35 @@
 // Tiles within this distance of an approach point are kept free of walls and pillars.
 #define OPEN_RADIUS_TILES 6
 
-// The shell of a floor of w by h tiles. Its east strip starts 9 tiles in from the east edge, the up alcove is always the north 9
-// rows and the down alcove the south 9, and every door, pad, arrival and approach point keeps its offset from the east and the
-// north or south edge. For w = h = 45 every field equals the macro above (tests/floor_access_headless.c checks that).
-typedef struct {
-    int w, h;
-    int hallX0, hallX1, hallZ0, hallZ1;
-    int wallX;                                   // the west wall of both alcoves
-    int upAlcoveZ0, upAlcoveZ1, downAlcoveZ0, downAlcoveZ1;
-    int upDoorZ0, upDoorZ1, downDoorZ0, downDoorZ1;
-    int upPadX, upPadZ, downPadX, downPadZ;
-    int arriveBelowX, arriveBelowZ, arriveAboveX, arriveAboveZ;
-    int upApproachX, upApproachZ, downApproachX, downApproachZ;
-} FloorShell;
-
-static inline FloorShell FloorShell_Make(int w, int h)
+// ---- the four stair bays (round R5, docs/design/08 section 5 and docs/dungeon.md "Stair bays") ------------------------------------
+// Every floor has a stair bay in each of its four corners: a 9 by 9 block (border and wall ring included, 7 by 7 open inside) with a door of
+// three tiles in the wall that faces the floor. Two to four of the bays hold a flight (FloorMap.stairMask); the others are solid. The flight
+// is the one that used to stand in the north east alcove of a 45 by 45 floor, four storeys of it (32 m); it is laid out once in that "base"
+// frame and every bay is that frame mirrored and moved (Bay_* below). The base frame is the 45 by 45 floor's north east corner.
+enum { CORNER_NW = 0, CORNER_NE = 1, CORNER_SW = 2, CORNER_SE = 3, CORNERS = 4 };
+#define DIR_EAST_ 0
+#define DIR_WEST_ 1
+#define BAY_TILES 9
+static inline bool Bay_East(int c)  { return (c & 1) != 0; }
+static inline bool Bay_South(int c) { return (c & 2) != 0; }
+// A tile of the base frame -> the tile of corner c on a w by h floor, and a point in metres likewise (the maps are their own inverse
+// for the mirrored axes; Bay_Local* take a world point back to the base frame).
+static inline int   Bay_TileX(int w, int c, int bx)   { return Bay_East(c) ? bx + (w - MAP_WIDTH) : (MAP_WIDTH - 1 - bx); }
+static inline int   Bay_TileZ(int h, int c, int bz)   { return Bay_South(c) ? h - 1 - bz : bz; }
+// (a tile's centre is at 2 m times its index, so a mirror about the floor's middle is about (size - 1) tiles: 88 m on a 45 wide floor)
+static inline float Bay_WorldX(int w, int c, float xb) { (void)w; return Bay_East(c) ? xb + (float)(w - MAP_WIDTH) * TILE_SIZE : (float)(MAP_WIDTH - 1) * TILE_SIZE - xb; }
+static inline float Bay_WorldZ(int h, int c, float zb) { return Bay_South(c) ? (float)(h - 1) * TILE_SIZE - zb : zb; }
+static inline float Bay_LocalX(int w, int c, float x)  { return Bay_East(c) ? x - (float)(w - MAP_WIDTH) * TILE_SIZE : (float)(MAP_WIDTH - 1) * TILE_SIZE - x; }
+static inline float Bay_LocalZ(int h, int c, float z)  { return Bay_South(c) ? (float)(h - 1) * TILE_SIZE - z : z; }
+// The 9 by 9 block of corner c, inclusive tiles.
+static inline void Bay_Block(int w, int h, int c, int *x0, int *z0, int *x1, int *z1)
 {
-    FloorShell s;
-    s.w = w; s.h = h;
-    s.hallX0 = 1;           s.hallX1 = w - 2;     s.hallZ0 = 1;            s.hallZ1 = h - 2;
-    s.wallX = w - 9;
-    s.upAlcoveZ0 = 0;       s.upAlcoveZ1 = 8;     s.downAlcoveZ0 = h - 9;  s.downAlcoveZ1 = h - 1;
-    s.upDoorZ0 = 3;         s.upDoorZ1 = 5;       s.downDoorZ0 = h - 6;    s.downDoorZ1 = h - 4;
-    s.upPadX = w - 5;       s.upPadZ = 4;         s.downPadX = w - 5;      s.downPadZ = h - 5;
-    s.arriveBelowX = w - 7; s.arriveBelowZ = h - 5; s.arriveAboveX = w - 7; s.arriveAboveZ = 4;
-    s.upApproachX = w - 10; s.upApproachZ = 4;    s.downApproachX = w - 10; s.downApproachZ = h - 5;
-    return s;
+    *x0 = Bay_East(c) ? w - BAY_TILES : 0;      *x1 = *x0 + BAY_TILES - 1;
+    *z0 = Bay_South(c) ? h - BAY_TILES : 0;     *z1 = *z0 + BAY_TILES - 1;
 }
+// The open tile just outside the door of corner c (the foot of the way in), and which way the door faces.
+static inline void Bay_Approach(int w, int h, int c, int *x, int *z) { *x = Bay_East(c) ? w - 10 : 9; *z = Bay_South(c) ? h - 5 : 4; }
+static inline int  Bay_DoorDir(int c) { return Bay_East(c) ? DIR_WEST_ : DIR_EAST_; }
 
 typedef enum {
     TILE_WALL = 0,
@@ -135,6 +137,7 @@ typedef enum {
 #define CELL_SAFE     0x08   // inside the safe zone (and its two gates): the simulation does not let anything fight here (round R3)
 #define CELL_NOSPAWN  0x10   // the margin outside the safe zone's gates: no monster is placed here
 #define CELL_STAIR    0x20   // level 0 under a connector stair (round R4): ground monsters and spawns keep off it
+#define CELL_DOOR     0x40   // a tile of the elevator's door (round R5): generated open, the simulation shuts and opens it (floor_elevator.h)
 
 // ---- the zone skeleton (docs/design/08, sections 5.2 to 5.4) ----------------------------------------------------------------
 // The floor west of the east strip is a grid of rectangular zones separated by one-tile walls; two zones that share a border are
@@ -145,13 +148,21 @@ typedef enum {
 #define SOCKETS_MAX 64
 #define MARKERS_MAX 128
 #define START_ROOM_TILES 9     // a start room is 9 by 9 tiles with 7 by 7 inside and a door 3 tiles wide
+#define SPAWN_LONG_TILES 9     // a spawn room (round R5) is 9 long by 5 deep, flush with the edge, with a door of 3 tiles in the long side that faces in
+#define SPAWN_DEEP_TILES 5
+#define ELEVATOR_TILES   5     // the elevator (round R5): a 5 by 5 block with the car (3 by 3) inside and a door of 3 tiles in one side
+#define SPAWN_ROOMS      4     // always four, at the middle of the north, east, south and west edge (index 0, 1, 2, 3)
 
 enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
 // What a zone is filled with: the hall is the old partitions and pillars (round R2 added the farm and the lounge, round R3 the rest).
 enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6, ZONE_FILL_ATRIUM = 7 };
 // SOCKET_SAFE is the whole safe zone (its slot is the index of the shop room stamped in it, or 255); the mission and special sockets are
 // the footprints of rooms stamped from the templates (their slot is the template's index).
-enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3, SOCKET_SAFE = 4, SOCKET_MISSION_S = 5, SOCKET_MISSION_M = 6, SOCKET_MISSION_L = 7, SOCKET_SPECIAL = 8 };
+enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3, SOCKET_SAFE = 4, SOCKET_MISSION_S = 5, SOCKET_MISSION_M = 6, SOCKET_MISSION_L = 7, SOCKET_SPECIAL = 8,
+       SOCKET_SPAWN = 9, SOCKET_POWER = 10, SOCKET_STAIRS = 11 };   // round R5: a team spawn room at the middle of an edge, the generator, a stair bay
+// The room sockets (the safe zone, mission sites, special rooms) are kinds SOCKET_SAFE to SOCKET_SPECIAL; the round R5 kinds come after them.
+#define Socket_IsRoom(k)    ((k) >= SOCKET_SAFE && (k) <= SOCKET_SPECIAL)
+#define Socket_IsMission(k) ((k) >= SOCKET_MISSION_S && (k) <= SOCKET_SPECIAL)
 // A marker is a cell of a template or a place the generator picked, for the simulation to read: where a sentinel stands, the shop, a loot spot.
 enum { MARKER_SENTINEL = 1, MARKER_SHOP = 2, MARKER_LOOT = 3, MARKER_MONSTER = 4, MARKER_BOSS = 5 };
 enum { FLOOR_KIND_NORMAL = 0, FLOOR_KIND_BOSS = 1 };
@@ -160,6 +171,34 @@ enum { DIR_EAST = 0, DIR_WEST = 1, DIR_SOUTH = 2, DIR_NORTH = 3 };   // the way 
 typedef struct { uint8_t x0, z0, x1, z1, kind, fill; } Zone;     // fill: ZONE_FILL_*
 typedef struct { uint8_t a, b, x0, z0, x1, z1, vertical, pad; } Portal;   // a, b: the zones; vertical 1 = in a wall that runs along z
 typedef struct { uint8_t kind, zone, x0, z0, x1, z1, slot, dir; } Socket;  // the footprint; slot: team slot of a start room
+
+// ---- rooms with a ring (round R5) ------------------------------------------------------------------------------------------------
+// The tiles of a socket's door (3 tiles in the middle of the side that faces `dir`) and the lane in front of it that is kept free (3 deep,
+// one tile wider each side than the door). Only the sockets with a ring: start rooms, spawn rooms, stair bays, the elevator.
+static inline void FgDoor_Tiles(const Socket *s, int *x0, int *z0, int *x1, int *z1)
+{
+    const int mx = (s->x0 + s->x1) / 2, mz = (s->z0 + s->z1) / 2;
+    switch (s->dir) {
+        case DIR_EAST:  *x0 = *x1 = s->x1; *z0 = mz - 1; *z1 = mz + 1; break;
+        case DIR_WEST:  *x0 = *x1 = s->x0; *z0 = mz - 1; *z1 = mz + 1; break;
+        case DIR_SOUTH: *z0 = *z1 = s->z1; *x0 = mx - 1; *x1 = mx + 1; break;
+        default:        *z0 = *z1 = s->z0; *x0 = mx - 1; *x1 = mx + 1; break;
+    }
+}
+
+static inline void FgDoor_Lane(const Socket *s, int *x0, int *z0, int *x1, int *z1)
+{
+    FgDoor_Tiles(s, x0, z0, x1, z1);
+    switch (s->dir) {
+        case DIR_EAST:  *x0 += 1; *x1 += 3; *z0 -= 1; *z1 += 1; break;
+        case DIR_WEST:  *x0 -= 3; *x1 -= 1; *z0 -= 1; *z1 += 1; break;
+        case DIR_SOUTH: *z0 += 1; *z1 += 3; *x0 -= 1; *x1 += 1; break;
+        default:        *z0 -= 3; *z1 -= 1; *x0 -= 1; *x1 += 1; break;
+    }
+}
+
+static inline bool FgSocket_HasRing(int kind) { return kind == SOCKET_START || kind == SOCKET_SPAWN || kind == SOCKET_STAIRS || kind == SOCKET_ELEVATOR; }
+
 typedef struct { uint8_t kind, socket, x, z; } Marker;                     // socket: the index of the socket whose room it is in
 
 // ---- stacked zones (round R4, docs/design/08 section 7) ----------------------------------------------------------------------
@@ -239,6 +278,7 @@ typedef struct {
     Marker markers[MARKERS_MAX];        // what the templates and the generator marked for the simulation
     uint32_t dataHash;                  // FgData_Hash of the recipe and the room templates the generator used
     Stack    stack;                     // the stacked zone (round R4); levels 0 when there is none
+    uint8_t  stairMask;                 // round R5: bit c set when the stair bay of corner c (CORNER_*) holds a flight; 2 to 4 bits on a generated floor, 0 on one built by hand
 
     // Generation report
     int   attempts;

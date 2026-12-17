@@ -16,14 +16,33 @@
 // or touches the renderer: its sounds and messages go out through SimOut_Sound and SimOut_Toast (sim/sim_events.h), and the collapse
 // wave is read back with FloorGame_CollapseWave.
 
-typedef struct { float dt; const FloorMap *map; Vector3 player; bool alive; bool useHeld; int floorNumber; } FloorGameIn;
-typedef struct { bool killPlayer; } FloorGameOut;
+// useHeld: USE is down and the console is the thing in reach (the older meaning). Round R5 adds usePressed (USE went down this step: the
+// elevator's button) and useHeldAny (USE is down, whatever is in reach: the generator is worked by holding it); both default to false.
+typedef struct { float dt; const FloorMap *map; Vector3 player; bool alive; bool useHeld; int floorNumber; bool usePressed; bool useHeldAny; } FloorGameIn;
+typedef struct { bool killPlayer; bool elevatorArrived; } FloorGameOut;
 
 // Hands assets/config/floor.mdix to the config layer. Before GameConfig_Init, like Audio_Init.
 void FloorGame_Register(void);
 
-// A floor begins. cleared: the player came down from above, the stairs are already open and there is no clock on this floor.
-void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared);
+// A floor begins. cleared: the stairs are already open and there is no clock on this floor (nothing in the game makes one any more: the
+// tower only goes one way). viaElevator: the players arrived in the elevator, whose door stays open a few seconds.
+void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared, bool viaElevator);
+// Whether the warp portals at the top of the staircases are open (the clock has ended).
+bool FloorGame_PortalOpen(void);
+// The generator (round R5): near it and it can still be worked; where it stands; 0 none / 1 off / 2 running / 3 on; its hold 0..1; seconds left of its run.
+bool  FloorGame_NearGenerator(Vector3 player);
+bool  FloorGame_GeneratorPosition(float *x, float *z);
+int   FloorGame_PowerPhase(void);
+float FloorGame_GeneratorProgress(void);
+float FloorGame_PowerLeft(void);
+// The elevator: its phase (ElevPhase in floor_run.h; 0 when the floor has none), how open its door is 0..1 (for drawing), and whether the door
+// should let a body through now. The caller writes that into the map with Floor_ElevatorDoorSet.
+int   FloorGame_ElevatorPhase(void);
+float FloorGame_ElevatorOpen01(void);
+bool  FloorGame_ElevatorPassable(void);
+void FloorGame_CheatPowerOn(void);                     // the solo cheat panel: the power is on at once
+// Where the collapse centres are (one per portal, up to 4), for the renderer.
+int   FloorGame_CollapseCentres(float *cx, float *cz);
 
 // The player is within reach of the console and it can still be worked (it is not once the stairs are unlocked).
 bool FloorGame_NearConsole(Vector3 player);

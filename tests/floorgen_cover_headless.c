@@ -210,7 +210,19 @@ int main(void)
                 char why[128];
                 if (!ValidateFloorMap(f, why, sizeof why)) ++badValid;
                 if (f->usedFallback) { ++fallbacks; if (f->coverTiles) ++fallbackWithCover; }
-                const FloorShell sh = Floor_Shell(f);
+                // the open tiles in front of the doors that matter: every flight's bay, every spawn room, the elevator (round R5)
+                int apX[12], apZ[12], apN = 0;
+                for (int k = 0; k < f->socketCount && apN < 12; ++k) {
+                    const Socket *so = &f->sockets[k];
+                    if (so->kind == SOCKET_STAIRS && ((f->stairMask >> so->slot) & 1)) { Bay_Approach(f->w, f->h, so->slot, &apX[apN], &apZ[apN]); ++apN; }
+                    else if (so->kind == SOCKET_SPAWN || so->kind == SOCKET_ELEVATOR) {
+                        int a, b, c2, d;
+                        FgDoor_Tiles(so, &a, &b, &c2, &d);
+                        apX[apN] = (a + c2) / 2 + (so->dir == DIR_EAST ? 2 : (so->dir == DIR_WEST ? -2 : 0));
+                        apZ[apN] = (b + d) / 2 + (so->dir == DIR_SOUTH ? 2 : (so->dir == DIR_NORTH ? -2 : 0));
+                        ++apN;
+                    }
+                }
 
                 // every cover tile: where it stands
                 int coverCount = 0, cubicles = 0, lounges = 0;
@@ -234,9 +246,10 @@ int main(void)
                             if (x >= f->portals[p].x0 - 2 && x <= f->portals[p].x1 + 2 && z >= f->portals[p].z0 - 2 && z <= f->portals[p].z1 + 2) ++badKeep;
                         for (int s = 0; s < f->socketCount; ++s)
                             if (x >= f->sockets[s].x0 - 1 && x <= f->sockets[s].x1 + 1 && z >= f->sockets[s].z0 - 1 && z <= f->sockets[s].z1 + 1) ++badKeep;
-                        const int du = (x - sh.upApproachX) * (x - sh.upApproachX) + (z - sh.upApproachZ) * (z - sh.upApproachZ);
-                        const int dd = (x - sh.downApproachX) * (x - sh.downApproachX) + (z - sh.downApproachZ) * (z - sh.downApproachZ);
-                        if (du <= OPEN_RADIUS_TILES * OPEN_RADIUS_TILES || dd <= OPEN_RADIUS_TILES * OPEN_RADIUS_TILES) ++badKeep;
+                        for (int a = 0; a < apN; ++a) {
+                            const int du = (x - apX[a]) * (x - apX[a]) + (z - apZ[a]) * (z - apZ[a]);
+                            if (du <= 4 * 4) ++badKeep;                      // FRONT_RADIUS_TILES in the generator: 4
+                        }
                     }
                 if (coverCount != f->coverTiles || cubicles != f->cubicleZones || lounges != f->loungeZones) ++badReport;
                 if (coverCount) ++withCover;
@@ -303,7 +316,7 @@ int main(void)
                     for (int z = q->z0 - 1; z <= q->z1 + 1; ++z) for (int x = q->x0 - 1; x <= q->x1 + 1; ++x) seen[z][x] = 0;
                     int want[PORTALS_MAX + SOCKETS_MAX][2], nw = 0;
                     for (int p = 0; p < f->portalCount; ++p) if (f->portals[p].a == i || f->portals[p].b == i) { want[nw][0] = (f->portals[p].x0 + f->portals[p].x1) / 2; want[nw][1] = (f->portals[p].z0 + f->portals[p].z1) / 2; ++nw; }
-                    for (int s = 0; s < f->socketCount; ++s) if (f->sockets[s].zone == i) { want[nw][0] = (f->sockets[s].x0 + f->sockets[s].x1) / 2; want[nw][1] = (f->sockets[s].z0 + f->sockets[s].z1) / 2; ++nw; }
+                    for (int s = 0; s < f->socketCount; ++s) if (f->sockets[s].zone == i && !(f->sockets[s].kind == SOCKET_STAIRS && !((f->stairMask >> f->sockets[s].slot) & 1))) { want[nw][0] = (f->sockets[s].x0 + f->sockets[s].x1) / 2; want[nw][1] = (f->sockets[s].z0 + f->sockets[s].z1) / 2; ++nw; }
                     if (nw < 2) continue;
                     int head = 0, tail = 0;
                     queue[tail++] = want[0][1] * MAP_MAX + want[0][0];
@@ -322,7 +335,7 @@ int main(void)
                 }
             }
         Check(badValid == 0, "every floor passes ValidateFloorMap, which now checks the cover bytes and the fills");
-        Check(badKeep == 0, "a cover wall is a WALL_COVER wall of class low or mid, not on a reserved, portal or socket tile, not within 2 of a portal or 1 of a socket, not in the stair doors' open radius");
+        Check(badKeep == 0, "a cover wall is a WALL_COVER wall of class low or mid, not on a reserved, portal or socket tile, not within 2 of a portal or 1 of a socket, not within 4 of the open ground before a door (a bay, a spawn room, the elevator)");
         Check(badZone == 0, "it stands in a zone that is a cubicle farm or a lounge, never in a hall zone or a wall");
         Check(badStrip == 0, "and only normal zones have a fill, not the east strip");
         Check(badLane == 0, "every cover wall has no full wall, border or start room within 3 tiles of it: the lanes are at least 3 wide");
@@ -333,7 +346,7 @@ int main(void)
         Check(fallbackWithCover == 0, "the fallback layout has no cover");
         printf("      (%ld floors; cover on %ld, a farm on %ld, a lounge on %ld; fallback %ld; farms on floors of 45/64/81/128: %ld/%ld/%ld/%ld; lounges: %ld/%ld/%ld/%ld of 1,000 each)\n",
                floors, withCover, withCubicle, withLounge, fallbacks, cubicleOn[0], cubicleOn[1], cubicleOn[2], cubicleOn[3], loungeOn[0], loungeOn[1], loungeOn[2], loungeOn[3]);
-        Check(loungeOn[0] > 700 && loungeOn[1] > 950 && cubicleOn[1] > 350 && cubicleOn[2] > 650 && cubicleOn[3] > 950, "cover is common: a lounge on most floors of 45, nearly all of 64 and up; a farm on a third of 64, most of 81, nearly all of 128");
+        Check(loungeOn[0] > 700 && loungeOn[1] > 850 && cubicleOn[2] > 400 && cubicleOn[3] > 900, "cover is common: a lounge on most floors of every size; a farm (which needs a zone of 17 or more inside) on half of 81 and nearly all of 128, on none of 45 and 64 (round R5: their zones are 13 to 20 wide with a bay or a room in each)");
         Check(fallbacks <= 4, "at most 4 floors in 4,000 fall back to the plain layout");
 
         // the same seed twice gives the same cover

@@ -126,8 +126,24 @@ static bool InView(float cx, float cy, float cz, float radius)
     return dot > limit;
 }
 
-static float g_collapseX = 0.0f, g_collapseZ = 0.0f, g_collapseR = -1.0f;
-void DrawFloorMapCollapse(float cx, float cz, float radius) { g_collapseX = cx; g_collapseZ = cz; g_collapseR = radius; }
+static float g_collapseX[4], g_collapseZ[4], g_collapseR = -1.0f;
+static int   g_collapseN = 1;
+void DrawFloorMapCollapse(float cx, float cz, float radius) { g_collapseX[0] = cx; g_collapseZ[0] = cz; g_collapseN = 1; g_collapseR = radius; }
+void DrawFloorMapCollapseMulti(const float *cx, const float *cz, int count, float radius)
+{
+    if (count > 4) count = 4;
+    if (count < 1) { g_collapseN = 1; g_collapseX[0] = g_collapseZ[0] = 0.0f; g_collapseR = -1.0f; return; }
+    for (int i = 0; i < count; ++i) { g_collapseX[i] = cx[i]; g_collapseZ[i] = cz[i]; }
+    g_collapseN = count;
+    g_collapseR = radius;
+}
+// Whether the floor at a world point has fallen: farther than the wave's radius from every centre.
+static bool CollapseGone(float wx, float wz)
+{
+    if (g_collapseR < 0.0f) return false;
+    for (int i = 0; i < g_collapseN; ++i) if (hypotf(wx - g_collapseX[i], wz - g_collapseZ[i]) <= g_collapseR) return false;
+    return true;
+}
 
 static bool g_keepDark = false;
 void DrawFloorMapKeepDark(bool keep) { g_keepDark = keep; }
@@ -355,7 +371,7 @@ static void DrawStackTile(const FloorMap *f, int x, int z, int viewLevel, float 
     static const int DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
     const int levels = Floor_Levels(f);
     const float wx = (float)x * TILE_SIZE, wz = (float)z * TILE_SIZE;
-    const bool fallen = g_collapseR >= 0.0f && hypotf(wx - g_collapseX, wz - g_collapseZ) > g_collapseR;
+    const bool fallen = CollapseGone(wx, wz);
 
     if (!Floor_InStack(f, x, z)) {                              // the border
         for (int d = 0; d < 4; ++d) {
@@ -518,7 +534,7 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
                 // Beyond the fade distance everything is black, so it is not drawn at all.
                 if (d - 1.5f > g_fadeEnd) continue;
                 if (cls == WALL_CLASS_OPEN) {
-                    const bool fallen = g_collapseR >= 0.0f && hypotf(tx - g_collapseX, tz - g_collapseZ) > g_collapseR;
+                    const bool fallen = CollapseGone(tx, tz);
                     if (!fallen && InView(tx, yOffset, tz, 1.5f)) DrawSurfaceTile(floor, x, z, yOffset, FloorColour(x, z), SHADE_FLOOR, true);
                 } else {
                     const float top = Floor_WallTopY(floor, 0, x, z);

@@ -2,6 +2,7 @@
 // NOTICE: Full documentation, design decisions, and fix history for this file
 // live in docs/dungeon.md, section "player_controller.c"
 // ============================================================================
+#include <stddef.h>
 #include "player_controller.h"
 #include "../obstacles/obstacles.h"
 #include "../dungeon/floor_access.h"
@@ -57,7 +58,7 @@ static bool CheckCollisions(Vector3 from, Vector3 pos, const FloorMap *map, floa
         return true;
     }
 
-    if (Staircase_Blocked(pos.x, pos.z, STAIR_CLEARANCE_RADIUS, pos.y, height)) {
+    if (Staircase_Blocked(map, pos.x, pos.z, STAIR_CLEARANCE_RADIUS, pos.y, height)) {
         return true;
     }
 
@@ -194,6 +195,9 @@ static void UpdateAutoLean(PlayerController *player, bool sprintIntent, float dt
     }
 }
 
+// The flight of stairs under a point, for the helpers that are not handed the floor: the floor of the last step.
+static float StairGround(const PlayerController *player, float x, float z, float y) { return player->floorRef ? Staircase_GroundHeight(player->floorRef, x, z, y) : 0.0f; }
+
 static void SyncPlayerCamera(PlayerController *player) {
     // Head bob follows the distance walked, so it is quicker and bigger when sprinting and gone when standing; a tired
     // player also heaves with each breath.
@@ -216,7 +220,7 @@ static void SyncPlayerCamera(PlayerController *player) {
     // closer than that the near plane cuts the floor away and the view looks out under it.
     {
         // (The deck or connector step under the body counts too: groundY, never above the feet.)
-        const float floorY = fmaxf(Staircase_GroundHeight(player->camera.position.x, player->camera.position.z, player->position.y),
+        const float floorY = fmaxf(StairGround(player, player->camera.position.x, player->camera.position.z, player->position.y),
                                    fminf(player->groundY, player->position.y));
         if (player->camera.position.y < floorY + PLAYER_CAM_MIN_HEIGHT) player->camera.position.y = floorY + PLAYER_CAM_MIN_HEIGHT;
     }
@@ -235,6 +239,7 @@ static void SyncPlayerCamera(PlayerController *player) {
 }
 
 void InitPlayerController(PlayerController *player, float startX, float startZ) {
+    player->floorRef = NULL;
     player->position = (Vector3){ startX, 0.0f, startZ };
     player->groundY = 0.0f;
     player->fallPeakY = 0.0f;
@@ -396,7 +401,7 @@ bool PlayerTryDive(PlayerController *player, Vector2 moveDelta)
     player->diveDir = (Vector3){ fwd.x * f + rgt.x * r, 0.0f, fwd.z * f + rgt.z * r };
     // The arc lands after PLAYER_DIVE_SECS on level ground wherever in the jump it was asked: from the height h the upward speed that does
     // it solves h + v T - g T^2 / 2 = 0.
-    const float ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+    const float ground = fmaxf(StairGround(player, player->position.x, player->position.z, player->position.y),
                                fminf(player->groundY, player->position.y));
     const float h = player->position.y > ground ? player->position.y - ground : 0.0f;
     player->velocityY = (0.5f * PLAYER_GRAVITY * PLAYER_DIVE_SECS * PLAYER_DIVE_SECS - h) / PLAYER_DIVE_SECS;
@@ -520,6 +525,7 @@ void PlayerApplyLook(PlayerController *player, Vector2 lookDelta) {
 void PlayerSyncCamera(PlayerController *player) { SyncPlayerCamera(player); }
 
 void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const FloorMap *map) {
+    player->floorRef = map;
 
     Vector3 forward = { sinf(player->yaw), 0.0f, cosf(player->yaw) };
     Vector3 right = { sinf(player->yaw - 1.5708f), 0.0f, cosf(player->yaw - 1.5708f) };
@@ -698,7 +704,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
     const bool wasGrounded = player->isGrounded;
     player->landedDrop = 0.0f;
     float gravity = PLAYER_GRAVITY;
-    float ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+    float ground = fmaxf(Staircase_GroundHeight(map, player->position.x, player->position.z, player->position.y),
                          Floor_DeckGround(map, player->position.x, player->position.z, player->position.y));
 
     if (player->isGrounded && player->velocityY <= 0.0f && player->position.y - ground <= STEP_UP_MAX) {
@@ -710,7 +716,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
         player->velocityY -= gravity * dt;
         player->position.y += player->velocityY * dt;
         // Decks are thin: they are looked for from where the feet were, so a fast fall cannot pass through one.
-        ground = fmaxf(Staircase_GroundHeight(player->position.x, player->position.z, player->position.y),
+        ground = fmaxf(Staircase_GroundHeight(map, player->position.x, player->position.z, player->position.y),
                        Floor_DeckGround(map, player->position.x, player->position.z, wasY));
         if (player->position.y <= ground) {
             player->position.y = ground;

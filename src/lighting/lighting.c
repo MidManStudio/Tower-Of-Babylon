@@ -157,7 +157,6 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
     g_poolN = 0;
     g_w = f->w;
     g_h = f->h;
-    const FloorShell sh = Floor_Shell(f);
     for (int z = 0; z < g_h; ++z) for (int x = 0; x < g_w; ++x) g_panelAt[z][x] = -1;
     g_seed = (f->seed ^ ((uint32_t)floorNumber * 2654435761u)) | 1u;
     for (int z = 0; z < g_h; ++z)
@@ -186,16 +185,14 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
                     if (Open(tx + ox[k], tz + oz[k])) { tx += ox[k]; tz += oz[k]; moved = true; }
                 if (!moved) continue;
             }
-            if (tx >= sh.wallX && (tz <= sh.upAlcoveZ1 || tz >= sh.downAlcoveZ0)) continue;     // alcoves have no ceiling
+            if (Floor_BayAt(f, tx, tz) >= 0) continue;                                          // a stair bay has no ceiling (or is solid)
             // Where deck 1 has a hole there is no ceiling for this level's panel: the light of the level above falls down it.
             if (Floor_InStack(f, tx, tz) && Floor_Deck(f, 1, tx, tz) == DECK_HOLE) continue;
             const float ceilY = Floor_InStack(f, tx, tz) ? LEVEL_HEIGHT - DECK_THICK : Floor_RoofY(f);
             const uint32_t id = (uint32_t)(lz * 64 + lx);
             LightMode m = ModeFor(tx, tz, id);
-            // The ground around both stair doors is always lit, so arriving on a floor is never blind.
-            const int d1 = abs(tx - sh.upApproachX) + abs(tz - sh.upApproachZ);
-            const int d2 = abs(tx - sh.downApproachX) + abs(tz - sh.downApproachZ);
-            if (d1 <= 8 || d2 <= 8) m = LIGHT_ON;
+            // The ground round every spawn room and every staircase that is built is always lit, so arriving on a floor is never blind.
+            if (Floor_NearArrival(f, tx, tz, 4)) m = LIGHT_ON;
             // Two lattice points shifted onto the same or neighbouring tiles (beside a wall, as the zone borders are): one panel there.
             if (g_panelAt[tz][tx] >= 0 || (tx > 0 && g_panelAt[tz][tx - 1] >= 0) || (tx + 1 < g_w && g_panelAt[tz][tx + 1] >= 0) ||
                 (tz > 0 && g_panelAt[tz - 1][tx] >= 0) || (tz + 1 < g_h && g_panelAt[tz + 1][tx] >= 0)) continue;
@@ -214,9 +211,18 @@ void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
                 AddFixture(k, ceilY, tx, tz, true, LIGHT_REACH_TILES, ModeFor(tx, tz, id), id);
             }
 
-    // One steady lamp over each stair alcove, with no panel because the alcove is open to the shaft.
-    AddFixture(0, Floor_RoofY(f), sh.upPadX, sh.upPadZ, false, 6, LIGHT_ON, 9001u);
-    AddFixture(0, Floor_RoofY(f), sh.downPadX, sh.downPadZ, false, 6, LIGHT_ON, 9002u);
+    // One steady lamp in each stair bay that holds a flight (no panel: the bay is open to the shaft), one in each spawn room, one in the elevator.
+    for (int c = 0; c < CORNERS; ++c) {
+        if (!Floor_StairActive(f, c)) continue;
+        int x0, z0, x1, z1;
+        Bay_Block(f->w, f->h, c, &x0, &z0, &x1, &z1);
+        AddFixture(0, Floor_RoofY(f), (x0 + x1) / 2, (z0 + z1) / 2, false, 6, LIGHT_ON, 9001u + (uint32_t)c);
+    }
+    for (int i = 0; i < f->socketCount; ++i) {
+        const Socket *k = &f->sockets[i];
+        if (k->kind == SOCKET_SPAWN) AddFixture(0, Floor_RoofY(f), (k->x0 + k->x1) / 2, (k->z0 + k->z1) / 2, false, 6, LIGHT_ON, 9100u + (uint32_t)k->slot);
+        else if (k->kind == SOCKET_ELEVATOR) AddFixture(0, Floor_RoofY(f), (k->x0 + k->x1) / 2, (k->z0 + k->z1) / 2, false, 5, LIGHT_ON, 9200u);
+    }
     memset(g_upTile, 0, sizeof g_upTile);
     memset(g_upCorner, 0, sizeof g_upCorner);
     memset(g_tile, 0, sizeof g_tile);

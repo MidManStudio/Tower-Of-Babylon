@@ -226,7 +226,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
     }
     DrawFloorMapCollapse(0.0f, 0.0f, -1.0f);                            // and no collapsing floor
     DrawFloorMapView(&c->map, cam->position, look, 0.0f);
-    static const float closed[DOOR_COUNT] = { 0.0f, 0.0f };
+    static const float closed[CORNERS] = { 0.0f, 0.0f, 0.0f, 0.0f };
     DrawStairs(&c->map, closed, c->player.position);
     {
         NetClientItem items[NET_ITEMS_SENT];                                                           // the weapons on the floor near the player (the server lists the nearest few)

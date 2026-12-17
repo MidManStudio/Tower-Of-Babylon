@@ -153,7 +153,7 @@ int main(void)
             rooms += r.missionS + r.missionM + r.missionL + r.special;
         }
         GenerateFloorMapSized(&g_f, 6, 0x77u, 64, 64);
-        const int bossMade = g_f.floorKind == FLOOR_KIND_BOSS && g_f.zoneCount == 2;
+        const int bossMade = g_f.floorKind == FLOOR_KIND_BOSS && g_f.zoneCount == 1;
         GenerateUseRecipe(NULL);
         Check(bossAt3 && bossNot && safeAlways && rooms > 100, "with boss_every 3, safe_one_in 1 and maxima of 4: boss floors at 3, 6, 9, a safe zone on every other floor, many rooms");
         Check(bossMade, "and floor 6 is built as an arena");
@@ -236,7 +236,7 @@ int main(void)
                     for (int z = 0; z < f->h; ++z) for (int x = 0; x < f->w; ++x) if (Floor_NoSpawn(f, x, z) && EnemyPlan_Candidate(f, x, z)) ++badSpawn;
                 }
         printf("      %ld floors from floor 3 on; a safe zone asked on %ld, built on %ld (45: %ld, 64: %ld, 81: %ld, 128: %ld); fallbacks with one: %ld\n", floors, asked, withSafe, bySize[0], bySize[1], bySize[2], bySize[3], badFallback);
-        Check(withSafe > 0 && bySize[1] > 0 && bySize[2] > 0 && bySize[3] > 0 && bySize[0] > 0, "there are safe zones at every size, 45 included");
+        Check(withSafe > 0 && bySize[2] > 0 && bySize[3] > 0 && bySize[0] == 0 && bySize[1] == 0, "there are safe zones from 81 tiles up; on 45 and 64 every zone holds a stair bay, a spawn room or the elevator, so none (round R5)");
         Check(badOne == 0 && badZone == 0, "one zone is filled as the safe zone and it is the safe zone: a normal zone, at least 13 by 13 inside");
         Check(badCut == 0, "it is not a cut vertex: the rest of the floor stays one piece without it");
         Check(badGates == 0, "it has exactly two gates (portals)");
@@ -266,40 +266,19 @@ int main(void)
                     if (f->usedFallback) ++fallback;
                     if (f->attempts > maxAttempts) maxAttempts = f->attempts;
                     if (!ValidateFloorMap(f, why, sizeof why)) { ++invalid; if (invalid <= 2) printf("      invalid (%d teams, %d tiles, floor %d): %s\n", teams, SIZES[si], fl, why); }
-                    if (f->zoneCount != 2 || f->zones[0].fill != ZONE_FILL_ARENA || f->zones[0].kind != ZONE_NORMAL || f->zones[1].kind != ZONE_STRIP || f->safeZone != 0) { ++badZones; continue; }
+                    if (f->zoneCount != 1 || f->zones[0].fill != ZONE_FILL_ARENA || f->zones[0].kind != ZONE_NORMAL || f->safeZone != 0) { ++badZones; continue; }
                     const Zone *arena = &f->zones[0];
-                    // the start rooms
-                    int starts = 0, slotSeen = 0, startOk = 1;
-                    Socket st[4];
+                    // round R5: no start rooms any more; the four stair bays and the four spawn rooms stand in the arena, there is no elevator (the boss stands in the middle) and no generator
+                    int spawns = 0, bays = 0, startOk = 1;
                     for (int i = 0; i < f->socketCount; ++i) {
                         const Socket *s = &f->sockets[i];
-                        if (s->kind >= SOCKET_SAFE) ++badSockets;
-                        if (s->kind != SOCKET_START) continue;
-                        if (starts < 4) st[starts] = *s;
-                        ++starts;
-                        if (s->zone != 0 || s->x1 - s->x0 != 8 || s->z1 - s->z0 != 8 || s->slot > 3 || (slotSeen & (1 << s->slot))) startOk = 0;
-                        slotSeen |= 1 << s->slot;
-                        if (s->x1 >= f->w || s->z1 >= f->h) { startOk = 0; continue; }
-                        // the ring is wall except three open tiles in the middle of the side that faces the arena
-                        int openRing = 0, wrongSide = 0, interiorOpen = 1;
-                        for (int z = s->z0; z <= s->z1; ++z)
-                            for (int x = s->x0; x <= s->x1; ++x) {
-                                const int ring = x == s->x0 || x == s->x1 || z == s->z0 || z == s->z1;
-                                const int o = Open(f, x, z);
-                                if (!ring) { if (!o) interiorOpen = 0; continue; }
-                                if (!o) continue;
-                                ++openRing;
-                                const int mid = s->dir == DIR_EAST ? (x == s->x1 && z >= s->z0 + 3 && z <= s->z0 + 5) : s->dir == DIR_WEST ? (x == s->x0 && z >= s->z0 + 3 && z <= s->z0 + 5)
-                                              : s->dir == DIR_SOUTH ? (z == s->z1 && x >= s->x0 + 3 && x <= s->x0 + 5) : (z == s->z0 && x >= s->x0 + 3 && x <= s->x0 + 5);
-                                if (!mid) wrongSide = 1;
-                            }
-                        if (openRing != 3 || wrongSide || !interiorOpen) startOk = 0;
-                        if (s->slot == 0 && !(s->x0 == 0 && s->dir == DIR_EAST)) startOk = 0;
+                        if (Socket_IsRoom(s->kind)) ++badSockets;
+                        if (s->kind == SOCKET_SPAWN) { ++spawns; if (s->zone != 0) startOk = 0; }
+                        else if (s->kind == SOCKET_STAIRS) { ++bays; if (s->zone != 0) startOk = 0; }
+                        else if (s->kind == SOCKET_START || s->kind == SOCKET_ELEVATOR || s->kind == SOCKET_POWER) startOk = 0;
                     }
-                    for (int a = 0; a < starts && a < 4; ++a)
-                        for (int b = a + 1; b < starts && b < 4; ++b)
-                            if (st[a].x0 <= st[b].x1 && st[b].x0 <= st[a].x1 && st[a].z0 <= st[b].z1 && st[b].z0 <= st[a].z1) startOk = 0;
-                    if (starts != teams || f->startCount != teams || !startOk) ++badStarts;
+                    if (spawns != SPAWN_ROOMS || bays != CORNERS || f->startCount != 0) startOk = 0;
+                    if (!startOk) ++badStarts;
                     // the boss spot and the console
                     int bossMarks = 0, bossOk = 1;
                     for (int i = 0; i < f->markerCount; ++i) if (f->markers[i].kind == MARKER_BOSS) {
@@ -325,8 +304,8 @@ int main(void)
         printf("      %ld boss floors (1 to 4 teams, four sizes), at most %ld attempts, open space %ld to %ld per mille, at least %ld cover tiles\n", floors, maxAttempts, minOpen, maxOpen, minCover);
         Check(notBoss == 0, "floors 10, 20 and 30 are boss floors");
         Check(fallback == 0 && invalid == 0, "every one is valid and none needed the fallback layout, with one team and with four");
-        Check(badZones == 0, "two zones: the arena (filled as one) and the strip, and no safe zone");
-        Check(badStarts == 0, "one start room for each team, all in the arena, 9 by 9, apart, the first on the west edge, each with one door of three tiles in the middle of the side that faces the arena");
+        Check(badZones == 0, "one zone, the arena (filled as one), and no safe zone");
+        Check(badStarts == 0, "four spawn rooms and four stair bays, all in the arena, no start room (round R5 retires them), no elevator and no generator");
         Check(badBoss == 0, "one boss marker (the only marker), on open ground within 9 tiles of the middle of the arena");
         Check(badConsole == 0, "a console in the arena, on open ground");
         Check(badCover == 0, "at least 12 cover tiles, all inside the arena, and the report counts them");
@@ -367,7 +346,7 @@ int main(void)
                         int busy = 0, score = 1 << 30;
                         for (int k = 0; k < f->socketCount; ++k) {
                             const Socket *s = &f->sockets[k];
-                            if (s->kind >= SOCKET_MISSION_S || s->kind == SOCKET_ELEVATOR) continue;
+                            if (Socket_IsMission(s->kind)) continue;
                             if (s->zone == i) { busy = 1; break; }
                             if (g_dist[i][s->zone] < score) score = g_dist[i][s->zone];
                         }

@@ -8,6 +8,7 @@
 #include "raylib.h"
 #include <stdbool.h>
 #include "../shared/health.h"
+#include "../dungeon/dungeon_types.h"
 
 typedef struct {
     Vector3 position;
@@ -19,6 +20,7 @@ typedef struct {
     float groundY;       // the ground under the feet at the last step: 0, a stair step, or a deck (round R4)
     float fallPeakY;     // the highest the feet have been since they left the ground
     float landedDrop;    // metres fallen if the feet landed in the last step, else 0 (read it right after PlayerStep: the game takes health for a long fall)
+    const FloorMap *floorRef;   // the floor of the last step, for the stair queries that have no map of their own (camera, dive); NULL before the first step
     float fireCooldown;
     float fireRate;
 

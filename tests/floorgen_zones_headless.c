@@ -96,7 +96,7 @@ static void Reach(const FloorMap *f)
 {
     const int W = f->w;
     memset(g_seen, 0, sizeof(int) * (size_t)(f->w * f->h));
-    const int sx = f->w - 7, sz = f->h - 5;
+    const int sx = (int)(f->startX / TILE_SIZE + 0.5f), sz = (int)(f->startZ / TILE_SIZE + 0.5f);      // the middle of the first spawn room (round R5)
     int head = 0, tail = 0;
     g_seen[sz * W + sx] = 1; g_queue[tail++] = sz * W + sx;
     while (head < tail) {
@@ -224,10 +224,17 @@ int main(void)
                     ++floors;
                     int cnt[7] = { 0 };
                     Reach(f);
-                    // the console and the elevator, and a tile round each, are open ground whatever fills their zone
+                    // the console and the generator, and a tile round each, and the elevator's car and the lane before its door, are open ground whatever fills their zone
                     for (int k = 0; k < f->socketCount; ++k) {
                         const Socket *s = &f->sockets[k];
-                        if (s->kind != SOCKET_CONSOLE && s->kind != SOCKET_ELEVATOR) continue;
+                        if (s->kind == SOCKET_ELEVATOR) {            // a ring of wall round a car: the car and the lane in front of the door are open ground
+                            int lx0, lz0, lx1, lz1;
+                            FgDoor_Lane(s, &lx0, &lz0, &lx1, &lz1);
+                            for (int z = lz0; z <= lz1; ++z) for (int x = lx0; x <= lx1; ++x) if (f->grid[z][x].type == TILE_WALL) ++socketBlocked;
+                            for (int z = s->z0 + 1; z < s->z1; ++z) for (int x = s->x0 + 1; x < s->x1; ++x) if (f->grid[z][x].type == TILE_WALL) ++socketBlocked;
+                            continue;
+                        }
+                        if (s->kind != SOCKET_CONSOLE && s->kind != SOCKET_POWER) continue;
                         for (int z = s->z0 - 1; z <= s->z1 + 1; ++z) for (int x = s->x0 - 1; x <= s->x1 + 1; ++x) if (x < 0 || z < 0 || x >= f->w || z >= f->h || f->grid[z][x].type == TILE_WALL) ++socketBlocked;
                     }
                     for (int i = 0; i < f->zoneCount; ++i) {
@@ -236,11 +243,11 @@ int main(void)
                         if (q->kind != ZONE_NORMAL && q->fill != ZONE_FILL_HALL) ++fillBad;
                         if (q->fill == ZONE_FILL_HALL || q->fill == ZONE_FILL_LOUNGE || q->fill == ZONE_FILL_CUBICLES || q->fill == ZONE_FILL_SAFE || q->fill == ZONE_FILL_ARENA) {
                             for (int k = 0; k < f->socketCount; ++k)
-                                if (f->sockets[k].zone == i && f->sockets[k].kind >= SOCKET_MISSION_S && f->sockets[k].kind <= SOCKET_SPECIAL && q->fill != ZONE_FILL_LOUNGE && q->fill != ZONE_FILL_HALL) ++roomBad;
+                                if (f->sockets[k].zone == i && Socket_IsMission(f->sockets[k].kind) && q->fill != ZONE_FILL_LOUNGE && q->fill != ZONE_FILL_HALL) ++roomBad;
                             continue;
                         }
                         const int zw = q->x1 - q->x0 + 1, zh = q->z1 - q->z0 + 1;
-                        for (int k = 0; k < f->socketCount; ++k) if (f->sockets[k].zone == i && f->sockets[k].kind >= SOCKET_MISSION_S) ++roomBad;     // a room leaves no space for these
+                        for (int k = 0; k < f->socketCount; ++k) if (f->sockets[k].zone == i && Socket_IsMission(f->sockets[k].kind)) ++roomBad;     // a room leaves no space for these
                         if (q->fill == ZONE_FILL_OFFICES) {
                             ++bySize[si][0];
                             int flipOk[2] = { 1, 1 };

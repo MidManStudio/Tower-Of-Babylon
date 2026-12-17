@@ -24,7 +24,13 @@ typedef struct {
     bool safe;                       // the floor asks for a safe zone
     int  missionS, missionM, missionL, special;     // how many mission sites of each size and special rooms it asks for (fewer are placed when no zone fits)
     int  stackLevels, stackHoles;                   // the levels of its stacked zone (0: none) and the holes wanted in each deck (round R4)
+    int  stairCount;                                // round R5: how many of the four corner bays hold a flight, 2 to 4 (mostly 2)
+    uint8_t stairMask;                              // which: bit c is corner c (CORNER_*)
 } FgRecipe;
+
+// How often a floor has more than two staircases, per mille: three about one floor in twenty, four about one in a hundred ("extremely rare").
+#define FG_STAIRS_THREE_PM 50
+#define FG_STAIRS_FOUR_PM  10
 
 static inline void FgRecipe_Make(const FgRecipeData *d, int floorNum, uint64_t seed64, FgRecipe *out)
 {
@@ -34,10 +40,23 @@ static inline void FgRecipe_Make(const FgRecipeData *d, int floorNum, uint64_t s
     out->safe = false;
     out->missionS = out->missionM = out->missionL = out->special = 0;
     out->stackLevels = out->stackHoles = 0;
+    out->stairCount = 2; out->stairMask = 0;
     // The rolls are always made, in this order, so that a change to one number does not move the others.
     const bool safeRoll = FgRng_Int(&rng, 0, d->safeOneIn - 1) == 0;
     const int rs = FgRng_Int(&rng, 0, d->smallMax), rm = FgRng_Int(&rng, 0, d->mediumMax), rl = FgRng_Int(&rng, 0, d->largeMax), rx = FgRng_Int(&rng, 0, d->specialMax);
     const int sr = FgRng_Int(&rng, 0, d->stackOneIn - 1), lr = FgRng_Int(&rng, 0, 999), hr = FgRng_Int(&rng, 0, 999);
+    // Round R5, drawn after the older rolls so that none of them moves: how many staircases and in which corners (a permutation of the four).
+    const int nr = FgRng_Int(&rng, 0, 999), pr = FgRng_Int(&rng, 0, 23);
+    out->stairCount = nr < FG_STAIRS_FOUR_PM ? 4 : (nr < FG_STAIRS_FOUR_PM + FG_STAIRS_THREE_PM ? 3 : 2);
+    {
+        int order[4] = { 0, 1, 2, 3 }, code = pr;
+        for (int i = 0; i < 3; ++i) {                              // the Lehmer code of pr: item i swaps with one of the items i .. 3
+            const int span = 4 - i, pick = i + code % span;
+            code /= span;
+            const int t = order[i]; order[i] = order[pick]; order[pick] = t;
+        }
+        for (int i = 0; i < out->stairCount; ++i) out->stairMask = (uint8_t)(out->stairMask | (1u << order[i]));
+    }
     if (out->kind == FLOOR_KIND_BOSS) return;                       // a boss floor is an arena and start rooms, nothing else
     if (floorNum >= d->stackFirst && sr == 0) {
         out->stackLevels = lr < d->levels4PerMille ? 4 : (lr < d->levels4PerMille + d->levels3PerMille ? 3 : 2);

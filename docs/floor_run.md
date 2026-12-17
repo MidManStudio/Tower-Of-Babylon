@@ -70,3 +70,12 @@ The first sequence test ran a clock that had already almost finished (the checks
 The game now runs its rules on fixed 30 Hz steps (`sim.md`), so `GameSim_Step` (`src/sim/game_sim.c`) calls `FloorGame_Tick` once per step (always `RUN_TICK_SECS`, `in->dt` unused). `FloorGame_Frame`, which keeps its own accumulator, is still there for callers with no steps and for the tests of frame-rate independence.
 
 - The clock used to call `AudioEvents_ConsoleStart/Unlocked/CountTick/Collapse`, `Hud_Toast` and `DrawFloorMapCollapse` itself, which tied it to the audio, the HUD and the renderer and made it impossible to link in a program with no window. They are now the sinks and the getter above; `tests/floor_game_headless.c` catches the sinks with stand-ins for `SimOut_Sound` and `SimOut_Toast` and reads the wave with `FloorGame_CollapseWave` (its 28 checks are unchanged), and `tests/game_sim_headless.c` checks the whole path through the simulation.
+
+## Round R5: portals, the generator, the elevator
+
+`FloorRun_SetDoors` gives up to four portals (the collapse is the union of the circles); `FloorRun_SetGenerator` / `FloorRun_SetElevator` add the generator and the
+elevator to a floor. Generator: USE held `genHoldSecs` (6 s) starts it, it drains when let go, once started it runs `genRunSecs` (40 s) by itself, posting
+`RUN_EV_GEN_MONSTER` `genMonsters` (14) times, then `RUN_EV_POWER_ON`. Elevator: `ELEV_LOCKED` until the terminal is done and the power is on (a floor with no
+generator needs no power), then `ELEV_SHUT`; `FloorRun_ElevatorPress(r, insideCar)` opens it from outside and closes it from inside; a car that is empty as the
+door closes opens again; shut, it "moves" `elevTravelSecs` (6 s) and posts `RUN_EV_ELEV_ARRIVE`; the caller loads the next floor. These numbers are defaults
+(`FloorRun_DefaultConfig`); `floor_config.c` starts from them, so the `.mdix` document does not have to carry them yet.

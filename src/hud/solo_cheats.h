@@ -23,11 +23,16 @@ typedef enum {
     SCO_TO_STAIR,                                        // 13: to the foot of the stacked zone's first stair
     SCO_GO,                                              // 14: the FLOOR page's button: make the floor chosen there (SoloCheat_Floor, SoloCheat_Size)
     SCO_NEXT_STACK,                                      // 15: the FLOOR page's other button: pick the next floor that has a stacked zone
+    SCO_TO_BAY, SCO_TO_PORTAL, SCO_TO_ELEVATOR,          // 16 to 18: the PLACES page (round R5): the foot of the next staircase, the top of it, the elevator
+    SCO_TO_GENERATOR, SCO_POWER_ON, SCO_TO_SPAWN,        // 19 to 21: the generator, the power on at once, the next spawn room (north, east, south, west)
     SCO_COUNT
 } SoloCheatOp;
 #define SCO_PAGE_OPS 13                                  // ops 1 to 13 are the buttons of the CHEATS page
 
-typedef enum { SCP_CHEATS = 0, SCP_FLOOR = 1 } SoloCheatPage;
+typedef enum { SCP_CHEATS = 0, SCP_FLOOR = 1, SCP_PLACES = 2 } SoloCheatPage;
+#define SCP_COUNT 3
+#define SCO_PLACE_FIRST SCO_TO_BAY                        // ops 16 to 21 are the buttons of the PLACES page
+#define SCO_PLACE_LAST  SCO_TO_SPAWN
 
 #define SOLO_FLOOR_MAX 999                               // the highest floor number the panel will pick
 
@@ -54,6 +59,7 @@ UiRect SoloCheat_Button(void);                           // the CHEAT button: be
 UiRect SoloCheat_Panel(void);                            // the panel (where the stats popup is)
 UiRect SoloCheat_Exit(void);                             // its X
 UiRect SoloCheat_Tab(int page);                          // the tab of a page
+UiRect SoloCheat_PlaceRow(int op);                      // the button of a cheat of the PLACES page (SCO_PLACE_FIRST to SCO_PLACE_LAST); an empty rect for any other number
 UiRect SoloCheat_Row(int op);                            // the button of a cheat of the CHEATS page (1 to SCO_PAGE_OPS); an empty rect for any other number
 // The FLOOR page. Row 0 is the floor number, row 1 the size. `k` 0 to 3 are the four step buttons of the row, 4 is the box that shows the value (not a button).
 UiRect SoloCheat_StepBtn(int row, int k);

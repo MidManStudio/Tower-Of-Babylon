@@ -59,6 +59,7 @@ static NetCmd Script(void *user, uint32_t t)
     return NetCmd_Make(mx, my, 0.7f * (float)k + 0.02f * (float)t, 0.1f * sinf((float)t * 0.05f), b);
 }
 
+
 static NetCmdFn g_script = Script;                 // what the clients' fingers do (a test may swap it)
 static uint32_t g_oneShotTick;
 static NetCmd OneShot(void *user, uint32_t t)      // walk to the right; at one tick press sprint and dive together, then go quiet for good
@@ -125,6 +126,8 @@ static uint32_t Rng(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; 
 
 int main(void)
 {
+    FloorGen_TestOpenSpawn(1);       // round R5: a player starts in a spawn room; the movement scenarios need open ground round it (server and client both make the floor)
+
     uint8_t buf[NET_MTU];
 
     printf("the wire\n");

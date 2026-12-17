@@ -128,19 +128,18 @@ bool Swarm_Spawn(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, uint32_t
     static float cd[MAP_MAX * MAP_MAX];
     int n = 0;
     float farthest = 0.0f;
-    const FloorShell sh = Floor_Shell(map);
     for (int z = 1; z < map->h - 1; ++z)
         for (int x = 1; x < map->w - 1; ++x) {
             if (Floor_Reserved(map, x, z) || Floor_NoSpawn(map, x, z)) continue;
             const TileType type = Floor_Type(map, 0, x, z);
             if (type != TILE_FLOOR && type != TILE_CORRIDOR) continue;
-            if (x >= sh.wallX && (z <= sh.upAlcoveZ1 || z >= sh.downAlcoveZ0)) continue;     // the alcoves (the stairs stand in them)
+            if (Floor_BayAt(map, x, z) >= 0) continue;                                      // the stair bays (the flights stand in them)
             int open = 1;
             for (int dz = -1; dz <= 1 && open; ++dz) for (int dx = -1; dx <= 1; ++dx) if (Floor_GroundBlocked(map, x + dx, z + dz)) { open = 0; break; }
             if (!open) continue;
             const float wx = Tile_ToWorld(x), wz = Tile_ToWorld(z);
-            const float d1 = hypotf(wx - map->startX, wz - map->startZ), d2 = hypotf(wx - map->arriveAboveX, wz - map->arriveAboveZ);
-            const float d = d1 < d2 ? d1 : d2;
+            const float d0 = hypotf(wx - map->startX, wz - map->startZ), d1 = Floor_ArrivalDist(map, wx, wz);
+            const float d = d0 < d1 ? d0 : d1;                       // the spawn rooms, and the old start point (the first room's middle; all there is on a floor built by hand)
             cx[n] = x; cz[n] = z; cd[n] = d; ++n;
             if (d > farthest) farthest = d;
         }
@@ -225,7 +224,7 @@ static void CollideDot(const Swarm *s, const FloorMap *map, const SwarmTarget *p
                 }
             }
         // The flight of stairs stands in the up alcove (x from ALC_X0, z up to UP_Z1): a dot there is pushed out of its steps.
-        if (p->x > ALC_X0 - 0.5f && p->z < UP_Z1 + 0.5f) Stair_PushOutSphere(p, r);
+        Stair_PushOutSphere(map, p, r);
     }
     if (pl && pl->radius > 0.0f) {                                                         // the player's body is a cylinder; a dot does not pass through it
         if (p->y > pl->pos.y - r && p->y < pl->pos.y + pl->height + r) {

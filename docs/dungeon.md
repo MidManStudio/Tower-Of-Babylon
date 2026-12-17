@@ -188,6 +188,68 @@ Stage `fill` runs after the protect mask and before the halls. Every `ZONE_NORMA
 
 The accessors against an oracle written in the test straight from the storage, on 40 generated floors of five sizes (45 by 45, 64 by 64, 100 by 70, 128 by 128, 45 by 128) and a ring of three tiles round each (so tiles outside the floor are tried), after checking that the shell of 45 by 45 is the old macros and that the shell and the pads, doors and arrival point of each size stand where the numbers say: `Floor_Solid` (and `Tile_IsSolid`), the wall class, the wall top, `Floor_Type`, `Floor_Variant`, `Floor_Flags`, `Floor_Reserved`, `Floor_HasCeiling`, `Floor_CeilY` at the middle and near the four corners of a tile at four heights (the next deck up on a stacked floor), that an upper level is open only over the open deck of the stacked zone, `Floor_RoofY` (also with no floor), and `Floor_TileOfWorld` for negative coordinates. Then the guard: it reads the ten moved source files (run from the project root) and fails if any holds `grid[`, `->grid`, `.grid`, `Tile_IsSolid`, `Tile_InBounds`, `TILE_WALL`, `WALL_HEIGHT` or a 45 by 45 constant (`MAP_WIDTH`, `MAP_HEIGHT`, `STAIR_WALL_X`, the alcove, door, pad, arrival, approach and hall macros) in code (a comment may mention them); the detector is first tried on eleven lines it must and must not catch. `GenerateFloorMapSized` clamping is checked too. Broken on purpose in copies, each caught: outside the floor not solid, a wall top on open tiles, the down alcove keeping its ceiling, `Floor_CeilY` always the roof, the variant always 0, `Floor_Reserved` inverted, `Floor_TileOfWorld` truncating, a 5 m roof, a width one short, and a direct grid read planted in `pickups.c`. Since R1 it also checks that floor 1 has a `Floor_StartPoint` for slot 0 whenever it has a start room.
 
+## Round R5: stair bays, spawn rooms, the elevator, the generator (the tower's new layout)
+
+Every floor, whatever its size, now has the same fixed places. This replaces the east strip with its two alcoves, the single flight, the single door
+and the floor-1-only start rooms.
+
+- **Four stair bays**, one in each corner: a 9 by 9 block (border and wall ring included, 7 by 7 open inside) with a door of three tiles in the wall that
+  faces the floor. Two to four of them hold a flight (`FloorMap.stairMask`, bit c for corner c: 0 NW, 1 NE, 2 SW, 3 SE; the recipe draws the count,
+  about 94 % two, 5 % three, 1 % four, and which corners, after the older rolls so none of them moves). The others are solid all through.
+  The flight is the old one (the north east alcove of a 45 by 45 floor, `stair_layout.h`), four storeys of it one above the other: 32 m. The upper
+  storeys' steps are slabs half a metre thick that hang free, so the floor under them stays open; a connector slab joins each storey's top landing to
+  the next storey's foot. Every bay is that layout mirrored and moved: `Bay_*` in `dungeon_types.h` take a point of the base frame to a corner and back
+  (a tile's centre is at 2 m times its index, so the mirror about the floor's middle is about `(size - 1)` tiles).
+- **A warp portal** in the west wall (mirrored with the bay) over the top landing, at 32 m. It replaces the door. A player who steps into an open one
+  is taken to the next floor and stands in the spawn room that floor gives the team. All portals open together when the clock ends; the collapse runs
+  toward the nearest of them (`FloorRun_Gone` is the union of the circles). The shaft has its own invisible walls above the tile walls (6 m) so a body
+  on the flight cannot walk out over them, and the doorway is shut above head height.
+- **Four spawn rooms**, 9 long by 5 deep, flush with the middle of each edge (index 0 north, 1 east, 2 south, 3 west), a door of three tiles in the long
+  side. The same on every floor; which team uses which rotates: `Floor_SpawnRoomFor(f, team, teams)` is `(floor - 1 + team) mod 4`, and with two
+  teams `team * 2` so that they face each other. `Floor_SpawnPoint` gives the middle and the yaw; `startX/startZ` is room 0.
+- **The elevator**: a 5 by 5 block on the exact middle of the floor, the car (3 by 3) inside, a door of three tiles in one side (the side turns with
+  the floor number). The generator leaves the door tiles open and flags them `CELL_DOOR`; the simulation shuts and opens them
+  (`floor_elevator.h`, header only), so the door is part of the map. The floor hash sees them as generated. Not on a boss floor (the boss stands in
+  the middle). **The tower goes one way**: the car never goes back.
+- **The generator** (`SOCKET_POWER`, 3 by 3): the power mission, a stand-in. Hold USE to start it, it runs 40 s by itself and calls 14 monsters, then the
+  power is on. Not on a boss floor.
+- **The terminal** (the console) unlocks the portals (at the end of the clock, as before) and the elevator; the elevator also needs the power (when the
+  floor has a generator). The elevator: press its button outside to open, step in, press the button inside to close, it "moves" for 6 s and the
+  next floor is loaded with the car's door open there (`FloorRun` states `ELEV_*`, events `RUN_EV_ELEV_*`; `docs/floor_run.md`).
+- **The skeleton** (`fg_skeleton.h`): the grid covers the whole floor with an odd number of columns and rows (3 on 45 and 64, up to 9), so the
+  middle cell holds the middle of the floor. The boundary nearest each corner keeps 14 tiles from it (the corner zone holds a bay), the middle cell
+  keeps 8 tiles each side of the middle. The corner, edge and middle cells are never merged. No fairness rule (the layout is the same from every spawn
+  room); the console and the generator go to the zones farthest from the spawn rooms where a 3 by 3 has room.
+- **Safe zones and stacked zones** need a zone with none of those places, so they appear from 100 or so tiles up only (a 45 or 64 floor has 3 by 3 zones and
+  each holds a bay, a spawn room or the elevator). Boss floors: one arena zone with the four bays and four spawn rooms in it, no start rooms (round R3's
+  are retired), no elevator, no generator.
+- **Quality targets**: the gindema program is unchanged, so `pathLength` is now the longest walk over the four spawn rooms of spawn room, console, then the
+  farthest flight or generator then elevator. Measured: every floor passes on the first attempt, the route target no longer filters.
+- `FG_GEN_VERSION` is 6: every floor changed; the 56 goldens and the RNG vectors are re-pinned (the vectors from an independent Python port that first
+  reproduced the old ones).
+
+### The stairs as instance code (a first step of the merge)
+
+`Staircase_GroundHeight`, `Staircase_Blocked`, `Stair_Raycast`, `Stair_PushOutSphere`, `Stair_SurfaceDistance`, `Stair_ChaseWaypoint` and `DrawStairs` all take
+the `FloorMap` now. The process-global `Staircase_SetFrame` is gone, so a client, a server and the single player all see the same stairs from the same
+map, and the multiplayer view (`play_ui.c`) draws four flights with no code of its own. The monsters' route is a polyline over the storeys; the storey
+of a point follows from its height (the top landing of a storey is level with the next storey's foot and over the same plan: a point of lane B at that
+exact height is still the lower storey's, the connector is the next's).
+
+### `floor_elevator.h`, `floor_game.c` (round R5)
+
+`FloorGame_NewFloor(map, n, cleared, viaElevator)`; `FloorGameIn` gained `usePressed` and `useHeldAny`, `FloorGameOut` gained `elevatorArrived`.
+`GameSim_FindNearSites` says what the HUD prompt is (generator, elevator open/close/locked). The sim: `NextFloor(s, viaElevator)`.
+
+### Known limits of round R5
+
+- The corner stair areas have no corridors of their own yet (the doorway and the landings are all there is); sizes of the bays and rooms are my
+  reading of the picture, not confirmed.
+- No stacked zone and no safe zone on floors of 45 and 64 tiles.
+- Online: floors, stairs, enemies' walking rules and the drawing are shared (the same `FloorMap`), but the server does not run the clock, the portals, the
+  generator or the elevator yet: that is the parity step 3 (`docs/parity.md`).
+- The elevator's button and the generator's hold are the single player's (`GameSim`); nothing is replicated.
+
 ## CI and Workflows
 
 None. Build and run through `mray.py` (option 2 and 3). Run the headless test locally with the command in `tests/dungeon_headless.c`.

@@ -227,8 +227,9 @@ int main(void)
         // The flight of stairs in the up alcove is solid: a round stops at it (it used to go straight through).
         {
             static FloorMap hall;
-            hall.w = MAP_WIDTH; hall.h = MAP_HEIGHT;
             memset(&hall, 0, sizeof hall);
+            hall.w = MAP_WIDTH; hall.h = MAP_HEIGHT;
+            hall.stairMask = 1u << CORNER_NE;                     // round R5: the flight is the north east bay's
             for (int z = 0; z < MAP_HEIGHT; ++z) for (int x = 0; x < MAP_WIDTH; ++x) hall.grid[z][x].type = TILE_FLOOR;   // open, so only the stairs are in the way
 
             InitProjectilesSystem(); ClearTargets();

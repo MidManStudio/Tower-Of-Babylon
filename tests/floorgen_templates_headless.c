@@ -352,15 +352,15 @@ int main(void)
                     if (f->dataHash != FG_DATA_HASH) ++badHash;
                     int perKind[9] = { 0 };
                     int zoneUsed[ZONES_MAX]; memset(zoneUsed, 0, sizeof zoneUsed);
-                    int consoleZone = -1, startZone[4] = { -1, -1, -1, -1 }, ns = 0;
+                    int consoleZone = -1, startZone[16], ns = 0;
                     for (int i = 0; i < f->socketCount; ++i) {
                         const Socket *s = &f->sockets[i];
                         if (s->kind == SOCKET_CONSOLE) consoleZone = s->zone;
-                        if (s->kind == SOCKET_START && ns < 4) startZone[ns++] = s->zone;
+                        if ((s->kind == SOCKET_START || s->kind == SOCKET_SPAWN || s->kind == SOCKET_STAIRS || s->kind == SOCKET_ELEVATOR || s->kind == SOCKET_POWER) && ns < 16) startZone[ns++] = s->zone;
                     }
                     for (int i = 0; i < f->socketCount; ++i) {
                         const Socket *s = &f->sockets[i];
-                        if (s->kind < SOCKET_MISSION_S) continue;
+                        if (!Socket_IsMission(s->kind)) continue;
                         ++perKind[s->kind]; ++rooms[s->kind];
                         const int zi = ZoneOfSocket(s);
                         if (zi >= f->zoneCount || zoneUsed[zi]++) { ++badSharing; continue; }
@@ -424,7 +424,7 @@ int main(void)
         Check(badMatch == 0, "every room on a map is its template in one orientation, cell for cell: walls, cover class and variant, open ground, doors, the CELL_SOCKET mark");
         Check(badMarkers == 0, "it has a marker on each spot of the template (sentinel, shop, loot, monster, boss) and on nothing else");
         Check(badDoorsLane == 0, "every door opens on open ground, and a lane of 3 open tiles runs all round the room");
-        Check(badZone == 0 && badSharing == 0, "a room is inside a normal zone, 3 tiles from its walls, one room to a zone, and never in the console's zone, a start's or the safe zone");
+        Check(badZone == 0 && badSharing == 0, "a room is inside a normal zone, 3 tiles from its walls, one room to a zone, and never in the console's zone, one with a start, spawn room, stair bay, elevator or generator, or the safe zone");
         Check(badSlot == 0 && badKind == 0, "its slot is a real template of the socket's kind, open on that floor");
         Check(badOver == 0 && badFallback == 0 && badHash == 0, "a floor has no more rooms of a kind than the recipe asks, none on a boss floor or in the fallback layout, and carries the data hash");
         Check(badFlags == 0, "the socket mark is on footprints only");

@@ -129,3 +129,9 @@ About 90 breakages across the spot picker, the shield, the hurt counter and the 
 - the pump's time: just short of 0.55 s is silent, at it is heard, a frame as long as the whole wait brings it, a NaN or negative frame moves nothing, six at once come out four and two.
 
 Accepted (equivalent): the NaN / infinity guards in the picker's distance (a NaN or infinite distance never beats the best, so the guards only say so out loud); the "nobody else" early return (the nearest of nobody is far); the tie-breaking `>=` against `>` at equal scores (the same score either way).
+
+## Round R5 notes
+
+A stacked zone and a safe zone need a zone without a bay, a spawn room or the elevator: the tests that look for them use floors of 100 or 128 tiles. The network tests call
+`FloorGen_TestOpenSpawn(1)` (a player starts in a 7 by 3 spawn room and the movement scenarios need room). Hand-built floors in tests set `stairMask` (the flight is the north
+east bay's, `1u << CORNER_NE`) and must clear `cover`, `socketCount` and `zoneCount` themselves. `tests/stairs_headless.c` walks the real player controller up every flight.

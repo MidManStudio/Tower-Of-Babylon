@@ -156,6 +156,12 @@ static void DoSoloCheat(SoloCheatOp op)
         case SCO_TO_CONSOLE: GameSim_CheatToConsole(&g_sim); break;
         case SCO_TO_DOOR:    GameSim_CheatToDoor(&g_sim); break;
         case SCO_TO_STAIR:   GameSim_CheatToStair(&g_sim); break;
+        case SCO_TO_BAY:       { static int n = 0; if (!GameSim_CheatToBay(&g_sim, n)) { n = 0; GameSim_CheatToBay(&g_sim, 0); } n = (n + 1) % CORNERS; } break;
+        case SCO_TO_PORTAL:    { static int n = 0; if (!GameSim_CheatToPortal(&g_sim, n)) { n = 0; GameSim_CheatToPortal(&g_sim, 0); } n = (n + 1) % CORNERS; } break;
+        case SCO_TO_ELEVATOR:  GameSim_CheatToElevator(&g_sim); break;
+        case SCO_TO_GENERATOR: GameSim_CheatToGenerator(&g_sim); break;
+        case SCO_POWER_ON:     GameSim_CheatPowerOn(&g_sim); break;
+        case SCO_TO_SPAWN:     { static int room = 0; GameSim_CheatToSpawn(&g_sim, room); room = (room + 1) & 3; } break;
         case SCO_NEXT_STACK: SoloCheat_Select(GameSim_NextStackedFloor(&g_sim, SoloCheat_Floor()), SoloCheat_Size()); break;
         case SCO_GO:         GameSim_JumpToFloor(&g_sim, SoloCheat_Floor(), SoloCheat_Size()); SoloCheat_Close(); break;     // the lights are rebuilt by the SIMEV_FLOOR it queues
         default: break;
@@ -241,7 +247,6 @@ static void MenuAudio(float dt, bool gesture)
 static void BeginRun(void)
 {
     g_screen = SCREEN_GAME;
-    Staircase_SetFrame(g_sim.map->w, g_sim.map->h);   // the stair code follows the floor in play (a session may have set 45)
     if (g_netLightingDirty) { Lighting_BuildForFloor(g_sim.map, g_sim.window.currentFloor); g_netLightingDirty = false; }   // a session's floor was the last one lit
     FixedStep_Init(&g_simStep, SIM_STEP_SECS, SIM_MAX_STEPS_PER_FRAME);   // the game starts from a clean clock
     SimCmd_Init(&g_simCmd);
@@ -252,7 +257,6 @@ static void BeginRun(void)
 // player does when they appear (yaw 0, as the floor's spawn faces), and the leave key has not been pressed.
 static void BeginNetPlay(void)
 {
-    Staircase_SetFrame(MAP_WIDTH, MAP_HEIGHT);     // online floors are 45 by 45 whatever TOWER_FLOOR_TILES is (src/net makes them)
     NetPlay_Init(&g_netPlay, 0.0f);
     NetSession_SetCommands(&g_session, NetPlay_CmdFn, &g_netPlay);
     g_leaveArmed = 0.0f;
@@ -611,8 +615,9 @@ static void Frame(void)
     if (dt > MAX_FRAME_DT) dt = MAX_FRAME_DT;
     GameConfig_Poll();                // swaps in the .mdix files as soon as the DixScript wasm has started (web builds)
 
-    int nearDoor, nearPickup; bool nearConsole;
+    int nearDoor, nearPickup, nearElev; bool nearConsole, nearGen;
     GameSim_FindNear(&g_sim, &nearDoor, &nearPickup, &nearConsole);
+    GameSim_FindNearSites(&g_sim, &nearGen, &nearElev);
 
     // Taps this frame: the STATS button and popup, the INV button, the inventory screen.
     const bool wasOpen = g_sim.invOpen;
@@ -628,7 +633,7 @@ static void Frame(void)
     Hud_Update(dt);
     ApplySimEvents();                 // what a tap on the inventory did
 
-    bool useAvailable = (nearDoor >= 0 || nearPickup >= 0 || nearConsole) && !g_sim.invOpen;
+    bool useAvailable = (nearDoor >= 0 || nearPickup >= 0 || nearConsole || nearGen || nearElev > 0) && !g_sim.invOpen;
 
     // What the player wants this frame, from whatever the platform has: fingers, mouse, keyboard (src/input). The context says
     // which controls are live: nothing while a door opens or the player is dead, only walking with the inventory open,
@@ -688,7 +693,8 @@ static void Frame(void)
 
     // What the steps changed, as the screen and the speakers see it.
     GameSim_FindNear(&g_sim, &nearDoor, &nearPickup, &nearConsole);
-    useAvailable = (nearDoor >= 0 || nearPickup >= 0 || nearConsole) && !g_sim.invOpen;
+    GameSim_FindNearSites(&g_sim, &nearGen, &nearElev);
+    useAvailable = (nearDoor >= 0 || nearPickup >= 0 || nearConsole || nearGen || nearElev > 0) && !g_sim.invOpen;
 
     // The flashlight: drains while on, flickers when low, and its beam follows where the camera looks (every frame, so the beam
     // is never behind the view; its charge drains by time, so the frame rate does not change it).
@@ -718,7 +724,9 @@ static void Frame(void)
     {   // where the collapse of the floor has got to, for the renderer
         float cx, cz, cr;
         FloorGame_CollapseWave(&cx, &cz, &cr);
-        DrawFloorMapCollapse(cx, cz, cr);
+        float centresX[4], centresZ[4];
+        const int centres = FloorGame_CollapseCentres(centresX, centresZ);      // one per portal: the floor is held up by the nearest (round R5)
+        DrawFloorMapCollapseMulti(centresX, centresZ, centres, cr);
     }
 
     // Drawn between the last two steps: the camera, the monsters and the shots are blended that far from where the last step began.
@@ -770,7 +778,7 @@ static void Frame(void)
             DrawEnemiesSystem(g_sim.player.position); // Render the enemies, with attack and hit animations
             Swarm_Draw(&g_sim.swarm, viewCam.position, alpha);     // the worm swarm and, as a thin red frame, its health box
 
-            DrawStairs(g_sim.map, g_sim.doorOpen, g_sim.player.position);
+            DrawStairs(g_sim.map, g_sim.portalOpen, g_sim.player.position);
             FloorGame_Draw(g_sim.player.position, (float)GetTime());
             Highp_FlashlightOff();                              // the tracers, the hands and the screen are not lit by the beam
             DrawProjectilesSystem(viewCam.position);      // light that adds to what is behind it: after everything opaque
@@ -842,12 +850,18 @@ static void Frame(void)
             hv.floorInfo = floorInfo;
             hv.useShown = useAvailable;
             if (useAvailable) {
-                hv.useLocked = nearDoor >= 0 && Staircase_DoorLocked((DoorId)nearDoor, g_sim.map);
-                hv.useLabel = hv.useLocked ? "LOCKED" : (nearDoor == DOOR_UP ? "DOOR\nUP" : "DOOR\nDOWN");
+                hv.useLocked = (nearDoor >= 0 && !FloorGame_PortalOpen()) || (nearDoor < 0 && nearPickup < 0 && nearElev == 3);
+                hv.useLabel = hv.useLocked ? "LOCKED" : "PORTAL";
                 if (nearDoor < 0 && nearPickup >= 0) {
                     static char pick[40];
                     snprintf(pick, sizeof pick, "PICKUP\n%s", Pickup_Label(Pickups_Get(nearPickup)->kind));
                     hv.useLabel = pick;
+                } else if (nearDoor < 0 && nearElev == 1) {
+                    hv.useLabel = "OPEN\nELEVATOR";
+                } else if (nearDoor < 0 && nearElev == 2) {
+                    hv.useLabel = "CLOSE\nDOOR";                   // the button inside the car
+                } else if (nearDoor < 0 && nearGen) {
+                    hv.useLabel = "HOLD\nGENERATOR";
                 } else if (nearDoor < 0) {
                     hv.useLabel = "HOLD\nUNLOCK";                  // the stair clock's console
                 }

@@ -6,7 +6,6 @@
 #define STAIRCASE_H
 
 #include <stdbool.h>
-
 #include "raylib.h"
 #include "dungeon_types.h"
 
@@ -14,50 +13,28 @@
 #define STEP_RISE    0.25f
 #define STEP_UP_MAX  0.30f
 
-typedef enum {
-    DOOR_UP = 0,    // top of the flight in the up alcove, leads to the next floor
-    DOOR_DOWN,      // floor level in the down alcove, leads to the floor below
-    DOOR_COUNT
-} DoorId;
+// Round R5: up to four flights per floor, one in each corner bay named by FloorMap.stairMask (dungeon_types.h, "the four stair bays"), each
+// four storeys (32 m) tall with a warp portal at the top. Nothing here is global state: every call takes the floor. The solid geometry
+// is in stair_collision.h; this file is the player's two queries, the places a flight is entered and left, and the drawing.
 
 // ---- Physics ---------------------------------------------------------------
-// Height of the highest standable surface under (x, z) that is no more than
-// STEP_UP_MAX above y. Never below 0 (the floor).
-// Tells the stair code how big the floor in use is. The shell stands 9 tiles in from the east edge and the down alcove 9 from the
-// south edge, so on a floor bigger than 45 by 45 everything here moves by (size - 45) tiles. Call it whenever the size of the floor
-// in play changes (FloorWindow_Init does); the default is 45 by 45, which is what every older test builds. One size at a time.
-void Staircase_SetFrame(int floorW, int floorH);
+// Height of the highest standable surface under (x, z) that is no more than STEP_UP_MAX above y. Never below 0 (the floor).
+float Staircase_GroundHeight(const FloorMap *floor, float x, float z, float y);
 
-float Staircase_GroundHeight(float x, float z, float y);
+// True when a body of the given radius and height standing at (x, z, y) would be inside a stair block, railing or shaft wall that it cannot
+// step onto.
+bool Staircase_Blocked(const FloorMap *floor, float x, float z, float radius, float y, float height);
 
-// True when a body of the given radius and height standing at (x, z, y) would be
-// inside a stair block or railing that it cannot step onto.
-bool Staircase_Blocked(float x, float z, float radius, float y, float height);
+// ---- Places -----------------------------------------------------------------
+// The foot of corner c's flight: the open tile in front of the bay's door, and which way a player looks to walk in (the yaw along (sin, cos)).
+void Staircase_FootPoint(const FloorMap *floor, int corner, Vector3 *pos, float *yaw);
 
-// ---- Doors -----------------------------------------------------------------
-// True when the player is close enough to the door to use it.
-bool Staircase_DoorInRange(DoorId id, Vector3 playerPos);
-
-// The down door of floor 1 is locked. The up door is never locked.
-bool Staircase_DoorLocked(DoorId id, const FloorMap *floor);
-
-// The up door is shut until the stair clock opens it (src/floor): the game sets this each frame. Off by default, so a test or a
-// floor with no clock has an up door that is never locked.
-void Staircase_SetUpDoorLocked(bool locked);
-
-// Where a door is in the floor (the middle of its opening on the wall), for the clock's wave to run toward.
-void Staircase_DoorPosition(DoorId id, float *x, float *z);
-
-// Where the player stands, and which way they face, after coming out of a door.
-// Below: came up from the floor beneath, stands in front of this floor's down door.
-// Above: came down from the floor above, stands on the top landing by the up door.
-void Staircase_SpawnBelow(Vector3 *pos, float *yaw);
-void Staircase_SpawnAbove(Vector3 *pos, float *yaw);
+// The top landing of corner c's flight, standing in front of the portal and facing it.
+void Staircase_TopPoint(const FloorMap *floor, int corner, Vector3 *pos, float *yaw);
 
 // ---- Drawing ---------------------------------------------------------------
-// Draws the stair shaft above the up alcove, the flight, both doors and the
-// railings. doorOpen[id] runs from 0 (closed) to 1 (open).
-// Only what is within 34 m of viewer is drawn.
-void DrawStairs(const FloorMap *floor, const float doorOpen[DOOR_COUNT], Vector3 viewer);
+// Draws the flights of the floor that are built: the shaft, the four storeys, the railings, the portal at the top. portalOpen[c] runs from 0
+// (dark, shut) to 1 (open) for corner c. Only what is within range of the viewer is drawn.
+void DrawStairs(const FloorMap *floor, const float portalOpen[CORNERS], Vector3 viewer);
 
 #endif

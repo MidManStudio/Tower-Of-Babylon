@@ -32,11 +32,11 @@ void SoloCheat_Draw(const SoloCheatView *v)
 
     const UiRect p = SoloCheat_Panel();
     Box(p, Fade(BLACK, 0.88f), Fade(ORANGE, 0.9f));
-    for (int pg = 0; pg < 2; ++pg) {
+    for (int pg = 0; pg < SCP_COUNT; ++pg) {
         const UiRect t = SoloCheat_Tab(pg);
         const bool on = SoloCheat_Page() == pg;
         Box(t, on ? Fade(ORANGE, 0.9f) : Fade((Color){ 40, 40, 55, 255 }, 0.95f), Fade(WHITE, on ? 0.9f : 0.45f));
-        Centred(t, pg == SCP_CHEATS ? "CHEATS" : "FLOOR", 15, on ? BLACK : WHITE);
+        Centred(t, pg == SCP_CHEATS ? "CHEATS" : (pg == SCP_FLOOR ? "FLOOR" : "PLACES"), 15, on ? BLACK : WHITE);
     }
     const UiRect x = SoloCheat_Exit();
     Box(x, Fade((Color){ 90, 20, 20, 255 }, 0.9f), Fade(WHITE, 0.7f));
@@ -49,6 +49,15 @@ void SoloCheat_Draw(const SoloCheatView *v)
             Box(r, on ? Fade((Color){ 30, 120, 50, 255 }, 0.95f) : Fade((Color){ 40, 40, 55, 255 }, 0.95f), Fade(WHITE, on ? 0.9f : 0.45f));
             DrawText(SoloCheat_Label(i), (int)r.x + 6, (int)r.y + 8, 12, WHITE);
             if (sw) { const char *t = on ? "ON" : "OFF"; DrawText(t, (int)(r.x + r.w) - 6 - MeasureText(t, 12), (int)r.y + 8, 12, on ? GREEN : GRAY); }
+        }
+        return;
+    }
+
+    if (SoloCheat_Page() == SCP_PLACES) {
+        for (int i = SCO_PLACE_FIRST; i <= SCO_PLACE_LAST; ++i) {
+            const UiRect r = SoloCheat_PlaceRow(i);
+            Box(r, Fade((Color){ 40, 40, 55, 255 }, 0.95f), Fade(WHITE, 0.45f));
+            DrawText(SoloCheat_Label(i), (int)r.x + 6, (int)r.y + 8, 12, WHITE);
         }
         return;
     }
