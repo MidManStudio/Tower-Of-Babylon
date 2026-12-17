@@ -20,8 +20,8 @@ void NetModes_Set(const NetMode *rows, int n)
 void NetModes_Defaults(void)
 {
     static const NetMode d[2] = {
-        { "team", "TEAM",         1, true,  0.0f },
-        { "ffa",  "FREE FOR ALL", 0, false, 5.0f },
+        { .id = "team", .name = "TEAM",         .teams = 1, .downed = true,  .respawnSecs = 0.0f, .protectSecs = 0.0f },
+        { .id = "ffa",  .name = "FREE FOR ALL", .teams = 0, .downed = false, .respawnSecs = 5.0f, .protectSecs = 3.0f },
     };
     NetModes_Set(d, 2);
 }

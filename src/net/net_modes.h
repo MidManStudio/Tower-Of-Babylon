@@ -21,6 +21,7 @@ typedef struct {
     int   teams;            // 0: every player alone; 1 to NET_TEAMS_MAX: that many teams
     bool  downed;           // at 0 health: downed (a teammate can revive) rather than out at once
     float respawnSecs;      // 0: out for good; else back after this long
+    float protectSecs;      // a player who has just come back (respawned) cannot be hurt for this long, or until they attack (docs/spawn.md); 0: no protection
 } NetMode;
 
 int            NetModes_Count(void);                       // 1 or more: the file's modes, or the two built-in ones until it is loaded

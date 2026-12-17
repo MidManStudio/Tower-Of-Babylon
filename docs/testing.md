@@ -56,6 +56,7 @@ Each file holds its own `main()` inside a macro (`-DNAME_HEADLESS_TEST`) so mray
 | `play_fx_headless.c` | what a session's screen shows of shots and blows (`play_fx.c`, `docs/net_shots.md`): another player's shot from the wire becomes the pellets the server planned (eight of a shotgun's, within a hundredth of a direction), the hands, a pipe, a weapon that does not exist and a shot with no pellets fly nothing, the player's own shot is planned from their camera, tracers end on a creature's body and on the wall at the end of the room with a spark, and the hit marker follows the server's counters (the first call only learns them, wrapping at 256, a kill, the fade) (47 checks, 15 deliberate breakages caught: and with the hit burst, the flinch, the flash fade and the death burst). |
 | `net_shot_headless.c` | the foundations for shooting in a networked game: the shot seed, the server's pose history and its rewind, the view lag a client puts on a command, and on a loopback link that the rewound pose is the pose the shooter's screen showed | `net_shots.md` |
 | `net_aim_lean_headless.c` | aiming down the sights and leaning in a session: when a gun is ready, the aimed spread, the sights easing in and out and slowing the walk, the lean at a corner and the eye a shot leaves from, the owner state and the gap that makes the screen correct itself, the fire pad's bit, and on a loopback link that prediction and server run the same sights and lean (the server's narrowed spread and leaned shot origin are in `net_gvex_test.c`) | `aim_lean.md` |
+| `net_spawn_headless.c` | where a player appears (`spawn.md`): the start when nobody is near, otherwise the clear, walkable spot farthest from the nearest player; the real picker against an independent long-hand one on 400 random wall layouts. The server's use of it, the protection after a respawn and the hurt counter are in `net_gvex_test.c` | `spawn.md` |
 | `obstacles_headless.c` | the props' suspend switch (a networked game has no props): collision and drawing off and back on | `net.md` |
 | `floorgen_rng_headless.c` | the floor generator's random numbers: PCG32 vectors, SplitMix64, the 32-bit range threshold, stream keys, and each rule broken on purpose | `floorgen.md` |
 | `floorgen_bits_headless.c` | the bit rows and the integer probe rays against plain loops and exact arithmetic, and each rule broken on purpose | `floorgen.md` |
@@ -116,3 +117,15 @@ Aiming down the sights and leaning in a session (`aim_lean.md`, protocol 16). Ev
 - the server's narrowed spread and the leaned shot origin cannot be seen without the Flecs build (`FireGun`), so they are checked in `net_gvex_test.c` from the shots the server tells the others (pellet angles over a long open floor, so the gun's offset from the eye does not matter; the muzzle compared with `Aim_MuzzleFor` of the expected eye).
 
 Accepted (equivalent or presentation only): `Weapon_AimedSpreadDeg`'s "not a gun" test (every non-gun has `ads_spread` 0, which the next test returns on anyway); the correction moving `prevAim` / `prevLean` (a visual pop at worst); the spectator camera zeroing the blends (the blends are 0 within a few ticks of leaving the game anyway).
+
+## `net_spawn_headless.c`, the pump, the hurt sound and the protection: what the deliberate breakages found
+
+About 90 breakages across the spot picker, the shield, the hurt counter and the remote sound queue. Gaps found and closed:
+
+- the picker's constants (ring radii, angle step, the half-step turn between rings, eight candidates, the body width, the walk's step) survived hand-picked cases because the best spot was always on the outer ring; a **random sweep of 400 wall layouts against an independent picker** (which shares only the documented rules) killed them;
+- "the Welcome carries the spot, not the start" was invisible because the server's first snapshot corrects the screen anyway: the check is now that the screen needed **no** correction or hard snap;
+- "players who are out do not count, nor does the body of the one coming back" needed a scene with both out on the start;
+- bleeding while downed must not count as a hurt each tick (`hurtWasUp`): a block that downs a player in TEAM mode and lets them bleed for 3 s;
+- the pump's time: just short of 0.55 s is silent, at it is heard, a frame as long as the whole wait brings it, a NaN or negative frame moves nothing, six at once come out four and two.
+
+Accepted (equivalent): the NaN / infinity guards in the picker's distance (a NaN or infinite distance never beats the best, so the guards only say so out loud); the "nobody else" early return (the nearest of nobody is far); the tie-breaking `>=` against `>` at equal scores (the same score either way).

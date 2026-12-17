@@ -188,14 +188,21 @@ void NetServer_Drop(NetServer *s, int slot, uint8_t reason)
     s->c[slot].used = false;
 }
 
+static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z);
+
 static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
 {
     if (cl->welcomed) return;                                                         // a second Hello changes nothing
     if (h->version != NET_PROTOCOL_VERSION) { NetServer_Drop(s, cl->id, NET_DISC_VERSION); return; }
     memcpy(cl->character, h->character, sizeof cl->character);
-    NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
+    float spawnX, spawnZ;
+    SpawnSpot(s, cl, &spawnX, &spawnZ);                                                // where the floor starts players, or clear of the ones already there (docs/spawn.md)
+    NetSim_Spawn(&cl->player, spawnX, spawnZ);
+    cl->shieldT = 0.0f;                                                                // (joining gives no protection: only coming back does)
+    cl->hurtCount = 0;
     Arsenal_Init(&cl->arsenal);                                                       // hands only: a player starts with nothing else
     NetVitals_Init(&cl->vit, VitalsConfig_Get());                                      // standing, at full health
+    cl->hurtSeen = cl->vit.hp + cl->vit.extra;
     Inventory_Init(&cl->inv); Flashlight_Init(&cl->torch);                              // and an empty bag, and no light
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->cheat = 0;
@@ -210,7 +217,7 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     m.kind = NET_MSG_WELCOME;
     m.u.welcome.version = NET_PROTOCOL_VERSION; m.u.welcome.tickRate = NET_TICK_RATE; m.u.welcome.playerId = cl->id; m.u.welcome.maxPlayers = NET_MAX_PLAYERS;
     m.u.welcome.floorSeed = s->floorSeed; m.u.welcome.floorNumber = s->floorNumber; m.u.welcome.serverTick = s->tick;
-    m.u.welcome.spawnX = s->map.startX; m.u.welcome.spawnZ = s->map.startZ;
+    m.u.welcome.spawnX = spawnX; m.u.welcome.spawnZ = spawnZ;
     m.u.welcome.cheats = s->cheats ? 1 : 0;
     m.u.welcome.mode = s->mode; m.u.welcome.team = cl->team;
     Send(&cl->tp, &m, true);
@@ -338,6 +345,7 @@ static int StepCreatures(NetServer *s, NetMonster *out)
         NetServerClient *cl = &s->c[hits[k].target];
         if (!cl->used || !cl->welcomed || !cl->started) continue;
         if (cl->cheat & NET_CHEAT_GOD) continue;                                       // god mode: the blow does nothing
+        if (cl->shieldT > 0.0f) continue;                                              // and so does a respawn's protection
         const NetVitalStatus before = (NetVitalStatus)cl->vit.status;
         if (!NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage)) continue;
         if (before != NETV_ALIVE) continue;                                            // a downed player takes the blow that ends them where they lie
@@ -436,6 +444,7 @@ static int HurtPlayer(NetServer *s, NetServerClient *by, int victim, float amoun
 {
     NetServerClient *v = &s->c[victim];
     if (v->cheat & NET_CHEAT_GOD) return 0;
+    if (v->shieldT > 0.0f) return 0;                                                  // just respawned: protected (docs/spawn.md)
     const NetVitalStatus before = (NetVitalStatus)v->vit.status;
     if (!NetVitals_Damage(&v->vit, VitalsConfig_Get(), amount)) return 0;
     if (!NetModes_Get(s->mode)->downed && v->vit.status == NETV_DOWNED) NetVitals_Kill(&v->vit);
@@ -590,11 +599,26 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 
 // A player who is out comes back where the mode says (net_modes.h respawnSecs): at the start, at full health, with nothing but their fists, as a player who has just
 // joined. The team stays.
+static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z)
+{
+    Vector2 others[NET_MAX_PLAYERS]; int n = 0;
+    for (int j = 0; j < NET_MAX_PLAYERS; ++j) {                                          // the players in play: not the one who spawns, not those who are out
+        const NetServerClient *o = &s->c[j];
+        if (o == me || !o->used || !o->welcomed || o->vit.status == NETV_AUDIENCE) continue;
+        others[n++] = (Vector2){ o->player.position.x, o->player.position.z };
+    }
+    NetSim_SpawnSpot(&s->map, s->map.startX, s->map.startZ, others, n, x, z);
+}
+
 static void Respawn(NetServer *s, NetServerClient *cl)
 {
-    NetSim_Spawn(&cl->player, s->map.startX, s->map.startZ);
+    float sx, sz;
+    SpawnSpot(s, cl, &sx, &sz);                                                          // clear of the others (docs/spawn.md)
+    NetSim_Spawn(&cl->player, sx, sz);
+    cl->shieldT = NetModes_Get(s->mode)->protectSecs;
     Arsenal_Init(&cl->arsenal);
     NetVitals_Init(&cl->vit, VitalsConfig_Get());
+    cl->hurtSeen = cl->vit.hp + cl->vit.extra;                                          // coming back at full health is not a fall of it
     Inventory_Init(&cl->inv); Flashlight_Init(&cl->torch);
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->outT = 0.0f;
@@ -620,7 +644,17 @@ static void TickVitals(NetServer *s)
                 healed = dx * dx + dz * dz <= vc->reviveRange * vc->reviveRange && fabsf(dy) <= 1.5f;
             }
         }
+        if (cl->shieldT > 0.0f) {                                                      // the protection of a respawn runs out, or ends the moment the player attacks
+            cl->shieldT = (cl->buttons & NET_BTN_FIRE) ? 0.0f : cl->shieldT - NET_TICK_SECS;
+            if (cl->shieldT < 0.0f) cl->shieldT = 0.0f;
+        }
         NetVitals_Tick(&cl->vit, vc, NET_TICK_SECS, healed);
+        {   // a fall of health (with the extra health) is a hurt: one count for the others' screens, however many blows made it. (Regeneration, healing, extra health given, coming back at full
+            // health and bleeding while downed, where the health is already 0, are none of them a fall.)
+            const float total = cl->vit.hp + cl->vit.extra;
+            if (total < cl->hurtSeen - 0.01f) ++cl->hurtCount;
+            cl->hurtSeen = total;
+        }
         if (!mode->downed && cl->vit.status == NETV_DOWNED) NetVitals_Kill(&cl->vit);
         if (cl->vit.status == NETV_AUDIENCE && mode->respawnSecs > 0.0f) {
             cl->outT += NET_TICK_SECS;
@@ -733,6 +767,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
             r->act = NetServer_Act(&s->c[j].arsenal);                                                // and what their hands are doing
             r->lamp = s->c[j].torch.on ? 1 : 0;                                                      // and whether their light is on
+            r->hurt = s->c[j].hurtCount;                                                             // and how many times they have been hurt (a screen plays the sound when it moves)
             r->team = s->c[j].team;                                                                  // and whose side they are on
         }
 #if TOWER_GVEX

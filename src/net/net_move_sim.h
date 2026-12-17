@@ -14,6 +14,12 @@
 // client could not know got in the way. It is the same movement the single-player game uses (PlayerStep and the jump and slide rules).
 // The rules now live in GameSim (src/sim/game_sim.h, docs/sim.md), for one player; when it takes several players it replaces this.
 void NetSim_Spawn(PlayerController *p, float x, float z);
+// Where a player appears (docs/spawn.md). `start` is where the floor says players begin. When nobody else is within NET_SPAWN_CROWD metres of it, that is the spot (false: not
+// moved). Otherwise the spot is the one, among rings of 1.5, 3 and 4.5 m round the start, that is on clear floor (the body's width), can be walked to in a straight line and is
+// FARTHEST from the nearest of the others (the start itself counts, so it is only left for a spot that is better); true when it moved. `others` are the (x, z) of the players
+// in play. Always writes *x and *z.
+#define NET_SPAWN_CROWD 3.0f
+bool NetSim_SpawnSpot(const FloorMap *map, float startX, float startZ, const Vector2 *others, int n, float *x, float *z);
 // What the weapon in hand allows, set before each step by the one who knows what is held (the server from its arsenal, the client from the weapon the server last said):
 // leaning and aiming down the sights are for a gun in hand, on a player who is up (single play: game_sim.c). The gun's three ADS numbers are taken only while the player is
 // at the hip, so swapping guns while aimed cannot jump the view. A step with no gun set (all the tests before docs/aim_lean.md) has neither.

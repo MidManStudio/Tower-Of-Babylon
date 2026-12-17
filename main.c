@@ -500,7 +500,12 @@ static void NetWalkFrame(void)
             RemoteSound rs[RA_MAX_OUT];
             const int rn = RemoteAudio_Frame(&g_remoteAudio, rid, there, rp, NetClient_RemoteFlags(&g_session.client, (uint8_t)rid), NetClient_RemoteAct(&g_session.client, (uint8_t)rid), dt, rs);
             for (int k = 0; k < rn; ++k) AudioEvents_Remote(&rs[k]);
+            RemoteSound hs;
+            if (RemoteAudio_Hurt(&g_remoteAudio, rid, there, NetClient_RemoteHurt(&g_session.client, (uint8_t)rid), rp, &hs)) AudioEvents_Remote(&hs);       // and the grunt of one who was hurt
         }
+        RemoteSound due[RA_MAX_OUT];
+        const int nd = RemoteAudio_Due(&g_remoteAudio, dt, due);                                // the pumps of other players' shotguns whose moment has come
+        for (int k = 0; k < nd; ++k) AudioEvents_Remote(&due[k]);
     }
     {   // tracers and the hit marker (docs/net_shots.md): the player's own shot at once, other players' from the server, the creatures' bodies for them to end on
         if (shotDef) PlayFx_SpawnOwn(shotDef, &cam, &g_session.client.map, shotSpread);
@@ -509,7 +514,7 @@ static void NetWalkFrame(void)
         for (int i = 0; i < nfx; ++i) {
             PlayFx_SpawnRemote(&fx[i]);
             RemoteSound rs;
-            if (fx[i].shooter != g_session.client.id && RemoteAudio_Shot(&fx[i], &rs)) AudioEvents_Remote(&rs);       // and the sound of another player's shot, where it was fired
+            if (fx[i].shooter != g_session.client.id && RemoteAudio_Shot(&fx[i], &rs)) { AudioEvents_Remote(&rs); RemoteAudio_QueuePump(&g_remoteAudio, &fx[i]); }       // and the sound of another player's shot, where it was fired (a shotgun's pump follows)
         }
         uint8_t hc, kc; bool killed;
         NetClient_HitCounts(&g_session.client, &hc, &kc);

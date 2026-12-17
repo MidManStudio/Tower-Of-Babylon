@@ -1425,18 +1425,20 @@ static const MdixBakedEntry k_items[] = {
 };
 const MdixBaked g_bakedItems = { "items.mdix", 0x4cb21567u, k_items, (int)(sizeof k_items / sizeof k_items[0]) };
 
-// modes.mdix   FNV-1a 0x993ffd8c
+// modes.mdix   FNV-1a 0x63039834
 static const MdixBakedEntry k_modes[] = {
     { "modes[0].downed", 'i', "1" },
     { "modes[0].id", 's', "team" },
     { "modes[0].name", 's', "TEAM" },
+    { "modes[0].protect_secs", 'f', "0" },
     { "modes[0].respawn_secs", 'f', "0" },
     { "modes[0].teams", 'i', "1" },
     { "modes[1].downed", 'i', "0" },
     { "modes[1].id", 's', "ffa" },
     { "modes[1].name", 's', "FREE FOR ALL" },
+    { "modes[1].protect_secs", 'f', "3" },
     { "modes[1].respawn_secs", 'f', "5" },
     { "modes[1].teams", 'i', "0" },
     { "modes[]", 'i', "2" },
 };
-const MdixBaked g_bakedModes = { "modes.mdix", 0x993ffd8cu, k_modes, (int)(sizeof k_modes / sizeof k_modes[0]) };
+const MdixBaked g_bakedModes = { "modes.mdix", 0x63039834u, k_modes, (int)(sizeof k_modes / sizeof k_modes[0]) };

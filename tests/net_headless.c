@@ -180,7 +180,7 @@ int main(void)
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
-        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1), .lamp = (uint8_t)(i == 1) };
+        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1), .lamp = (uint8_t)(i == 1), .hurt = (uint8_t)(i * 100 + 7) };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
         int roundtrip = 1;
         size_t lens[6];
@@ -318,6 +318,7 @@ int main(void)
                 // the flashlight (protocol 15)
                 Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.torchOn == 1 && o.u.snap.owner.torchCharge == 123.5f, "the flashlight's state comes back: on, and its charge");
                 Check(o.u.snap.remote[0].lamp == 0 && o.u.snap.remote[1].lamp == 1 && o.u.snap.remote[2].lamp == 0, "and which of the other players have their light on");
+                Check(o.u.snap.remote[0].hurt == 7 && o.u.snap.remote[1].hurt == 107 && o.u.snap.remote[2].hurt == 207, "and how many times each has been hurt (protocol 17: a counter, any value is fine)");
                 buf[OWN_TORCH] = 2;
                 Check(!NetProto_Decode(buf, lens[4], &o), "a light that is neither on nor off is refused"); memcpy(buf, save, lens[4]);
                 memcpy(buf + OWN_TORCH + 1, &nan, 4);

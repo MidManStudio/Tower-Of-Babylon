@@ -7,6 +7,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "../weapons/weapons.h"
+
 #define WALK_STRIDE    1.70f      // metres per footstep walking and sprinting: the same as the player's own (audio_events.c)
 #define SPRINT_STRIDE  2.30f
 #define MIN_SPEED      0.6f       // below this they are standing (no steps)
@@ -64,5 +66,41 @@ bool RemoteAudio_Shot(const NetFxShot *shot, RemoteSound *out)
     float o[3];
     NetFx_Origin(shot, o);
     *out = (RemoteSound){ .kind = RSND_SHOT, .at = { o[0], o[1], o[2] }, .weapon = shot->weapon, .volume = 1.0f };
+    return true;
+}
+
+bool RemoteAudio_QueuePump(RemoteAudio *ra, const NetFxShot *shot)
+{
+    if (!ra || !shot || shot->weapon != WEAPON_SHOTGUN) return false;
+    float o[3];
+    NetFx_Origin(shot, o);
+    for (int i = 0; i < RA_PUMPS; ++i)
+        if (!ra->pump[i].used) { ra->pump[i] = (RemotePump){ .used = true, .at = { o[0], o[1], o[2] }, .left = RA_PUMP_DELAY_SECS }; return true; }
+    return false;
+}
+
+int RemoteAudio_Due(RemoteAudio *ra, float dt, RemoteSound out[RA_MAX_OUT])
+{
+    int n = 0;
+    if (!ra || !(dt > 0.0f)) return 0;
+    for (int i = 0; i < RA_PUMPS; ++i) {
+        RemotePump *p = &ra->pump[i];
+        if (!p->used) continue;
+        p->left -= dt;
+        if (p->left > 0.0f) continue;
+        if (n < RA_MAX_OUT) { Add(out, &n, RSND_PUMP, p->at, 1.0f); p->used = false; }          // (one that does not fit this frame waits for the next)
+    }
+    return n;
+}
+
+bool RemoteAudio_Hurt(RemoteAudio *ra, int id, bool present, uint8_t count, Vector3 pos, RemoteSound *out)
+{
+    if (!ra || id < 0 || id >= NET_MAX_PLAYERS) return false;
+    RemoteAudioPlayer *p = &ra->p[id];
+    if (!present) { p->hurtKnown = false; return false; }
+    const bool known = p->hurtKnown, moved = p->hurt != count;
+    p->hurtKnown = true; p->hurt = count;
+    if (!known || !moved) return false;
+    *out = (RemoteSound){ .kind = RSND_HURT, .at = pos, .weapon = 0, .volume = 0.9f };
     return true;
 }

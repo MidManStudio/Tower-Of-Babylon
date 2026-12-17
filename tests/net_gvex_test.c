@@ -370,7 +370,7 @@ int main(void)
         NetMsg none; memset(&none, 0, sizeof none); none.kind = NET_MSG_SNAPSHOT;
         const size_t n0 = NetProto_Encode(&none, buf, sizeof buf);
         Check(n0 > 0, "(an empty snapshot encodes)");
-        Check(n - n0 == 3u * 21u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 21 (with what their hands are doing, their team and whether their light is on)");
+        Check(n - n0 == 3u * 22u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 22 (with what their hands are doing, their team, whether their light is on and how often they have been hurt)");
 
         NetMsg bad = m;
         bad.u.snap.nMonster = 1; bad.u.snap.monster[0].kind = NET_MON_KINDS;
@@ -692,7 +692,25 @@ int main(void)
         Run(300.0);
         const float moved = hypotf(g_srv.c[0].player.position.x - startPos.x, g_srv.c[0].player.position.z - startPos.z);
         Check(moved > 0.4f, "and it shoves the player away from it (at least 0.4 m in the next third of a second)");
+        Check(g_srv.c[0].hurtCount >= 1, "and the blow is a hurt for the others to hear, though it was the extra health that took it");
         Check(g_cl[0].vit.extra > 0 && g_cl[0].vit.extra < 255 && g_cl[0].vit.hp == 255, "the screen shows the extra health that is left and the health still full");
+        Finish();
+
+        // a respawn's protection (docs/spawn.md) holds against a creature's blow too, and the same creature hits once it is gone
+        World(30.0f, 4.0f, 0.0f);
+        Run(600.0);
+        id = -1; dx = 0.0f; dz = 0.0f;
+        Check(FindSide(&id, &dx, &dz, -1), "(set up: a creature with clear floor to one side was found)");
+        RecOf(id, &c);
+        NetVitals_GiveExtra(&g_srv.c[0].vit, vc, 30.0f);
+        g_srv.c[0].shieldT = 60.0f;
+        Stand(0, &c, dx, dz, 1.2f, 1);
+        Run(3000.0);
+        Check(g_srv.c[0].vit.hp == vc->maxHealth && g_srv.c[0].vit.extra == 30.0f, "a protected player takes no blow from a creature standing at their side for 3 seconds");
+        g_srv.c[0].shieldT = 0.0f;
+        float hpLater = vc->maxHealth, extraLater = 30.0f;
+        for (int i = 0; i < 60 && hpLater == vc->maxHealth && extraLater == 30.0f; ++i) { Run(50.0); hpLater = g_srv.c[0].vit.hp; extraLater = g_srv.c[0].vit.extra; }
+        Check(hpLater < vc->maxHealth || extraLater < 30.0f, "(and the same creature does hit them once the protection is gone: it was in reach all along)");
         Finish();
 
         // downed: the health goes to 0
@@ -1909,10 +1927,14 @@ int main(void)
         for (int tries = 0; tries < 12 && g_srv.c[1].vit.status == NETV_ALIVE; ++tries) { Pull(0, 1); Run(120.0); }
         Check(g_srv.c[1].vit.status == NETV_AUDIENCE && g_srv.c[1].vit.hp == 0.0f, "at 0 health a player in free for all is out at once: no downed state, nothing to bleed out");
         Check(g_srv.c[0].pvpKills == 1 && g_srv.c[0].pvpHits >= 4, "and the shooter has the kill");
+        Check(g_srv.c[1].hurtCount == (uint8_t)g_srv.c[0].pvpHits, "every hit, the one that ended them too, moved the hurt counter of the one who was hit by exactly one");
+        Check(g_srv.c[0].hurtCount == 0, "(and the shooter's, not at all)");
+        const uint8_t hurtWhileOut = g_srv.c[1].hurtCount;
         Run(200.0);
         uint8_t h2, k2; NetClient_HitCounts(&g_cl[0], &h2, &k2);
         Check((uint8_t)(k2 - k0) == 1, "the shooter's screen counts it as a kill");
         Check(g_cl[1].vit.status == NETV_AUDIENCE && (NetClient_RemoteFlags(&g_cl[0], 1) & NET_REM_AUDIENCE), "both screens show them out");
+        Check(NetClient_RemoteHurt(&g_cl[0], 1) == g_srv.c[1].hurtCount && NetClient_RemoteHurt(&g_cl[1], 0) == 0 && NetClient_RemoteHurt(&g_cl[0], 3) == 0, "the shooter's screen is told the counter in the other player's record (and none for a player who is not there)");
         const float wait = NetClient_RespawnLeft(&g_cl[1]);
         Check(wait > 0.5f && wait <= 1.0f, "the one who is out is told how much of the wait is left");
         // the wait, then back: at the start, full health, nothing in their hands, the same team
@@ -1924,12 +1946,101 @@ int main(void)
         Run(2500.0);
         const NetMode *ffa = NetModes_Get(1);
         Check(ffa->respawnSecs == 5.0f && g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[1].vit.hp == full, "after the mode's 5 seconds they are back at full health");
+        Check(g_srv.c[1].hurtCount == hurtWhileOut, "coming back at full health is not a hurt: the counter is where it was when they went out");
         Check(g_srv.c[1].arsenal.current == WEAPON_HANDS && !g_srv.c[1].arsenal.owned[WEAPON_PISTOL] && Reserve(1, AMMO_PISTOL) == 0 && Inventory_UsedSlots(&g_srv.c[1].inv) == 0 && !g_srv.c[1].torch.on && g_srv.c[1].torch.charge == 0.0f, "with nothing in their hands but their fists, nothing in the bag, and no light");
         Check(hypotf(g_srv.c[1].player.position.x - g_srv.map.startX, g_srv.c[1].player.position.z - g_srv.map.startZ) < 2.0f, "at the start of the floor");
         Check(g_srv.c[1].team == 1 && g_cl[1].vit.status == NETV_ALIVE && NetClient_RespawnLeft(&g_cl[1]) == 0.0f, "on their own team still, and their screen has them alive");
         Check(g_cl[1].corrections > 0 || g_cl[1].hardSnaps > 0, "(their screen took the jump back to the start as a correction)");
+
+        // Protection (docs/spawn.md): just back, nothing hurts them until the clock runs out
+        {
+            uint8_t hurtAtBack = 0;
+            hurtAtBack = g_srv.c[1].hurtCount;
+            Check(ffa->protectSecs == 3.0f && g_srv.c[1].shieldT > 1.0f && g_srv.c[1].shieldT < ffa->protectSecs, "just back, they have what is left of the mode's 3 seconds of protection");
+            g_pinOn = 1;                                                                           // both players back on the arena, as before the kill
+            Run(200.0);
+            const float s0 = g_srv.c[1].shieldT; const unsigned hits0 = g_srv.c[0].pvpHits; const float hp0 = g_srv.c[1].vit.hp;
+            Pull(0, 1); Run(300.0);
+            Check(g_srv.c[0].pvpHits == hits0 && g_srv.c[1].vit.hp == hp0, "a shot that would hit them does nothing while they are protected");
+            Check(g_srv.c[1].hurtCount == hurtAtBack, "(and is not a hurt: the counter did not move; nor did coming back at full health move it)");
+            Run(1000.0);
+            Check(fabsf((s0 - g_srv.c[1].shieldT) - 1.3f) < 0.15f && g_srv.c[1].shieldT > 0.0f, "the clock runs down in real time (1.3 s of it here)");
+            Run(2000.0);
+            Check(g_srv.c[1].shieldT == 0.0f, "and runs out");
+            Pull(0, 1); Run(300.0);
+            Check(g_srv.c[0].pvpHits == hits0 + 1 && g_srv.c[1].vit.hp < hp0, "and then a shot hurts them");
+            Check(g_srv.c[1].hurtCount == (uint8_t)(hurtAtBack + 1), "which moves the counter by one");
+            const uint8_t hurtAfter = g_srv.c[1].hurtCount;
+            Run(9000.0);
+            Check(g_srv.c[1].vit.hp > hp0 - 40.0f && g_srv.c[1].hurtCount == hurtAfter, "and their health coming back is not a hurt: the counter stays where it was");
+            // attacking ends it at once
+            NetVitals_Kill(&g_srv.c[1].vit);
+            Run(5600.0);
+            Check(g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[1].shieldT > 2.0f, "(out and back a second time: protected again)");
+            Run(200.0);
+            const unsigned hits1 = g_srv.c[0].pvpHits;
+            g_fire[1] = 1; Run(150.0); g_fire[1] = 0;
+            Check(g_srv.c[1].shieldT == 0.0f, "the moment they press fire, the protection is over");
+            Pull(0, 1); Run(300.0);
+            Check(g_srv.c[0].pvpHits == hits1 + 1, "and a shot hurts them");
+            // joining gives none
+            Check(g_srv.c[0].shieldT == 0.0f, "(the one who never left has none)");
+        }
         Finish();
         g_mode = 0;
+    }
+
+    printf("\nThe hurt counter (protocol 17, docs/audio.md): when other players hear someone hurt\n");
+    {
+        const VitalsConfig *vc = VitalsConfig_Get();
+        g_mode = 0;                                                                                  // TEAM: a player at 0 health is downed and bleeds
+        World(0.0f, 0.0f, 0.0f); Run(500.0);
+        Check(g_srv.c[1].hurtCount == 0 && NetClient_RemoteHurt(&g_cl[0], 1) == 0, "a player who has never been hurt has a counter of 0, on every screen");
+        NetVitals_Damage(&g_srv.c[1].vit, vc, 30.0f); Run(200.0);
+        Check(g_srv.c[1].hurtCount == 1 && NetClient_RemoteHurt(&g_cl[0], 1) == 1, "a blow of 30 moves it to 1, and the other screen has it");
+        NetVitals_Damage(&g_srv.c[1].vit, vc, 10.0f); NetVitals_Damage(&g_srv.c[1].vit, vc, 10.0f); Run(200.0);
+        Check(g_srv.c[1].hurtCount == 2, "two blows in the same tick are one count (the screen plays one grunt for them)");
+        NetVitals_GiveExtra(&g_srv.c[1].vit, vc, 20.0f); Run(200.0);
+        Check(g_srv.c[1].hurtCount == 2, "extra health given is not a hurt");
+        NetVitals_Damage(&g_srv.c[1].vit, vc, 20.0f); Run(200.0);
+        Check(g_srv.c[1].hurtCount == 3 && g_srv.c[1].vit.extra == 0.0f && g_srv.c[1].vit.hp < vc->maxHealth - 40.0f, "a blow that only takes the extra health is a hurt");
+        NetVitals_Damage(&g_srv.c[1].vit, vc, 1000.0f); Run(300.0);
+        Check(g_srv.c[1].vit.status == NETV_DOWNED && g_srv.c[1].hurtCount == 4, "the blow that downs them is one more");
+        Run(3000.0);
+        Check(g_srv.c[1].vit.status == NETV_DOWNED && g_srv.c[1].hurtCount == 4 && NetClient_RemoteHurt(&g_cl[0], 1) == 4, "and bleeding while downed is not a hurt every tick: the counter stays where it was");
+        Check(g_srv.c[0].hurtCount == 0 && NetClient_RemoteHurt(&g_cl[1], 0) == 0, "(the other player, never hurt, still 0)");
+        Finish();
+    }
+
+    printf("\nSpawning (docs/spawn.md): joining clear of the players already there\n");
+    {
+        g_mode = 1;                                                                                  // free for all: it has a respawn and protection (so joining giving none shows)
+        World(0.0f, 0.0f, 0.0f); Run(400.0);
+        const float apart = hypotf(g_srv.c[0].player.position.x - g_srv.c[1].player.position.x, g_srv.c[0].player.position.z - g_srv.c[1].player.position.z);
+        Check(hypotf(g_srv.c[0].player.position.x - g_srv.map.startX, g_srv.c[0].player.position.z - g_srv.map.startZ) < 0.5f, "the first player is where the floor starts players");
+        Check(apart >= NET_SPAWN_CROWD, "the second is not on top of them: at least 3 m apart");
+        Check(hypotf(g_cl[1].player.position.x - g_srv.c[1].player.position.x, g_cl[1].player.position.z - g_srv.c[1].player.position.z) < 0.3f, "and their own screen began where the server put them (the Welcome says where)");
+        Check(g_cl[1].corrections == 0 && g_cl[1].hardSnaps == 0, "and it did not have to be moved: the Welcome told it the spot, not the start");
+        Check(g_srv.c[0].shieldT == 0.0f && g_srv.c[1].shieldT == 0.0f && NetModes_Get(1)->protectSecs > 0.0f, "(joining gives no protection, in a mode that gives some after a respawn)");
+        // coming back: with the other player standing on the start, they do not come back on top of them
+        g_srv.c[0].player.position = (Vector3){ g_srv.map.startX, 0.0f, g_srv.map.startZ };
+        NetVitals_Kill(&g_srv.c[1].vit);
+        Run(5600.0);
+        Check(g_srv.c[1].vit.status == NETV_ALIVE, "(set up: the player who was out is back)");
+        Check(hypotf(g_srv.c[0].player.position.x - g_srv.c[1].player.position.x, g_srv.c[0].player.position.z - g_srv.c[1].player.position.z) >= NET_SPAWN_CROWD, "back, they are not on top of the player standing on the start: 3 m or more apart");
+        Check(g_srv.c[1].shieldT > 0.0f, "(and protected)");
+        // players who are out do not count, and nor does the body of the one who comes back: with both out on the start, the first back appears on it
+        g_srv.c[0].player.position = (Vector3){ g_srv.map.startX, 0.0f, g_srv.map.startZ };
+        NetVitals_Kill(&g_srv.c[1].vit);
+        g_srv.c[1].player.position = (Vector3){ g_srv.map.startX + 0.2f, 0.0f, g_srv.map.startZ };
+        Run(1000.0);
+        NetVitals_Kill(&g_srv.c[0].vit);
+        Run(4200.0);
+        Check(g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[0].vit.status == NETV_AUDIENCE, "(set up: one is back, the other still out)");
+        Check(hypotf(g_srv.c[1].player.position.x - g_srv.map.startX, g_srv.c[1].player.position.z - g_srv.map.startZ) < 0.5f, "with the other player out, and their own body on the start, they come back at the start");
+        Run(1500.0);
+        Check(g_srv.c[0].vit.status == NETV_ALIVE && hypotf(g_srv.c[0].player.position.x - g_srv.c[1].player.position.x, g_srv.c[0].player.position.z - g_srv.c[1].player.position.z) >= NET_SPAWN_CROWD, "and when the other comes back after them, it is clear of them");
+        Finish();
     }
 
     printf("\nGame modes: where a shot has to go to hit a player\n");
@@ -2101,7 +2212,7 @@ int main(void)
 
     printf("\nGame modes: two teams (a mode of the file's kind with two teams, downed, and no respawn)\n");
     {
-        NetMode rows[3] = { *NetModes_Get(0), *NetModes_Get(1), { "duel", "DUEL", 2, true, 0.0f } };
+        NetMode rows[3] = { *NetModes_Get(0), *NetModes_Get(1), { .id = "duel", .name = "DUEL", .teams = 2, .downed = true, .respawnSecs = 0.0f, .protectSecs = 0.0f } };
         NetModes_Set(rows, 3);
         g_mode = 2;
         World(30.0f, 0.0f, 0.0f); Run(1500.0);

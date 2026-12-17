@@ -6,6 +6,7 @@
 
 #include <math.h>
 
+#include "../dungeon/floor_access.h"
 #include "../weapons/weapons.h"
 
 void NetSim_Spawn(PlayerController *p, float x, float z) { InitPlayerController(p, x, z); }
@@ -23,6 +24,54 @@ void NetSim_Step(PlayerController *p, const NetCmd *cmd, const FloorMap *map)
     p->wantAim = (cmd->buttons & NET_BTN_AIM) != 0 && p->leanAllowed;         // the sights are for a gun in hand, like the lean (NetSim_SetGun)
     PlayerStep(p, (Vector2){ mx, my }, NET_TICK_SECS, map);
     if (cmd->buttons & NET_BTN_JUMP) PlayerTryJump(p);
+}
+
+static bool SpotClear(const FloorMap *m, float x, float z)                                // the body's width (0.6 m each way) is all floor
+{
+    for (int dz = -1; dz <= 1; ++dz)
+        for (int dx = -1; dx <= 1; ++dx)
+            if (Floor_Solid(m, 0, Floor_TileOfWorld(x + (float)dx * 0.6f), Floor_TileOfWorld(z + (float)dz * 0.6f))) return false;
+    return true;
+}
+
+static bool SpotWalkable(const FloorMap *m, float x0, float z0, float x1, float z1)         // a straight walk with no wall in the way
+{
+    const float len = hypotf(x1 - x0, z1 - z0);
+    const int steps = (int)ceilf(len / 0.4f);
+    for (int i = 1; i <= steps; ++i) {
+        const float u = (float)i / (float)steps;
+        if (!SpotClear(m, x0 + (x1 - x0) * u, z0 + (z1 - z0) * u)) return false;
+    }
+    return true;
+}
+
+static float NearestOther(const Vector2 *others, int n, float x, float z)
+{
+    float best = 1e30f;
+    for (int i = 0; i < n; ++i) {
+        if (!isfinite(others[i].x) || !isfinite(others[i].y)) continue;
+        const float d = hypotf(others[i].x - x, others[i].y - z);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+bool NetSim_SpawnSpot(const FloorMap *map, float startX, float startZ, const Vector2 *others, int n, float *x, float *z)
+{
+    *x = startX; *z = startZ;
+    float bestScore = NearestOther(others, n, startX, startZ);
+    if (n <= 0 || bestScore >= NET_SPAWN_CROWD) return false;                                // nobody close: where the floor says
+    static const float ring[3] = { 1.5f, 3.0f, 4.5f };
+    bool moved = false;
+    for (int r = 0; r < 3; ++r)
+        for (int k = 0; k < 8; ++k) {
+            const float a = (float)k * 0.78539816f + (float)r * 0.39269908f;                 // eight round, each ring turned half a step from the one inside
+            const float cx = startX + cosf(a) * ring[r], cz = startZ + sinf(a) * ring[r];
+            if (!SpotClear(map, cx, cz) || !SpotWalkable(map, startX, startZ, cx, cz)) continue;
+            const float score = NearestOther(others, n, cx, cz);
+            if (score > bestScore + 0.01f) { bestScore = score; *x = cx; *z = cz; moved = true; }
+        }
+    return moved;
 }
 
 void NetSim_SetGun(PlayerController *p, WeaponId held, bool up)

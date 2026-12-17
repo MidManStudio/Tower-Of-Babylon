@@ -19,19 +19,23 @@
   //   downed          1 = a player at 0 health is DOWNED: they crawl and bleed out (vitals.mdix) and a teammate can bring them back; 0 = they are out at once
   //   respawn_secs    0 = a player who is out stays out (the audience, watching the others); above 0 they come back after this long, at the start, with full
   //                   health and nothing in their hands but their fists
+  //   protect_secs    a player who has just come back (respawned) cannot be hurt for this long, by a player or a creature, or until the moment they attack (a pressed
+  //                   fire button); 0 = no protection. Joining a game gives none (docs/spawn.md)
   modes::
     {
       id = "team",
       name = "TEAM",
       teams = 1,
       downed = 1,
-      respawn_secs = 0.0f
+      respawn_secs = 0.0f,
+      protect_secs = 0.0f
     },
     {
       id = "ffa",
       name = "FREE FOR ALL",
       teams = 0,
       downed = 0,
-      respawn_secs = 5.0f
+      respawn_secs = 5.0f,
+      protect_secs = 3.0f
     }
 )

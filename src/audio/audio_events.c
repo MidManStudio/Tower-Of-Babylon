@@ -78,6 +78,8 @@ void AudioEvents_Remote(const RemoteSound *s)
         case RSND_JUMP:  Audio_PlayAt(SND_JUMP, s->at, s->volume); break;
         case RSND_LAND:  Audio_PlayAt(SND_LAND, s->at, s->volume); break;
         case RSND_MELEE: Audio_PlayAt(SND_PIPE_SWING, s->at, s->volume); break;
+        case RSND_HURT:  Audio_PlayAt(SND_HURT, s->at, s->volume); break;
+        case RSND_PUMP:  Audio_PlayAt(SND_SHOTGUN_PUMP, s->at, s->volume); break;
         case RSND_SHOT: { const int snd = GunSound(s->weapon); if (snd >= 0) Audio_PlayAt(snd, s->at, s->volume); break; }
         case RSND_NONE:  break;
     }

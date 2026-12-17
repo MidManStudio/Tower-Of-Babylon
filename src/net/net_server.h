@@ -38,6 +38,9 @@ typedef struct {
     PlayerController player;
     NetVitals   vit;                 // health, extra health, standing or downed or in the audience (net_vitals.h, docs/vitals.md); the server's alone: the clients are told it in every snapshot
     uint8_t     team;                // the team the player was dealt to when they joined (net_modes.h): 0 to NET_TEAMS_MAX - 1; in a mode where everyone is alone, their slot
+    float       hurtSeen;            // health and extra health together at the end of the last tick: how a fall of them is noticed (hurtCount)
+    uint8_t     hurtCount;           // wraps at 256: moves each time the player is hurt; told to the others in their record (NetRemote.hurt) so their screens can play it
+    float       shieldT;             // seconds of protection left after a respawn (net_modes.h protectSecs): nothing hurts the player until it runs out or they attack (docs/spawn.md)
     float       outT;                // seconds the player has been out (the audience) in a mode where a player comes back (net_modes.h respawnSecs)
     unsigned    pvpHits, pvpKills;   // blows and shots of this player that hurt another player, and the ones that put one out (for the tests and for tuning)
     uint8_t     cheat;               // the cheats that are on for this player (NET_CHEAT_*): only ever set when the server allows cheats (docs/cheats.md)

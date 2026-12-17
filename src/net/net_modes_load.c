@@ -67,6 +67,7 @@ bool ModesConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
         m->teams = (int)Num(&r, i, "teams", 0.0f, (float)NET_TEAMS_MAX);
         m->downed = Num(&r, i, "downed", 0.0f, 1.0f) >= 0.5f;
         m->respawnSecs = Num(&r, i, "respawn_secs", 0.0f, 120.0f);
+        m->protectSecs = Num(&r, i, "protect_secs", 0.0f, 30.0f);
         if (!r.ok) return false;
         for (int j = 0; j < i; ++j) {
             if (strcmp(rows[j].id, m->id) == 0) {

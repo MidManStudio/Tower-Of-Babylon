@@ -15,6 +15,7 @@
 
 #include "audio/remote_audio.h"
 #include "weapons/weapons.h"
+#include <string.h>
 
 static int g_failures = 0;
 static void Check(int ok, const char *what)
@@ -157,6 +158,67 @@ int main(void)
         s.weapon = NET_GEAR_MAX_ID + 1;
         Check(!RemoteAudio_Shot(&s, &o), "nor does a weapon that does not exist");
         Check(!RemoteAudio_Shot(NULL, &o), "nor does no shot");
+    }
+
+    printf("the pump after another player's shotgun\n");
+    {
+        NetFxShot s; memset(&s, 0, sizeof s);
+        s.shooter = 2; s.weapon = WEAPON_SHOTGUN; s.n = 6;
+        NetFx_SetOrigin(&s, -2.0f, 0.7f, 9.5f);
+        RemoteAudio ra; RemoteAudio_Reset(&ra);
+        RemoteSound out[RA_MAX_OUT];
+        Check(RemoteAudio_QueuePump(&ra, &s), "a shotgun's blast queues a pump");
+        Check(RemoteAudio_Due(&ra, 0.549f, out) == 0, "which is not heard just short of 0.55 s");
+        Check(RemoteAudio_Due(&ra, 0.001f, out) == 1 && out[0].kind == RSND_PUMP && out[0].volume == 1.0f && fabsf(out[0].at.x + 2.0f) < 0.02f && fabsf(out[0].at.y - 0.7f) < 0.02f && fabsf(out[0].at.z - 9.5f) < 0.02f, "but is at 0.55 s, where the muzzle was");
+        Check(RemoteAudio_Due(&ra, 1.0f, out) == 0, "and only once");
+        RemoteAudio_QueuePump(&ra, &s);
+        Check(RemoteAudio_Due(&ra, RA_PUMP_DELAY_SECS, out) == 1, "(a frame as long as the whole wait brings it)");
+        RemoteAudio_QueuePump(&ra, &s);
+        Check(RemoteAudio_Due(&ra, 0.0f, out) == 0 && RemoteAudio_Due(&ra, -1.0f, out) == 0 && RemoteAudio_Due(&ra, NAN, out) == 0, "a frame of no time, or a negative one, or a NaN, moves nothing");
+        Check(RemoteAudio_Due(&ra, 0.6f, out) == 1, "(and the pump was still waiting)");
+        s.weapon = WEAPON_PISTOL;
+        Check(!RemoteAudio_QueuePump(&ra, &s) && RemoteAudio_Due(&ra, 5.0f, out) == 0, "a pistol shot has no pump");
+        s.weapon = 0;
+        Check(!RemoteAudio_QueuePump(&ra, &s), "nor has a punch");
+        Check(!RemoteAudio_QueuePump(&ra, NULL) && !RemoteAudio_QueuePump(NULL, &s), "nor no shot, nor no queue");
+        s.weapon = WEAPON_SHOTGUN;
+        for (int i = 0; i < RA_PUMPS; ++i) Check(RemoteAudio_QueuePump(&ra, &s), "(a pump queued)");
+        Check(!RemoteAudio_QueuePump(&ra, &s), "a seventh, with six waiting, is dropped");
+        const int first = RemoteAudio_Due(&ra, 1.0f, out), second = RemoteAudio_Due(&ra, 0.01f, out);
+        Check(first == RA_MAX_OUT && second == RA_PUMPS - RA_MAX_OUT && RemoteAudio_Due(&ra, 1.0f, out) == 0, "six that fall due at once are heard four and two: the ones that do not fit the frame wait for the next");
+        RemoteAudio_QueuePump(&ra, &s);
+        RemoteAudio_Reset(&ra);
+        Check(RemoteAudio_Due(&ra, 5.0f, out) == 0, "a new game forgets the pumps that were waiting");
+        s.shooter = 1; RemoteAudio_QueuePump(&ra, &s);
+        RemoteAudio_Due(&ra, 0.3f, out);
+        s.shooter = 3; RemoteAudio_QueuePump(&ra, &s);
+        Check(RemoteAudio_Due(&ra, 0.3f, out) == 1 && RemoteAudio_Due(&ra, 0.3f, out) == 1, "each pump keeps its own clock");
+    }
+
+    printf("another player being hurt\n");
+    {
+        RemoteAudio ra; RemoteAudio_Reset(&ra);
+        RemoteSound o;
+        const Vector3 at = { 4.0f, 0.2f, -6.0f };
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 5, at, &o), "the first reading of a player's counter makes no sound, whatever it says");
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 5, at, &o), "and the same number again makes none");
+        Check(RemoteAudio_Hurt(&ra, 1, true, 6, at, &o) && o.kind == RSND_HURT && o.volume == 0.9f && fabsf(o.at.x - 4.0f) < 1e-5f && fabsf(o.at.y - 0.2f) < 1e-5f && fabsf(o.at.z + 6.0f) < 1e-5f, "a counter that moved by one is a grunt, where they are");
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 6, at, &o), "(once)");
+        Check(RemoteAudio_Hurt(&ra, 1, true, 9, at, &o), "three blows between two frames are one grunt");
+        Check(RemoteAudio_Hurt(&ra, 1, true, 8, at, &o), "a counter that went back is still a change");
+        Check(RemoteAudio_Hurt(&ra, 1, true, 255, at, &o) && RemoteAudio_Hurt(&ra, 1, true, 0, at, &o), "and it wraps at 256 (255 to 0 is a blow)");
+        Check(!RemoteAudio_Hurt(&ra, 1, false, 77, at, &o), "a player who is not there makes no sound");
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 78, at, &o), "and when they come back the first reading is silent again, though the number is not what it was");
+        Check(RemoteAudio_Hurt(&ra, 1, true, 79, at, &o), "(then the next change is heard)");
+        Check(!RemoteAudio_Hurt(&ra, 2, true, 40, at, &o) && RemoteAudio_Hurt(&ra, 2, true, 41, at, &o), "each player has their own counter");
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 79, at, &o), "(the first one's, unmoved, is silent)");
+        Check(!RemoteAudio_Hurt(&ra, -1, true, 1, at, &o) && !RemoteAudio_Hurt(&ra, NET_MAX_PLAYERS, true, 1, at, &o) && !RemoteAudio_Hurt(NULL, 1, true, 1, at, &o), "an id that does not exist, or no state, makes none");
+        RemoteAudio_Hurt(&ra, -1, true, 1, at, &o);
+        Check(!RemoteAudio_Hurt(&ra, -1, true, 2, at, &o) && !RemoteAudio_Hurt(&ra, NET_MAX_PLAYERS, true, 1, at, &o) && !RemoteAudio_Hurt(&ra, NET_MAX_PLAYERS, true, 2, at, &o), "(and a change of the counter of an id that does not exist is not heard either: it is not mapped onto a real player)");
+        RemoteAudio_Reset(&ra);
+        RemoteAudio_Hurt(&ra, 1, true, 3, at, &o);
+        RemoteAudio_Reset(&ra);
+        Check(!RemoteAudio_Hurt(&ra, 1, true, 9, at, &o), "a new game forgets what the counters were");
     }
 
     printf("\n%s (%d failures)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures);
