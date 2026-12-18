@@ -6,11 +6,12 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "floor_access.h"
 #include "stair_layout.h"
 
-#define MAX_BOXES 200
+#define MAX_BOXES 320
 static StairBox g_boxes[MAX_BOXES];
 static int  g_count = 0;
 static bool g_built = false;
@@ -18,7 +19,14 @@ static bool g_built = false;
 static void AddBox(float x0, float x1, float z0, float z1, float y0, float y1, unsigned char kind)
 {
     if (g_count >= MAX_BOXES) return;
-    g_boxes[g_count++] = (StairBox){ x0, x1, z0, z1, y0, y1, kind };
+    g_boxes[g_count++] = (StairBox){ x0, x1, z0, z1, y0, y1, kind, 0 };
+}
+
+static void AddRail(int storey, int unit, float x0, float x1, float z0, float z1, float y0, float y1)
+{
+    const int before = g_count;
+    AddBox(x0, x1, z0, z1, y0, y1, STAIR_BOX_RAIL);
+    if (g_count > before) g_boxes[before].rail = (unsigned short)(storey * 32 + unit);
 }
 
 // A step or landing whose top is at `top`. Storey 0 stands on the floor; the upper storeys' are slabs half a metre thick, so the floor under
@@ -47,16 +55,29 @@ static void Build(void)
         Solid(s, ALC_X0, RUN_X_LOW, LANE_B_Z0, LANE_B_Z1, B + 2.0f * RUN_RISE);           // top landing
         if (s < STAIR_STOREYS - 1)                                  // the connector to the next storey's foot, always a slab (the doorway is under it on storey 0)
             AddBox(ALC_X0, RUN_X_LOW, LANE_A_Z0, LANE_B_Z0, B + 2.0f * RUN_RISE - 0.5f, B + 2.0f * RUN_RISE, STAIR_BOX_SOLID);
-        // Railings. They block, they are never stood on.
-        const float rt = B + RUN_RISE + 1.0f;
-        AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + STEP_RISE, rt, STAIR_BOX_RAIL);
-        AddBox(RUN_X_LOW, RUN_X_HIGH, LANE_A_Z1 - RAIL_HALF, LANE_A_Z1 + RAIL_HALF, B + STEP_RISE, rt, STAIR_BOX_RAIL);
-        AddBox(RUN_X_HIGH, ALC_X1, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + RUN_RISE, rt, STAIR_BOX_RAIL);
-        AddBox(RUN_X_HIGH - RAIL_HALF, RUN_X_HIGH + RAIL_HALF, LANE_A_Z1, LANE_B_Z0, B + RUN_RISE, rt, STAIR_BOX_RAIL);
-        const float bx0 = (s < STAIR_STOREYS - 1) ? RUN_X_LOW : ALC_X0;          // run B's north rail; the connector is open to the next foot
-        AddBox(bx0, RUN_X_HIGH, LANE_B_Z0 - RAIL_HALF, LANE_B_Z0 + RAIL_HALF, B + RUN_RISE + STEP_RISE, B + 2.0f * RUN_RISE + 1.0f, STAIR_BOX_RAIL);
-        if (s < STAIR_STOREYS - 1)                                  // the connector's open north edge
-            AddBox(ALC_X0, RUN_X_LOW, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + 2.0f * RUN_RISE, B + 2.0f * RUN_RISE + 1.0f, STAIR_BOX_RAIL);
+        // Railings. They block, they are never stood on. A bar a third of a metre above the treads and a metre over them, one bar for two steps so that it
+        // climbs with the flight (unit ids: run A south 0..7, run A north 8..15, landing north 16, landing inner edge 17, run B inner 18..25, the
+        // connector's open edge 26 or, on the top storey, the top landing's inner edge 27..29). Some of 0..25 are broken per floor (RailMasks).
+        const float H = RAIL_HEIGHT, L = RAIL_LOW;
+        for (int k = 0; k < RUN_STEPS / 2; ++k) {                  // run A, both sides
+            const float xa = RUN_X_LOW + (float)(2 * k) * STEP_TREAD, xb = xa + 2.0f * STEP_TREAD;
+            const float y0 = B + (float)(2 * k + 1) * STEP_RISE + L, y1 = B + (float)(2 * k + 2) * STEP_RISE + H;
+            AddRail(s, k,     xa, xb, LANE_A_Z1 - RAIL_HALF, LANE_A_Z1 + RAIL_HALF, y0, y1);
+            AddRail(s, 8 + k, xa, xb, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, y0, y1);
+        }
+        AddRail(s, 16, RUN_X_HIGH, ALC_X1, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + RUN_RISE + L, B + RUN_RISE + H);                       // landing, north
+        AddRail(s, 17, RUN_X_HIGH - RAIL_HALF, RUN_X_HIGH + RAIL_HALF, LANE_A_Z1, LANE_B_Z0, B + RUN_RISE + L, B + RUN_RISE + H);                   // landing, the edge over the gap
+        for (int k = 0; k < RUN_STEPS / 2; ++k) {                  // run B, the side over the gap (its other side is the bay's wall)
+            const float xb = RUN_X_HIGH - (float)(2 * k) * STEP_TREAD, xa = xb - 2.0f * STEP_TREAD;
+            const float y0 = B + RUN_RISE + (float)(2 * k + 1) * STEP_RISE + L, y1 = B + RUN_RISE + (float)(2 * k + 2) * STEP_RISE + H;
+            AddRail(s, 18 + k, xa, xb, LANE_B_Z0 - RAIL_HALF, LANE_B_Z0 + RAIL_HALF, y0, y1);
+        }
+        if (s < STAIR_STOREYS - 1) {                                // the connector's open north edge
+            AddRail(s, 26, ALC_X0, RUN_X_LOW, LANE_A_Z0 - RAIL_HALF, LANE_A_Z0 + RAIL_HALF, B + 2.0f * RUN_RISE + L, B + 2.0f * RUN_RISE + H);
+        } else {                                                    // the top landing's inner edge (no connector above the top storey)
+            for (int k = 0; k < 3; ++k)
+                AddRail(s, 27 + k, ALC_X0 + (float)k, ALC_X0 + (float)(k + 1), LANE_B_Z0 - RAIL_HALF, LANE_B_Z0 + RAIL_HALF, B + 2.0f * RUN_RISE + L, B + 2.0f * RUN_RISE + H);
+        }
     }
     // The shaft's own walls above the tile walls (6 m): they keep a body on the flight and shut the doorway above head height.
     const float xa = ALC_X0 - TILE_SIZE * 0.5f, xb = ALC_X1 + TILE_SIZE * 0.5f, za = UP_Z0 - TILE_SIZE * 0.5f, zb = UP_Z1 + TILE_SIZE * 0.5f;
@@ -92,6 +113,37 @@ bool Stair_InBay(const FloorMap *f, int c, float x, float z, float margin)
     return lx >= ALC_X0 - TILE_SIZE - margin && lx <= ALC_X1 + TILE_SIZE + margin && lz >= UP_Z0 - TILE_SIZE - margin && lz <= UP_Z1 + TILE_SIZE + margin;
 }
 
+// ---- broken railings -----------------------------------------------------------------------------------------------------------------
+// Each flight above its first storey has one or two gaps in its railings on every floor: a stretch of two units (two metres: a body fits) or a
+// whole landing edge. Which ones follows from the floor's seed, its number and the corner, with integer arithmetic only, so every machine agrees.
+static uint32_t Mix32(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+
+// Bit u of masks[s] is set when unit u of storey s is broken.
+static void RailMasks(const FloorMap *f, int c, uint32_t masks[STAIR_STOREYS])
+{
+    for (int s = 0; s < STAIR_STOREYS; ++s) {
+        masks[s] = 0;
+        if (s == 0) continue;
+        const uint32_t h = Mix32(f->seed ^ Mix32((uint32_t)f->floorNumber * 4u + (uint32_t)c) ^ (uint32_t)(s * 0x9e3779b1u));
+        const int gaps = 1 + (int)((h >> 5) & 1u);
+        for (int k = 0; k < gaps; ++k) {
+            const int p = (int)(Mix32(h + (uint32_t)k * 0x85ebca6bU) % 26u);        // a unit of 0..25
+            if (p == 16 || p == 17) { masks[s] |= 1u << p; continue; }              // a landing edge goes whole
+            const int start = p < 8 ? 0 : (p < 16 ? 8 : 18), a = start + ((p - start) & ~1);
+            masks[s] |= (3u << a);                                                  // a stretch of two units in one run, two-aligned
+        }
+    }
+}
+
+bool Stair_RailBroken(const FloorMap *f, int c, int id)
+{
+    const int s = id >> 5, u = id & 31;
+    if (s < 0 || s >= STAIR_STOREYS || u >= 26 || !Floor_StairActive(f, c)) return false;
+    uint32_t m[STAIR_STOREYS];
+    RailMasks(f, c, m);
+    return ((m[s] >> u) & 1u) != 0;
+}
+
 // ---- the player's queries (declared in staircase.h) --------------------------------------------------------------------------------
 float Staircase_GroundHeight(const FloorMap *f, float x, float z, float y)
 {
@@ -118,9 +170,12 @@ bool Staircase_Blocked(const FloorMap *f, float x, float z, float radius, float 
     for (int c = 0; c < CORNERS; ++c) {
         if (!Stair_InBay(f, c, x, z, radius)) continue;
         const float lx = LX(f, c, x), lz = LZ(f, c, z);
+        uint32_t broken[STAIR_STOREYS];
+        RailMasks(f, c, broken);
         for (int i = 0; i < g_count; ++i) {
             const StairBox *b = &g_boxes[i];
             if (lx < b->x0 - radius || lx > b->x1 + radius || lz < b->z0 - radius || lz > b->z1 + radius) continue;
+            if (b->kind == STAIR_BOX_RAIL && ((broken[b->rail >> 5] >> (b->rail & 31)) & 1u)) continue;      // a gap in the railing
             if (b->y1 > reach && b->y0 < y + height - 0.05f) return true;
         }
     }

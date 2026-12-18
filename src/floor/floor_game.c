@@ -114,7 +114,7 @@ void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared, bool
         g_liftOutX = k->dir == DIR_EAST ? 1.0f : (k->dir == DIR_WEST ? -1.0f : 0.0f);
         g_liftOutZ = k->dir == DIR_SOUTH ? 1.0f : (k->dir == DIR_NORTH ? -1.0f : 0.0f);
         FloorRun_SetElevator(&g_run, map->elevatorX, map->elevatorZ);
-        if (viaElevator) g_run.elevT = 4.0f;                  // arrived by elevator: the door stays open a few seconds
+        if (viaElevator) FloorRun_ArriveByElevator(&g_run);   // arrived by elevator: the door stays open while anyone is in the car
     }
     SimOut_Toast("FIND THE CONSOLE. HOLD USE THERE TO UNLOCK THE STAIRS AND THE ELEVATOR");
 }

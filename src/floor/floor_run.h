@@ -99,6 +99,8 @@ void FloorRun_SetElevator(FloorRun *r, float x, float z);
 void FloorRun_StepPower(FloorRun *r, float dt, bool reachable, bool useHeld);
 // One fixed tick of the elevator; inside: how many players stand in the car. The caller reads the events (OPEN, CLOSE, MOVE, ARRIVE).
 void FloorRun_StepElevator(FloorRun *r, float dt, int inside);
+#define FLOOR_RUN_ARRIVE_OPEN_SECS 4.0f   // a car that has brought players to this floor keeps its door open this long after the last of them has left
+void FloorRun_ArriveByElevator(FloorRun *r);   // this floor was reached by the elevator: the car's door is open, and it cannot shut with anyone inside
 // The elevator's button, pressed from outside (inside false: opens a shut one) or from inside (true: closes an open one). True when it did something.
 bool FloorRun_ElevatorPress(FloorRun *r, bool insideCar);
 void FloorRun_ForcePower(FloorRun *r);                  // the power is on at once (the solo cheat panel); a floor with no generator is unchanged

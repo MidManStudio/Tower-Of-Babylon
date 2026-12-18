@@ -312,6 +312,71 @@ int main(void)
         Check(r.power == POWER_ON, "the cheat panel can switch the power on at once");
     }
 
+    // ---- what tools/mutate_r5.py found nobody was checking, and the elevator trap -------------------------------------------------------
+    printf("\nThe power mission and the car's numbers, the order of power and terminal, the arrival (mutation pass)\n");
+    {
+        FloorRunConfig cfg;
+        FloorRun_DefaultConfig(&cfg);
+        FloorRun r;
+        const float DT30 = 1.0f / 30.0f;
+        Check(cfg.genHoldSecs == 6.0f && cfg.genRunSecs == 40.0f && cfg.genMonsters == 14, "the generator: 6 s to start, runs 40 s by itself, calls 14 monsters");
+        Check(cfg.elevDoorSecs == 1.5f && cfg.elevTravelSecs == 6.0f, "the car: its door takes 1.5 s, the trip takes 6 s");
+
+        // Power first, the terminal after: the elevator stays locked until the terminal is done too.
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetGenerator(&r, 20.0f, 20.0f);
+        FloorRun_SetElevator(&r, 40.0f, 40.0f);
+        FloorRun_ForcePower(&r);
+        Check(r.power == POWER_ON && !r.terminalDone && r.elev == ELEV_LOCKED, "the power on and the terminal not done: the elevator is still locked");
+        for (int i = 0; i < 40 * 30; ++i) FloorRun_Step(&r, DT30, true, true);
+        Check(r.terminalDone && r.elev == ELEV_SHUT, "and the terminal done afterwards unlocks it");
+
+        // The generator needs the player at it; a hold that is not in reach does nothing at all.
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetGenerator(&r, 20.0f, 20.0f);
+        FloorRun_StepPower(&r, 10.0f, false, true);
+        Check(r.power == POWER_OFF && r.genProgress == 0.0f && !r.genHolding, "USE held out of reach of the generator does nothing");
+        FloorRun_StepPower(&r, 3.0f, true, true);
+        Check(Near(r.genProgress, 0.5f, 0.01f), "held in reach for 3 of its 6 seconds it is half done");
+
+        // The cheat's power-on works on a generator that is already running too, and leaves nothing running.
+        for (int i = 0; i < 4 * 30; ++i) FloorRun_StepPower(&r, DT30, true, true);
+        Check(r.power == POWER_RUNNING, "held on, it runs");
+        FloorRun_ForcePower(&r);
+        Check(r.power == POWER_ON && r.genRunLeft == 0.0f && r.genMonstersLeft == 0, "forcing the power on while it runs ends the run at once");
+
+        // The trip takes its 6 seconds.
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetElevator(&r, 40.0f, 40.0f);
+        for (int i = 0; i < 40 * 30; ++i) FloorRun_Step(&r, DT30, true, true);
+        FloorRun_ElevatorPress(&r, false);
+        for (int i = 0; i < 2 * 30; ++i) FloorRun_StepElevator(&r, DT30, 0);
+        FloorRun_ElevatorPress(&r, true);
+        for (int i = 0; i < 2 * 30; ++i) FloorRun_StepElevator(&r, DT30, 1);
+        Check(r.elev == ELEV_MOVING, "door shut with someone in the car: it moves");
+        for (int i = 0; i < 5 * 30; ++i) FloorRun_StepElevator(&r, DT30, 1);
+        Check(r.elev == ELEV_MOVING, "and 5 seconds into the trip it is still moving");
+        for (int i = 0; i < 2 * 30; ++i) FloorRun_StepElevator(&r, DT30, 1);
+        Check(r.elev == ELEV_ARRIVED, "and 7 seconds in it has arrived");
+
+        // The arrival: the door is open, stays open while anyone is in the car, and shuts only some seconds after the last one has left.
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_SetElevator(&r, 40.0f, 40.0f);
+        FloorRun_ArriveByElevator(&r);
+        Check(FloorRun_ElevatorOpen01(&r) == 1.0f && r.elev == ELEV_LOCKED, "arrived by elevator: the car's door is open (the floor's own elevator is still locked)");
+        for (int i = 0; i < 60 * 30; ++i) FloorRun_StepElevator(&r, DT30, 1);
+        Check(FloorRun_ElevatorOpen01(&r) == 1.0f, "a player who stays in the car for a minute is not shut in: the door is still open");
+        for (int i = 0; i < 3 * 30; ++i) FloorRun_StepElevator(&r, DT30, 0);
+        Check(FloorRun_ElevatorOpen01(&r) == 1.0f, "three seconds after the last one has left it is still open");
+        for (int i = 0; i < 2 * 30; ++i) FloorRun_StepElevator(&r, DT30, 0);
+        Check(FloorRun_ElevatorOpen01(&r) == 0.0f, "and five seconds after they have gone it is shut");
+        for (int i = 0; i < 2 * 30; ++i) FloorRun_StepElevator(&r, DT30, 1);
+        Check(FloorRun_ElevatorOpen01(&r) == 1.0f, "a body found inside a car whose door is shut (a teleport, a cheat) gets it opened: nobody is ever shut in");
+        FloorRun_Begin(&r, &cfg, 50.0f, 50.0f, 0.0f, 0.0f, 140.0f);
+        FloorRun_ArriveByElevator(&r);
+        Check(r.elev == ELEV_NONE && FloorRun_ElevatorOpen01(&r) == 0.0f, "a floor with no elevator is not affected");
+    }
+
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

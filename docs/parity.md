@@ -42,3 +42,7 @@ is header only and works on any `FloorMap`. What is still two paths: `FloorGame`
 `FloorRun`; `NetServer` does not run the clock, the portals, the generator or the elevator, and does not replicate them; its creature world (`gvex_world.c`) still
 walks with `EnemyWalk_Blocked` (the stairs closed) and measures by plan distance (a ghoul under a deck can reach a player on it). Next: give `NetServer` a `FloorRun` and
 send its phase, the generator's progress and the elevator's state in the snapshot; start players in `Floor_SpawnRoomFor(map, team, teams)` (today room 0).
+
+## Round R5 follow-up: broken railings
+
+Which railing bars are broken (`Stair_RailBroken`) comes only from `FloorMap.seed`, `floorNumber` and the corner, by integer arithmetic, so a client and the server that hold the same floor agree with nothing sent. The server's creature code does not look at railings. The elevator's arrival rule (`FloorRun_ArriveByElevator`, the door held open while anyone is inside) is part of `FloorRun`, so it moves to the server with the rest of it (step 3 above).

@@ -181,6 +181,17 @@ int main(void)
         Check(deterministic, "the same seed puts it in the same place with the same layout, every time");
         Check(differ, "different seeds put it in different places");
 
+        // Round R5: a floor has four spawn rooms, not just the old start point. One in the middle of this room must keep it away too.
+        g_map.socketCount = 1;
+        g_map.sockets[0] = (Socket){ SOCKET_SPAWN, 0, 21, 21, 23, 23, 1, DIR_NORTH };
+        int farFromRoom = 1, placed = 1;
+        for (uint32_t seed = 1; seed <= 30; ++seed) {
+            if (!Swarm_Spawn(&g_a, &c, &g_map, seed)) { placed = 0; continue; }
+            if (hypotf(g_a.core.x - 44.0f, g_a.core.z - 44.0f) < c.spawnMinDist) farFromRoom = 0;
+        }
+        Check(placed && farFromRoom, "a spawn room in the middle of the room keeps it at least spawn_min_dist away, for every seed (the rooms count, not only the old start point)");
+        g_map.socketCount = 0;
+
         Walls(); Room(38, 2, 42, 6);                                  // open only inside the up alcove's tiles
         Check(!Swarm_Spawn(&g_a, &c, &g_map, 3u), "a floor whose only open tiles are an alcove has no place for it");
         Walls();

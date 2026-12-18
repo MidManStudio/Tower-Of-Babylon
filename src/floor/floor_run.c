@@ -123,10 +123,17 @@ void FloorRun_StepElevator(FloorRun *r, float dt, int inside)
             r->elevT -= dt;
             if (r->elevT <= 0.0f) { r->elev = ELEV_ARRIVED; r->elevT = 0.0f; Post(r, RUN_EV_ELEV_ARRIVE, 0.0f); }
             break;
-        case ELEV_LOCKED: if (r->elevT > 0.0f) { r->elevT -= dt; if (r->elevT < 0.0f) r->elevT = 0.0f; } break;     // arrived by elevator: the door stays open a while
+        case ELEV_LOCKED:
+            // Arrived by elevator: the door stays open while anyone is in the car and a while after the last one has left. A player in a car with its
+            // door shut (a teleport, a cheat, anything) gets it opened: nobody is ever shut in.
+            if (inside > 0) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS;
+            else if (r->elevT > 0.0f) { r->elevT -= dt; if (r->elevT < 0.0f) r->elevT = 0.0f; }
+            break;
         default: break;
     }
 }
+
+void FloorRun_ArriveByElevator(FloorRun *r) { if (r->elev == ELEV_LOCKED) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS; }
 
 float FloorRun_ElevatorOpen01(const FloorRun *r)
 {

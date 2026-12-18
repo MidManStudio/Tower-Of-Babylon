@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "config/game_config.h"
+#include "dungeon/floor_elevator.h"
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/floor_access.h"
 #include "dungeon/stair_collision.h"
@@ -104,6 +105,15 @@ int main(void)
         Check(farEnough == placed, "each at least 10 m from the middle of every spawn room, so the player has to go out and come back");
         Check(same && differs, "the same floor always has it in the same place; another floor has it somewhere else");
         (void)firstX; (void)firstZ;
+    }
+
+    printf("Arriving by elevator\n");
+    {
+        GenerateFloorMap(&g_floor, 2, 7919u);
+        FloorGame_NewFloor(&g_floor, 2, false, false);
+        Check(Floor_ElevatorSocket(&g_floor) != NULL && FloorGame_ElevatorOpen01() == 0.0f, "a floor reached by a portal: its elevator is locked and its door shut");
+        FloorGame_NewFloor(&g_floor, 2, false, true);
+        Check(FloorGame_ElevatorOpen01() == 1.0f && FloorGame_ElevatorPassable(), "a floor reached by the elevator: the car's door is open from the first moment, before anyone has taken a step");
     }
 
     printf("The whole sequence, through the glue\n");

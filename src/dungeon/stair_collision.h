@@ -17,14 +17,19 @@
 //
 // Staircase_GroundHeight and Staircase_Blocked (the player's queries) are declared in staircase.h and defined here.
 
-typedef struct { float x0, x1, z0, z1, y0, y1; unsigned char kind; } StairBox;   // kind: see below
+typedef struct { float x0, x1, z0, z1, y0, y1; unsigned char kind; unsigned short rail; } StairBox;   // kind: see below; rail: a railing's id (storey * 32 + unit)
 #define STAIR_BOX_SOLID 0     // a step or a landing: walked on, drawn
-#define STAIR_BOX_RAIL  1     // a railing: blocks, never stood on, shots pass between its bars
+#define STAIR_BOX_RAIL  1     // a railing: blocks, never stood on, shots pass between its bars; one bar over two steps, so it follows the slope
+#define STAIR_RAIL_UNITS 30   // railing units per storey, ids 0..29 (stair_collision.c lists them); a unit's id is storey * 32 + unit
 #define STAIR_BOX_WALL  2     // the shaft's own wall above the tile walls: blocks everything, not drawn as a step
 
 // The i-th box of the base frame, or NULL past the last one (for drawing and for the tests); Stair_BoxCount is how many there are.
 const StairBox *Stair_Box(int i);
 int Stair_BoxCount(void);
+
+// Whether railing `id` of corner c's flight is broken on this floor (a gap a body walks through: so a player can fall). Decided by the floor's seed,
+// its number and the corner alone, so the server and every client see the same gaps. Never the first storey's, never the connector's or the top landing's.
+bool Stair_RailBroken(const FloorMap *f, int corner, int id);
 
 // The box in the floor's own frame for corner c (axis-aligned either way: a mirror swaps the ends).
 StairBox Stair_WorldBox(const FloorMap *f, int corner, const StairBox *b);

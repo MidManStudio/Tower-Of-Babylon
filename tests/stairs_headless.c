@@ -14,6 +14,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/floor_access.h"
@@ -22,7 +23,8 @@
 #include "dungeon/staircase.h"
 #include "player/player_controller.h"
 
-void DrawCube(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; (void)c; }
+static int g_railCubes = 0;     // boxes drawn in the railings' colour (120, 30, 30)
+void DrawCube(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; if (c.r == 120 && c.g == 30 && c.b == 30) ++g_railCubes; }
 void DrawCylinderEx(Vector3 a, Vector3 b, float r0, float r1, int sides, Color c) { (void)a; (void)b; (void)r0; (void)r1; (void)sides; (void)c; }
 bool CheckObstacleCollision(Vector3 pos, float radius) { (void)pos; (void)radius; return false; }
 
@@ -87,7 +89,7 @@ static int ClimbToTop(const FloorMap *f, int c, PlayerController *p, float *maxS
 static void TestBoxes(void)
 {
     printf("the boxes\n");
-    Check(Stair_BoxCount() > 120 && Stair_BoxCount() <= 200, "four storeys of steps, landings, railings and the shaft walls: about 170 boxes");
+    Check(Stair_BoxCount() > 240 && Stair_BoxCount() <= 320, "four storeys of steps, landings, railings and the shaft walls: about 260 boxes");
     int solid = 0, rail = 0, wall = 0, floating = 0;
     float top = 0.0f;
     for (int i = 0; i < Stair_BoxCount(); ++i) {
@@ -95,7 +97,7 @@ static void TestBoxes(void)
         if (b->kind == STAIR_BOX_SOLID) { ++solid; if (b->y0 > 0.0f) ++floating; if (b->y1 > top) top = b->y1; }
         else if (b->kind == STAIR_BOX_RAIL) ++rail; else ++wall;
     }
-    Check(wall == 4 && rail >= 20 && solid >= 130, "4 shaft walls, railings, and 34 or more steps and landings per storey");
+    Check(wall == 4 && rail == 110 && solid >= 130, "4 shaft walls, 110 railing bars (27 a storey, 29 on the top one) and 34 or more steps and landings per storey");
     Check(floating > solid / 2, "the upper three storeys are slabs that hang free (the floor under them is open)");
     Check(fabsf(top - STAIR_TOP_Y) < 0.01f, "the highest surface is 32 m up");
     Check(Stair_Box(Stair_BoxCount()) == NULL && Stair_Box(-1) == NULL, "Stair_Box ends with NULL");
@@ -182,6 +184,172 @@ static void TestClimb(const char *name)
     }
 }
 
+// ---- the railings (follow-up to round R5): bars that climb with the flight, some of them broken so that a player can fall -------------------
+static FloorMap g_bare;      // a map with only what the railing gaps read: the seed, the floor number and the stair mask
+
+static int BrokenIn(const FloorMap *f, int c, int storey) { int n = 0; for (int u = 0; u < 32; ++u) n += Stair_RailBroken(f, c, storey * 32 + u) ? 1 : 0; return n; }
+
+static const StairBox *RailBox(int id)
+{
+    for (int i = 0; i < Stair_BoxCount(); ++i) { const StairBox *b = Stair_Box(i); if (b->kind == STAIR_BOX_RAIL && b->rail == id) return b; }
+    return NULL;
+}
+
+static void TestRails(void)
+{
+    printf("the railings\n");
+    // Geometry: bars with a gap under them, not walls; one per id; low near the foot and high near the landing.
+    bool seen[STAIR_STOREYS * 32] = { false };
+    int rails = 0, dup = 0, tall = 0, low = 0;
+    for (int i = 0; i < Stair_BoxCount(); ++i) {
+        const StairBox *b = Stair_Box(i);
+        if (b->kind != STAIR_BOX_RAIL) continue;
+        ++rails;
+        if (b->rail >= STAIR_STOREYS * 32 || seen[b->rail]) ++dup; else seen[b->rail] = true;
+        if (b->y1 - b->y0 > 1.0f) ++tall;
+        if (b->y1 - b->y0 < 0.5f) ++low;
+    }
+    Check(rails == 110 && dup == 0, "every railing bar has an id of its own (storey * 32 + unit)");
+    Check(tall == 0 && low == 0, "no bar is taller than a metre or shorter than half of one: bars, not a wall (the old ones were 5 m high at the foot)");
+    const StairBox *foot = RailBox(0), *head = RailBox(7);
+    Check(foot && head && foot->y1 < 1.6f && head->y1 > 4.5f && head->y1 < 5.1f, "a bar near the foot is by the first steps (under 1.6 m), one near the landing by the 4 m mark");
+    Check(RailBox(26) != NULL && RailBox(27) == NULL && RailBox(3 * 32 + 27) != NULL && RailBox(3 * 32 + 26) == NULL, "the connector's edge bar exists below the top storey, the top landing's three on the top one only");
+
+    // Which are broken: from the seed, the floor number and the corner alone.
+    memset(&g_bare, 0, sizeof g_bare);
+    g_bare.stairMask = 15;
+    int rule = 1, pairs = 1, never = 1, variety = 0, apart = 0, repeat = 1;
+    unsigned seenMask[64]; int nm = 0;
+    for (int fl = 1; fl <= 200; ++fl) {
+        g_bare.floorNumber = fl; g_bare.seed = (unsigned)fl * 2654435761u;
+        for (int c = 0; c < CORNERS; ++c) {
+            if (BrokenIn(&g_bare, c, 0) != 0) rule = 0;
+            for (int sto = 1; sto < STAIR_STOREYS; ++sto) { const int n = BrokenIn(&g_bare, c, sto); if (n < 1 || n > 4) rule = 0; }
+            for (int sto = 0; sto < STAIR_STOREYS; ++sto)
+                for (int u = 0; u < 32; ++u) {
+                    const bool b = Stair_RailBroken(&g_bare, c, sto * 32 + u);
+                    if (b && u >= 26) never = 0;
+                    if (b && ((u >= 0 && u < 16) || (u >= 18 && u < 26)) && !Stair_RailBroken(&g_bare, c, sto * 32 + (u ^ 1))) pairs = 0;
+                    if (b != Stair_RailBroken(&g_bare, c, sto * 32 + u)) repeat = 0;
+                }
+        }
+        unsigned m = 0;
+        for (int u = 0; u < 32; ++u) m |= (unsigned)Stair_RailBroken(&g_bare, 0, 32 + u) << u;
+        bool known = false;
+        for (int k = 0; k < nm; ++k) if (seenMask[k] == m) known = true;
+        if (!known && nm < 64) seenMask[nm++] = m;
+        unsigned m1 = 0;
+        for (int u = 0; u < 32; ++u) m1 |= (unsigned)Stair_RailBroken(&g_bare, 1, 32 + u) << u;
+        if (m1 != m) ++apart;
+    }
+    variety = nm;
+    Check(rule, "over 200 floors: the first storey is never broken, each higher one has one or two gaps (1 to 4 units)");
+    Check(pairs, "a gap in a run is two units (two metres, a body fits) and two-aligned");
+    Check(never, "the connector's edge and the top landing's bars are never broken");
+    Check(repeat, "the same floor gives the same gaps every time (no state)");
+    Check(variety >= 30, "the gaps are different from floor to floor (30 or more different patterns in 200 floors)");
+    Check(apart > 100, "and from corner to corner on the same floor");
+    g_bare.floorNumber = 7; g_bare.seed = 99u; g_bare.stairMask = 5;       // corners 0 and 2 only
+    Check(!Stair_RailBroken(&g_bare, 1, 32 + 3) && !Stair_RailBroken(&g_bare, 1, 64 + 3) && !Stair_RailBroken(&g_bare, 1, 96 + 3), "a corner with no flight has no broken railing");
+
+    // Physics: a body at a bar blocks exactly when the bar is whole, in every corner (mirrored) and on every storey.
+    int tried = 0, wrong = 0;
+    for (int c = 0; c < CORNERS; ++c) {
+        const FloorMap *f = &g_floor[c];
+        for (int sto = 0; sto < STAIR_STOREYS; ++sto)
+            for (int u = 0; u < 30; ++u) {
+                const StairBox *b = RailBox(sto * 32 + u);
+                if (!b) continue;
+                const float bx = 0.5f * (b->x0 + b->x1), bz = 0.5f * (b->z0 + b->z1);
+                const float wx = Bay_WorldX(f->w, c, bx), wz = Bay_WorldZ(f->h, c, bz);
+                const bool blocked = Staircase_Blocked(f, wx, wz, 0.2f, b->y0 - RAIL_LOW, 1.8f);
+                ++tried;
+                if (blocked == Stair_RailBroken(f, c, sto * 32 + u)) { ++wrong; if (wrong < 4) printf("    corner %d storey %d unit %d: blocked %d broken %d\n", c, sto, u, blocked, Stair_RailBroken(f, c, sto * 32 + u)); }
+            }
+    }
+    char msg[140];
+    snprintf(msg, sizeof msg, "a body at a bar is blocked when the bar is whole and walks through when it is broken (%d tried, %d wrong)", tried, wrong);
+    Check(tried > 400 && wrong == 0, msg);
+
+    // The real player: walks out through a gap and falls; walks at a whole bar of the same run and stays up.
+    int fell = 0, stayed = 0, fallsTried = 0;
+    for (int c = 0; c < CORNERS && fallsTried < 6; ++c) {
+        const FloorMap *f = &g_floor[c];
+        for (int sto = 1; sto < STAIR_STOREYS && fallsTried < 6; ++sto)
+            for (int u = 0; u < 26 && fallsTried < 6; ++u) {
+                if (u == 16 || u == 17) continue;
+                const bool broken = Stair_RailBroken(f, c, sto * 32 + u);
+                if (!broken) {
+                    const int mate = (u < 8) ? 0 : (u < 16 ? 8 : 18);          // test a whole bar only next to a gap, in the same run
+                    bool nearGap = false;
+                    for (int k = mate; k < mate + 8; ++k) if (Stair_RailBroken(f, c, sto * 32 + k)) nearGap = true;
+                    if (!nearGap || (u & 7) != 0) continue;
+                }
+                const StairBox *b = RailBox(sto * 32 + u);
+                const float bx = 0.5f * (b->x0 + b->x1), tread = b->y0 - RAIL_LOW;
+                const float inZ = (u < 8) ? LANE_A_Z1 - 1.5f : (u < 16 ? LANE_A_Z0 + 1.5f : LANE_B_Z0 + 1.5f), outZ = (u < 8) ? inZ + 3.0f : (u < 16 ? inZ - 3.0f : inZ - 3.0f);
+                const float sx = Bay_WorldX(f->w, c, bx), sz = Bay_WorldZ(f->h, c, inZ), ex = Bay_WorldX(f->w, c, bx), ez = Bay_WorldZ(f->h, c, outZ);
+                PlayerController p = Place(sx, tread, sz, atan2f(ex - sx, ez - sz));
+                for (int i = 0; i < 30; ++i) UpdatePlayerController(&p, (Vector2){ 0.0f, 0.0f }, (Vector2){ 0.0f, 0.0f }, DT, f);
+                for (int i = 0; i < 150; ++i) UpdatePlayerController(&p, (Vector2){ 0.0f, -1.0f }, (Vector2){ 0.0f, 0.0f }, DT, f);
+                ++fallsTried;
+                if (broken && p.position.y < tread - 3.0f) ++fell;
+                if (!broken && p.position.y > tread - 0.6f) ++stayed;
+                if ((broken && p.position.y >= tread - 3.0f) || (!broken && p.position.y <= tread - 0.6f))
+                    printf("    corner %d storey %d unit %d broken %d: tread %.2f ended %.2f\n", c, sto, u, broken, tread, p.position.y);
+            }
+    }
+    // Drawing: a broken bar is not drawn. A viewer in the middle of each bay, on the second storey, sees the bars within 20 m up and down.
+    int drawOk = 1, drawnTotal = 0;
+    for (int c = 0; c < CORNERS; ++c) {
+        const FloorMap *f = &g_floor[c];
+        const Vector3 v = { Bay_WorldX(f->w, c, 80.0f), 12.0f, Bay_WorldZ(f->h, c, 8.0f) };
+        int expect = 0;
+        for (int cc = 0; cc < CORNERS; ++cc) {
+            if (!Floor_StairActive(f, cc) || !Stair_InBay(f, cc, v.x, v.z, 40.0f)) continue;
+            for (int i = 0; i < Stair_BoxCount(); ++i) {
+                const StairBox *b = Stair_Box(i);
+                if (b->kind != STAIR_BOX_RAIL || b->y0 > v.y + 20.0f || b->y1 < v.y - 20.0f) continue;
+                if (!Stair_RailBroken(f, cc, b->rail)) ++expect;
+            }
+        }
+        g_railCubes = 0;
+        DrawStairs(f, NULL, v);
+        drawnTotal += g_railCubes;
+        if (g_railCubes != expect || expect == 0) drawOk = 0;
+    }
+    snprintf(msg, sizeof msg, "the drawing leaves the broken bars out: in each bay exactly the whole bars in range are drawn (%d in all)", drawnTotal);
+    Check(drawOk, msg);
+
+    snprintf(msg, sizeof msg, "the real player walks out through a gap and falls (%d did) and stays on the flight at a whole bar (%d did), of %d tried", fell, stayed, fallsTried);
+    Check(fallsTried >= 4 && fell + stayed == fallsTried && fell >= 2 && stayed >= 1, msg);
+}
+
+// The reach of a portal, edge by edge (found unchecked by tools/mutate_r5.py): the top landing in front of the opening, at the top, nowhere else.
+static void TestPortalReach(void)
+{
+    printf("the portal's reach\n");
+    int good = 0, bad = 0;
+    for (int c = 0; c < CORNERS; ++c) {
+        const FloorMap *f = &g_floor[c];
+        // { base x, base z, height, in reach }
+        static const struct { float x, z, y; int in; } T[] = {
+            { 74.0f, 13.5f, 32.0f, 1 },  { 74.0f, 13.5f, 31.5f, 1 },  { 74.0f, 14.7f, 32.0f, 1 },  { 74.0f, 12.4f, 32.0f, 1 },  { 74.9f, 13.5f, 32.0f, 1 },
+            { 74.0f, 13.5f, 0.0f, 0 },   { 74.0f, 13.5f, 8.0f, 0 },   { 74.0f, 13.5f, 24.0f, 0 },  { 74.0f, 13.5f, 31.0f, 0 },  { 74.0f, 13.5f, 36.0f, 0 },
+            { 74.0f, 11.5f, 32.0f, 0 },  { 74.0f, 15.6f, 32.0f, 0 },  { 80.0f, 13.5f, 32.0f, 0 },  { 76.5f, 13.5f, 32.0f, 0 },
+        };
+        for (unsigned i = 0; i < sizeof T / sizeof T[0]; ++i) {
+            const Vector3 p = { Bay_WorldX(f->w, c, T[i].x), T[i].y, Bay_WorldZ(f->h, c, T[i].z) };
+            const int got = Stair_PortalNear(f, p);
+            if ((T[i].in && got == c) || (!T[i].in && got == -1)) ++good;
+            else { ++bad; if (bad < 4) printf("    corner %d point %u: got %d\n", c, i, got); }
+        }
+    }
+    char msg[140];
+    snprintf(msg, sizeof msg, "in reach: on the top landing in front of the opening (within 1.4 m sideways, 2 m of the west wall, 0.6 m under the top); out of it: lower, higher, sideways, further in (%d right, %d wrong)", good, bad);
+    Check(bad == 0 && good == 14 * CORNERS, msg);
+}
+
 static void TestRoute(void)
 {
     printf("the monsters' route\n");
@@ -221,6 +389,8 @@ int main(void)
     TestBlocking();
     TestShotsAndSpheres();
     TestClimb("45 by 45");
+    TestRails();
+    TestPortalReach();
     TestRoute();
     MakeFloors(64);
     TestClimb("64 by 64: the bays follow the south and east edges");

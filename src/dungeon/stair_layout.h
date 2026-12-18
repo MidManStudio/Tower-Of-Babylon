@@ -45,6 +45,7 @@
 #define PORTAL_W           2.0f
 #define PORTAL_H           3.0f
 #define RAIL_HALF    0.08f
-#define RAIL_HEIGHT  0.95f
+#define RAIL_HEIGHT  0.95f                                      // the top of a railing over the tread it stands on
+#define RAIL_LOW     0.35f                                      // its bottom: bars with a gap under them, not a wall
 
 #endif

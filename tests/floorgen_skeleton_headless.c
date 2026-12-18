@@ -24,7 +24,9 @@
 
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/floor_access.h"
+#include "dungeon/floor_elevator.h"
 #include "floorgen/fg_hash.h"
+#include "floorgen/fg_recipe.h"
 #include "floorgen/fg_skeleton.h"
 
 static int g_failures = 0;
@@ -299,6 +301,45 @@ int main(void)
     Check(badDet == 0, "the same seed and size give the same floor, skeleton included (the first 100 seeds)");
     printf("      (%ld of %ld floors fell back to the plain layout)\n", fallbacks, floors);
     Check(fallbacks * 100 <= floors, "at most 1 floor in 100 needs the fallback layout");
+
+    printf("\nHow many flights, and the validator's eye for the elevator's door (what tools/mutate_r5.py found unchecked)\n");
+    {
+        const FgRecipeData *data = GenerateRecipeData();
+        long by[8] = { 0 };
+        int badMask = 0;
+        const long N = 40000;
+        for (long k = 0; k < N; ++k) {
+            FgRecipe r;
+            FgRecipe_Make(data, 1 + (int)(k % 9), 0x9000ull + (uint64_t)k * 2654435761ull, &r);
+            if (r.stairCount >= 0 && r.stairCount < 8) ++by[r.stairCount];
+            int bits = 0;
+            for (int c = 0; c < 4; ++c) bits += (r.stairMask >> c) & 1;
+            if (bits != r.stairCount || (r.stairMask & ~15) != 0) ++badMask;
+        }
+        char msg[200];
+        snprintf(msg, sizeof msg, "the recipe draws 2, 3 or 4 flights (2: %ld, 3: %ld, 4: %ld of %ld; nothing else), about 94%%, 5%% and 1%%", by[2], by[3], by[4], N);
+        Check(by[2] + by[3] + by[4] == N && by[2] * 100 > N * 92 && by[2] * 100 < N * 96 && by[3] * 100 > N * 4 && by[3] * 100 < N * 6 && by[4] * 100 > N * 0.5 && by[4] * 100 < N * 1.5, msg);
+        Check(badMask == 0, "and the stair mask has exactly that many of the four corner bits set, and none beyond");
+
+        // ValidateFloorMap must see an elevator door tile that is not flagged as a door.
+        int tried = 0, caught = 0, restored = 0;
+        for (uint32_t seed = 1; seed <= 12 && tried < 6; ++seed) {
+            char why[100];
+            GenerateFloorMapSized(&g_f, 2, 0x5000u + seed * 7919u, 45, 45);
+            const Socket *k = Floor_ElevatorSocket(&g_f);
+            if (!k) continue;
+            int x0, z0, x1, z1;
+            FgDoor_Tiles(k, &x0, &z0, &x1, &z1);
+            ++tried;
+            if (!ValidateFloorMap(&g_f, why, sizeof why)) continue;
+            const uint8_t was = g_f.grid[z0][x0].flags;
+            g_f.grid[z0][x0].flags = (uint8_t)(was & ~CELL_DOOR);
+            if (!ValidateFloorMap(&g_f, why, sizeof why)) ++caught;
+            g_f.grid[z0][x0].flags = was;
+            if (ValidateFloorMap(&g_f, why, sizeof why)) ++restored;
+        }
+        Check(tried >= 4 && caught == tried && restored == tried, "a floor whose elevator door tile has lost its door flag is rejected by ValidateFloorMap, and accepted again with the flag back");
+    }
 
     printf("\nThe number of teams changes nothing\n");
     {

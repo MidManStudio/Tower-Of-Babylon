@@ -14,6 +14,8 @@
 #include "config/game_config.h"
 #include "core/fixed_step.h"
 #include "dungeon/floor_access.h"
+#include "dungeon/floor_elevator.h"
+#include "floor/floor_run.h"
 #include "dungeon/stair_collision.h"
 #include "dungeon/staircase.h"
 #include "enemies/enemy_manager.h"
@@ -823,6 +825,15 @@ int main(void)
         Check(T.snd[SIMSND_CONSOLE_START] >= 1, "holding USE at the console: the console starts, with its sound");
         Check(T.snd[SIMSND_UNLOCKED] == 1 && Said("TERMINAL DONE"), "the hold finishes: the unlocked sound and message, once (the portals open with the clock; the elevator needs the power too)");
         Check(FloorGame_Phase() == 2, "the clock is counting down");
+        {   // a portal that has not opened takes nobody: stand in front of one for two seconds
+            GoTo(PortalTop(sim.map));
+            TallyClear();
+            for (int i = 0; i < 2 * 30; ++i) { God(); Stp(None()); }
+            int lit = 0;
+            for (int c = 0; c < CORNERS; ++c) if (sim.portalOpen[c] != 0.0f) ++lit;
+            Check(sim.window.currentFloor == 1 && T.snd[SIMSND_DOOR] == 0 && sim.seq == SEQ_NONE && lit == 0, "a portal that has not opened takes nobody through, and none of them shows as open");
+            GoTo(ConsolePos());
+        }
         for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
         unsigned ticks = T.sndArgs[SIMSND_COUNT_TICK];
         int allTen = 1;
@@ -830,6 +841,11 @@ int main(void)
         Check(allTen, "the last ten seconds are counted out loud, each with its number");
         Check(T.snd[SIMSND_COLLAPSE] == 1, "the collapse begins, with its sound, once");
         Check(Said("THE PORTALS ARE OPEN"), "the portals at the top of the staircases open and say so");
+        {
+            int right = 0;
+            for (int c = 0; c < CORNERS; ++c) if (sim.portalOpen[c] == (Floor_StairActive(sim.map, c) ? 1.0f : 0.0f)) ++right;
+            Check(right == CORNERS && Floor_StairCount(sim.map) < CORNERS, "and only the corners that have a flight show an open portal (this floor leaves a corner empty)");
+        }
         float cx, cz, cr;
         FloorGame_CollapseWave(&cx, &cz, &cr);
         Check(FloorGame_Phase() == 3 && cr >= 0.0f, "the collapse wave is read back from the clock (not pushed to a renderer), and has started");
@@ -846,6 +862,61 @@ int main(void)
           Check(hypotf(sim.player.position.x - sx, sim.player.position.z - sz) < 1.5f, "and the player stands in the spawn room that floor 2 gives the team (the rotation moved it on one)"); }
         FloorGame_CollapseWave(&cx, &cz, &cr);
         Check(cr < 0.0f && FloorGame_Phase() == 1, "the new floor has no collapse wave and a clock waiting for its console");
+    }
+
+    printf("\n-- the elevator: unlock, open, step in, shut, ride, and never be shut in\n");
+    {
+        Boot(1);
+        Check(Floor_ElevatorSocket(sim.map) != NULL && FloorGame_ElevatorPhase() == ELEV_LOCKED, "floor 1 has an elevator and it starts locked");
+        float dx, dz;
+        Floor_ElevatorDoorPoint(sim.map, &dx, &dz);
+        const Socket *k = Floor_ElevatorSocket(sim.map);
+        const float cx = ((float)k->x0 + (float)k->x1) * 0.5f * TILE_SIZE, cz = ((float)k->z0 + (float)k->z1) * 0.5f * TILE_SIZE;
+        const float ol = hypotf(dx - cx, dz - cz), ox = (dx - cx) / ol, oz = (dz - cz) / ol;
+        const Vector3 outside = { dx + ox * 2.0f, 0.0f, dz + oz * 2.0f }, inside = { cx, 0.0f, cz };
+        SimCmd press = None(); press.use = true;
+        // locked: the button does nothing, and the door tiles are shut
+        GoTo(outside);
+        Stp(press);
+        Check(FloorGame_ElevatorPhase() == ELEV_LOCKED && !Floor_ElevatorDoorIsOpen(sim.map), "locked: the button does nothing and the door is a wall");
+        // the terminal, then the power: the elevator is ready
+        GoTo(ConsolePos());
+        SimCmd hold = None(); hold.useHeld = true;
+        for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }
+        Check(FloorGame_ElevatorPhase() == ELEV_LOCKED, "the terminal done: still locked, the power is off");
+        FloorGame_CheatPowerOn();
+        Idle(2);
+        Check(FloorGame_ElevatorPhase() == ELEV_SHUT, "power on with the terminal done: ready");
+        // open it from outside
+        GoTo(outside);
+        Stp(press);
+        for (int i = 0; i < 2 * 30; ++i) { God(); Stp(None()); }
+        Check(FloorGame_ElevatorPhase() == ELEV_OPEN && Floor_ElevatorDoorIsOpen(sim.map), "the button outside opens it, and the door tiles open with it");
+        // step in and shut it; the trip takes the door's time and the six seconds
+        GoTo(inside);
+        Stp(press);
+        for (int i = 0; i < 6 * 30; ++i) { God(); Stp(None()); }
+        Check(sim.window.currentFloor == 1 && FloorGame_ElevatorPhase() == ELEV_MOVING, "the door shut with a player inside: the car moves for six seconds and the floor is still the first");
+        for (int i = 0; i < 4 * 30; ++i) { God(); Stp(None()); }
+        Check(sim.window.currentFloor == 2, "and after the trip the next floor is loaded");
+        // the arrival: the door is open, and a player who stays in the car is not shut in
+        Check(Floor_ElevatorDoorIsOpen(sim.map) && Floor_ElevatorInside(sim.map, sim.player.position.x, sim.player.position.z, sim.player.position.y), "arrived: in the car, and the car's door is open");
+        for (int i = 0; i < 20 * 30; ++i) { God(); Stp(None()); }
+        Check(Floor_ElevatorDoorIsOpen(sim.map), "twenty seconds later, still in the car: the door is still open (it used to shut after four, with the player inside)");
+        // walk out; the door shuts some seconds after they have left
+        Floor_ElevatorDoorPoint(sim.map, &dx, &dz);
+        k = Floor_ElevatorSocket(sim.map);
+        const float cx2 = ((float)k->x0 + (float)k->x1) * 0.5f * TILE_SIZE, cz2 = ((float)k->z0 + (float)k->z1) * 0.5f * TILE_SIZE;
+        const float ol2 = hypotf(dx - cx2, dz - cz2), ox2 = (dx - cx2) / ol2, oz2 = (dz - cz2) / ol2;
+        GoTo((Vector3){ dx + ox2 * 2.5f, 0.0f, dz + oz2 * 2.5f });
+        for (int i = 0; i < 2 * 30; ++i) { God(); Stp(None()); }
+        Check(Floor_ElevatorDoorIsOpen(sim.map), "two seconds after walking out it is open");
+        for (int i = 0; i < 6 * 30; ++i) { God(); Stp(None()); }
+        Check(!Floor_ElevatorDoorIsOpen(sim.map), "and eight seconds after, shut (this floor's elevator is locked until its terminal and power are done)");
+        // a cheat teleport into the shut car opens it: nobody is ever shut in
+        GoTo((Vector3){ cx2, 0.0f, cz2 });
+        for (int i = 0; i < 30; ++i) { God(); Stp(None()); }
+        Check(Floor_ElevatorDoorIsOpen(sim.map), "a player put inside the shut car by a teleport gets the door opened");
     }
 
     printf("\n-- death, and coming back\n");

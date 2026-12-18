@@ -22,6 +22,7 @@
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/dungeon_raycast.h"
 #include "dungeon/floor_access.h"
+#include "dungeon/floor_elevator.h"
 
 static int g_failures = 0;
 static void Check(int ok, const char *what)
@@ -248,6 +249,55 @@ int main(void)
         Check(g_floor.w == FLOOR_TILES_MIN && g_floor.h == FLOOR_TILES_MAX, "a size below the least is the least and one above the most is the most");
         GenerateFloorMap(&g_floor, 1, 7u);
         Check(g_floor.w == MAP_WIDTH && g_floor.h == MAP_HEIGHT, "GenerateFloorMap is the 45 by 45 floor");
+    }
+
+    printf("Spawn rooms, and the elevator's door and its two reaches (what tools/mutate_r5.py found unchecked)\n");
+    {
+        static const int sizes[3] = { 45, 64, 100 };
+        int badRoom = 0, badFace = 0, badDoor = 0, badInside = 0, badButton = 0, lifts = 0;
+        for (int si = 0; si < 3; ++si)
+            for (int n = 1; n <= 6; ++n) {
+                GenerateFloorMapSized(&g_floor, n, 777u + (unsigned)si, sizes[si], sizes[si]);
+                float px[4], pz[4], yw[4];
+                for (int r = 0; r < 4; ++r) if (!Floor_SpawnPoint(&g_floor, r, &px[r], &pz[r], &yw[r])) ++badRoom;
+                const float midX = (float)(g_floor.w - 1) * TILE_SIZE * 0.5f, midZ = (float)(g_floor.h - 1) * TILE_SIZE * 0.5f;
+                // room 0 north, 1 east, 2 south, 3 west, each on the middle of its edge
+                if (!(pz[0] < midZ && pz[2] > midZ && px[1] > midX && px[3] < midX)) ++badRoom;
+                if (fabsf(px[0] - midX) > 1.1f || fabsf(px[2] - midX) > 1.1f || fabsf(pz[1] - midZ) > 1.1f || fabsf(pz[3] - midZ) > 1.1f) ++badRoom;
+                // and each looks toward the middle of the floor (the player looks along (sin yaw, cos yaw))
+                for (int r = 0; r < 4; ++r) {
+                    const float dx = midX - px[r], dz = midZ - pz[r], len = sqrtf(dx * dx + dz * dz);
+                    if ((sinf(yw[r]) * dx + cosf(yw[r]) * dz) / len < 0.98f) ++badFace;
+                }
+                if (Floor_SpawnPoint(&g_floor, 7, &px[0], &pz[0], &yw[0])) ++badRoom;          // there is no room 7
+                const Socket *k = Floor_ElevatorSocket(&g_floor);
+                if (!k) continue;
+                ++lifts;
+                int x0, z0, x1, z1, shut = 0, open = 0;
+                FgDoor_Tiles(k, &x0, &z0, &x1, &z1);
+                Floor_ElevatorDoorSet(&g_floor, false);
+                for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) shut += g_floor.grid[z][x].type == TILE_WALL;
+                if (Floor_ElevatorDoorIsOpen(&g_floor) || shut != 3 || (z1 - z0 + 1) * (x1 - x0 + 1) != 3) ++badDoor;
+                Floor_ElevatorDoorSet(&g_floor, true);
+                for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) open += g_floor.grid[z][x].type != TILE_WALL;
+                if (!Floor_ElevatorDoorIsOpen(&g_floor) || open != 3) ++badDoor;
+                const float cx = ((float)k->x0 + (float)k->x1) * 0.5f * TILE_SIZE, cz = ((float)k->z0 + (float)k->z1) * 0.5f * TILE_SIZE;
+                if (!Floor_ElevatorInside(&g_floor, cx, cz, 0.0f) || !Floor_ElevatorInside(&g_floor, cx + 2.5f, cz - 2.5f, 0.0f) || !Floor_ElevatorInside(&g_floor, cx, cz, 1.2f)) ++badInside;
+                if (Floor_ElevatorInside(&g_floor, cx + 2.8f, cz, 0.0f) || Floor_ElevatorInside(&g_floor, cx, cz - 4.5f, 0.0f) || Floor_ElevatorInside(&g_floor, cx, cz, 3.0f)) ++badInside;
+                float dx, dz;
+                Floor_ElevatorDoorPoint(&g_floor, &dx, &dz);
+                const float ox = dx - cx, oz = dz - cz, ol = sqrtf(ox * ox + oz * oz), ux = ox / ol, uz = oz / ol;
+                if (!Floor_ElevatorNearButton(&g_floor, dx + ux * 3.0f, dz + uz * 3.0f, 0.0f)) ++badButton;               // 3 m in front of the door: in reach
+                if (Floor_ElevatorNearButton(&g_floor, dx + ux * 5.0f, dz + uz * 5.0f, 0.0f)) ++badButton;               // 5 m: not
+                if (Floor_ElevatorNearButton(&g_floor, dx + ux * 3.0f, dz + uz * 3.0f, 3.0f)) ++badButton;               // 3 m up in the air: not
+                if (Floor_ElevatorNearButton(&g_floor, cx, cz, 0.0f)) ++badButton;                                       // from inside the car the outside button is not the one
+            }
+        Check(badRoom == 0, "on floors of 45, 64 and 100: the four spawn rooms are found by number, on the middles of the north, east, south and west edges, and there is no room 7");
+        Check(badFace == 0, "every spawn room looks toward the middle of the floor");
+        Check(lifts >= 12, "the sweep includes at least 12 floors with an elevator");
+        Check(badDoor == 0, "the elevator's door is three tiles: set shut they are walls, set open they are not, and the door says which");
+        Check(badInside == 0, "a point is inside the car only within about 2.6 m of its middle each way and under 1.6 m high");
+        Check(badButton == 0, "the button is in reach 3 m in front of the door, not at 5 m, not up in the air, and not from inside the car");
     }
 
     printf("The migration guard\n");

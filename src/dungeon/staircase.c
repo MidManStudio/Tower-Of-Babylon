@@ -43,7 +43,7 @@ static void Cuboid(float x0, float x1, float y0, float y1, float z0, float z1, C
 // A box given in the base frame, drawn in corner c's.
 static void BaseCuboid(const FloorMap *f, int c, float x0, float x1, float y0, float y1, float z0, float z1, Color col)
 {
-    const StairBox in = { x0, x1, z0, z1, y0, y1, 0 };
+    const StairBox in = { x0, x1, z0, z1, y0, y1, 0, 0 };
     const StairBox w = Stair_WorldBox(f, c, &in);
     Cuboid(w.x0, w.x1, y0, y1, w.z0, w.z1, col);
 }
@@ -53,6 +53,8 @@ static void BaseCuboid(const FloorMap *f, int c, float x0, float x1, float y0, f
 
 static void DrawBay(const FloorMap *f, int c, float portalOpen, Vector3 viewer)
 {
+    bool brokenRail[STAIR_STOREYS * 32];                              // railing ids this floor has broken, for this corner
+    for (int id = 0; id < STAIR_STOREYS * 32; ++id) brokenRail[id] = Stair_RailBroken(f, c, id);
     const Color body = (Color){ 50, 50, 58, 255 };
     const Color treadA = (Color){ 98, 92, 94, 255 };
     const Color treadB = (Color){ 80, 76, 80, 255 };
@@ -71,7 +73,7 @@ static void DrawBay(const FloorMap *f, int c, float portalOpen, Vector3 viewer)
             continue;
         }
         if (b->y0 > viewer.y + STAIRS_DRAW_Y || b->y1 < viewer.y - STAIRS_DRAW_Y) { if (b->kind == STAIR_BOX_SOLID) ++solid; continue; }
-        if (b->kind == STAIR_BOX_RAIL) { BaseCuboid(f, c, b->x0, b->x1, b->y0, b->y1, b->z0, b->z1, rail); continue; }
+        if (b->kind == STAIR_BOX_RAIL) { if (!brokenRail[b->rail]) BaseCuboid(f, c, b->x0, b->x1, b->y0, b->y1, b->z0, b->z1, rail); continue; }
         BaseCuboid(f, c, b->x0, b->x1, b->y0, b->y1, b->z0, b->z1, body);
         BaseCuboid(f, c, b->x0, b->x1, b->y1, b->y1 + 0.03f, b->z0, b->z1, (solid & 1) ? treadB : treadA);
         ++solid;

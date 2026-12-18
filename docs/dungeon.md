@@ -250,6 +250,17 @@ exact height is still the lower storey's, the connector is the next's).
   generator or the elevator yet: that is the parity step 3 (`docs/parity.md`).
 - The elevator's button and the generator's hold are the single player's (`GameSim`); nothing is replicated.
 
+## Round R5 follow-up (2026-12-18): real railings with gaps, a car that never shuts anyone in
+
+Found by the owner playing R5 on the phone, and by `tools/mutate_r5.py`.
+
+**Railings.** The R5 flights had the same railing boxes as the old alcove: one flat-topped slab per run, from the first step up to a metre over the run's highest point. In a 4 m alcove that read as a rail; in a 32 m shaft it read as a red wall (5 m high at the foot, where the steps are 0.25 m). Now a railing is a row of **bars**: one box over two steps, from 0.35 m to 0.95 m over the treads, so it climbs with the flight (`RAIL_LOW` and `RAIL_HEIGHT` in `stair_layout.h`). Each storey has 27 bars (29 on the top one): run A both sides (ids 0 to 7 and 8 to 15), the landing's north side (16) and its edge over the gap (17), run B over the gap (18 to 25), the connector's open edge (26) or, on the top storey, the top landing's inner edge (27 to 29). `StairBox.rail` is `storey * 32 + unit`. 110 bars, 260-odd boxes in all (`MAX_BOXES` 320). Bars block the body (`Staircase_Blocked`), are never stood on, and shots pass between them, as before.
+
+**Gaps.** `Stair_RailBroken(floor, corner, id)`: every storey above the first has one or two gaps in each flight on every floor, so a player can step off and fall. A gap in a run is two bars (two metres, a body fits; two-aligned inside its run), on a landing it is the whole edge. Which bars follow from the floor's seed, its number and the corner with integer arithmetic only (`Mix32`), so the server and every client agree and nothing is stored. Never broken: the first storey, the connector's edge, the top landing's bars. The drawing leaves broken bars out. A fall costs what a fall costs (`PLAYER_FALL_SAFE_DROP` 2.5 m free, then 8 health a metre): a fall from the second storey (8 m) costs 44, from the third (16 m) is the end. Not decided: whether the shaft should soften that.
+
+**The elevator trap.** Arriving by elevator, the car's door stayed open for 4 seconds and then shut, with the player still in the car and the floor's own elevator locked (terminal and power not done): no way out but a cheat. `floor_run.c`: while a car on a locked elevator has anyone inside, its door is held open (`FLOOR_RUN_ARRIVE_OPEN_SECS`, 4 s, restarted every step); it shuts that long after the last one has left. A body inside a car whose door is shut (a teleport, a cheat) gets it opened: nobody is ever shut in. `FloorRun_ArriveByElevator` replaces the field poke in `floor_game.c`.
+
+**Not done:** the bars are plain boxes (a bar per two steps, red); no art; a broken gap has no stub. The cost of drawing about 110 more boxes in a shaft has not been measured on the phone.
 ## CI and Workflows
 
 None. Build and run through `mray.py` (option 2 and 3). Run the headless test locally with the command in `tests/dungeon_headless.c`.

@@ -79,3 +79,7 @@ elevator to a floor. Generator: USE held `genHoldSecs` (6 s) starts it, it drain
 generator needs no power), then `ELEV_SHUT`; `FloorRun_ElevatorPress(r, insideCar)` opens it from outside and closes it from inside; a car that is empty as the
 door closes opens again; shut, it "moves" `elevTravelSecs` (6 s) and posts `RUN_EV_ELEV_ARRIVE`; the caller loads the next floor. These numbers are defaults
 (`FloorRun_DefaultConfig`); `floor_config.c` starts from them, so the `.mdix` document does not have to carry them yet.
+
+## Round R5 follow-up: the car's door on arrival
+
+`FloorRun_StepElevator`, `ELEV_LOCKED` (a floor's own elevator before its terminal and power are done, which is also the state of the car that brought you here): the door is open while `inside > 0` (the timer is held at `FLOOR_RUN_ARRIVE_OPEN_SECS`, 4 s) and for that long after the last player has left, then shut. Before this the 4 s ran from the arrival, so a player who stayed in the car was shut in. `FloorRun_ArriveByElevator(r)` starts it (only on a floor that has an elevator). Checked in `floor_run_headless` (one minute inside, 3 s and 5 s after leaving, a body put in a shut car) and `game_sim_headless` (a whole ride: locked, terminal, power, open from outside, step in, shut, six seconds, arrive, twenty seconds inside, walk out, shut; a teleport into the shut car).
