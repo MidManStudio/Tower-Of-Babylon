@@ -57,4 +57,7 @@ else echo "SKIP  tests/shader_gles_test.py (python3 with numpy is not installed)
 if command -v python3 >/dev/null 2>&1; then
   if PYTHONDONTWRITEBYTECODE=1 python3 tests/glb_check_test.py >/dev/null 2>&1; then echo "PASS  tests/glb_check_test.py (tools/glb_check.py on small .glb files the test builds: a good character and one thing wrong at a time)"; else echo "FAIL  tests/glb_check_test.py (run it to see which check)"; fail=1; fi
 else echo "SKIP  tests/glb_check_test.py (python3 is not installed)"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if PYTHONDONTWRITEBYTECODE=1 python3 tests/glb_info_test.py >/dev/null 2>&1; then echo "PASS  tests/glb_info_test.py (tools/glb_info.py on the three models in assets/models and on small .glb files the test builds)"; else echo "FAIL  tests/glb_info_test.py (run it to see which check)"; fail=1; fi
+else echo "SKIP  tests/glb_info_test.py (python3 is not installed)"; fi
 exit $fail

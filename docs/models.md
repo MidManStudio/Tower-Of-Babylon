@@ -34,3 +34,28 @@ Builds small `.glb` files (a skinned character with a given triangle count, heig
 - The loader (`raylib` `LoadModel` + `LoadModelAnimations`, a `characters.mdix` entry per character for height and facing, the figure drawn from it with the clip chosen from the remote player's flags and hands byte) waits for the first real `.glb`. It cannot be tested here without a window, so it is written against a real file.
 - A weapon is attached to `hand_r` by the loader; the first-person hands and guns are separate models later.
 - The checker cannot tell which way the front faces; that is read from the first test export.
+
+## Guns and arms from outside (FBX and GLB), and who sees what
+
+**Who sees what (decided 2026-12-18).** The player sees only **their own hands and the gun** (the first-person "view model"); every other player sees the **full character model** (`characters.mdix`, the Blockbench `.glb`s) holding the gun. So there are two sets of art: the arms rig and the guns below for the view model, and the four characters for the figures. The view model is drawn in its own depth range (`viewmodel.c`) and is never the character's body.
+
+**Files** (`assets/models/`, loaded or baked from there; the whole `assets/` folder is packed into the web and Android builds):
+
+| File | What | Notes |
+|---|---|---|
+| `arms/arms_rig.glb` | first-person arms, "PSX First Person Arms (Free)" | 1176 triangles, one skinned mesh, **52 joints**, UVs and one texture embedded in the file, **18 clips**: `finger_gun_idle/fire/fix/broken`, `grab.L/R`, `guard_draw/idle`, `jab.L/R`, `knife_draw/idle/hit_01/hit_02`, `push.L/R`, `relax`, `rest`. Made for a camera at (0, 1.743, 0) **looking along +Z**; the arms are built in a T-pose and the clips bring them into view. Left / right are the bones' `.L` / `.R`. |
+| `guns/ak47.glb` | AK-47 | 5525 triangles in 2 meshes (`AKBody`, `AKMag`), **no UVs and no textures: flat colours** (grey metal, brown wood), nodes carry the FBX's centimetre scale (about 9.5 x 2.7 x 0.37 "units" for an 0.87 m rifle). **Muzzle toward +X**, up +Y, stock at the -X end. |
+| `guns/deagle.glb` | Desert Eagle | 2888 triangles, one mesh, flat near-black colour, 9.8 x 5.7 x 1.4 units for a 0.27 m pistol. **Muzzle toward -X**, up +Y. |
+
+`art_src/guns/*.fbx` are the originals (outside `assets/`, so they are not packed into the game). The arms pack's `.blend` and `.fbx` and its `Old Versions` folder are not kept (the `.glb` has everything; the `.blend` is 600 KB and the `.fbx` 5 MB).
+
+**Units.** Each gun was modelled at its own scale, so none of the numbers above can be used as metres. Whoever places a gun gives it a **length in view-model units** and a grip point; nothing in the converter tries to guess.
+
+**raylib.** `LoadModel` + `LoadModelAnimations` read the arms (checked headless under software GL with raylib 6.2, which has the same `ModelSkeleton` / `currentPose` / `keyframeCount` structs as the repo's 6.1-dev): 18 clips, 52 bones, `currentPose[bone]` is **model space** (a gun can be attached by turning a hand bone's `Transform` into a matrix). Skinning is on the CPU (the mesh is small). Guns have no skeleton: their meshes load as plain triangles.
+
+**Tools.**
+- `tools/convert_model.sh in.fbx out.glb`: FBX to GLB with FBX2glTF (an x86-64 program: not on an ARM phone; on the phone, give Claude the `.fbx`).
+- `tools/glb_info.py file.glb ...`: triangles, size, joints, clips, materials; standard library only, so it runs in Termux. `tests/glb_info_test.py` checks it against these three files and some small ones it builds.
+
+**Not done yet (the next step):** the view model still draws procedural parts (`viewmodel.c`: boxes and blobs). Swapping in these needs (1) the gun meshes put into the existing hand space (the procedural pistol's grip is at about (0.20, -0.25, 0.44), its muzzle at z = 0.74; the rifle's muzzle at z = 1.13) with the existing ADS, recoil, pump and muzzle flash kept, and (2) a decision on the hands: the arms pack has **no two-handed rifle pose** (only fists, knife swings and a right-hand "finger gun"), so a rifle or shotgun held in two hands needs either a custom clip or one hand drawn procedurally.
+
