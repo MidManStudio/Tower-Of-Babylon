@@ -4,6 +4,8 @@
 // ============================================================================
 #include "net_modes.h"
 
+#include <math.h>
+
 #include <string.h>
 
 static NetMode g_modes[NET_MODE_MAX];
@@ -52,4 +54,15 @@ int NetMode_Assign(const NetMode *m, const uint8_t teamOf[], const bool present[
     int best = 0;
     for (int t = 1; t < teams; ++t) if (count[t] < count[best]) best = t;
     return best;
+}
+
+uint8_t NetModes_ShieldByte(float left, float total)
+{
+    if (!(left > 0.0f) || !(total > 0.0f)) return 0;
+    float f = left / total;
+    if (!(f <= 1.0f)) f = 1.0f;                       // (a NaN or an infinity from a tiny total is the whole of it)
+    int b = (int)ceilf(f * 255.0f);
+    if (b < 1) b = 1;
+    if (b > 255) b = 255;
+    return (uint8_t)b;
 }

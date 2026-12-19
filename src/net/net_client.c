@@ -167,6 +167,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
             memcpy(c->bag.item, m.u.snap.owner.bagItem, sizeof c->bag.item);
             memcpy(c->bag.count, m.u.snap.owner.bagCount, sizeof c->bag.count);
             c->torch.on = m.u.snap.owner.torchOn != 0; c->torch.charge = m.u.snap.owner.torchCharge;
+            c->shield = m.u.snap.owner.shield;
         }
         Reconcile(c, &m.u.snap);
         AdjustClock(c, m.u.snap.margin);
@@ -344,6 +345,15 @@ bool NetClient_RemoteView(const NetClient *c, uint8_t id, double nowMs, Vector3 
 }
 
 uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id) { return (uint8_t)NET_REM_WEAPON(NetClient_RemoteFlags(c, id)); }
+
+uint8_t NetClient_RemoteShield(const NetClient *c, uint8_t id)
+{
+    for (int i = 0; i < c->snapCount; ++i) {
+        const NetRemote *r = Find(&c->snaps[i], id);
+        if (r) return r->shield;
+    }
+    return 0;
+}
 
 uint8_t NetClient_RemoteHurt(const NetClient *c, uint8_t id)
 {

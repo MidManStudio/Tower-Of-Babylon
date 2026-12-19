@@ -86,6 +86,7 @@ typedef struct {
     NetClientGear   gear;                      // and the weapons it says the player holds (the hands only, until it says otherwise)
     NetClientBag    bag;                       // and what is in the bag (empty until it says otherwise)
     NetClientTorch  torch;                     // and the state of their flashlight
+    uint8_t         shield;                    // the protection after a respawn they have left, as the server says: 0 none, else 1 to 255 of the mode's protect_secs (docs/spawn.md)
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
@@ -117,6 +118,8 @@ uint8_t NetClient_RemoteWeapon(const NetClient *c, uint8_t id);
 uint8_t NetClient_RemoteAct(const NetClient *c, uint8_t id);
 // How many times another player has been hurt (NetRemote.hurt, wraps at 256), from the newest snapshot that has them; 0 when nobody is there.
 uint8_t NetClient_RemoteHurt(const NetClient *c, uint8_t id);
+// Another player's protection after a respawn (NetRemote.shield): 0 none, else 1 to 255; 0 when nobody is there.
+uint8_t NetClient_RemoteShield(const NetClient *c, uint8_t id);
 // Whether another player's flashlight is on (NetRemote.lamp), from the newest snapshot that has them; false when nobody is there.
 bool    NetClient_RemoteLamp(const NetClient *c, uint8_t id);
 // The downed player nearest to this player, within `range` metres (as the screen shows both), and its id. False if there is none. The prompt to hold USE.

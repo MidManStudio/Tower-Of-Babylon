@@ -15,7 +15,7 @@ The picker is pure (a floor, a start, the others' positions) and is tested again
 
 A player who has **come back** (respawned) cannot be hurt for `protect_secs` seconds (free for all: 3; TEAM has no respawn: 0), by a player (`HurtPlayer`) or a creature (the blow loop), **until the moment they attack**: a pressed fire button ends it at once. **Joining a game gives none.** The god cheat still works as before.
 
-Not told on the wire: the protected player does not see a marker, and their attacker sees no hit. (A visible cue is a candidate for later, with the HUD pass.)
+**The cue (protocol 18).** The owner state and every other player's record carry one byte, `shield`: 0 none, else 1 to 255, the share of the mode's `protect_secs` that is left (`NetModes_ShieldByte`; never 0 while any is left). On the protected player's own screen: a cool frame round the screen that pulses, the word PROTECTED and a bar that runs down. On everybody else's: the protected player's figure has a cool glowing shell that pulses. An attacker's shot at a protected player still does nothing and shows no hit. Drawing: `play_ui.c` (`DrawProtection`, `DrawFigure`); the numbers are under test, the drawing is not (raylib).
 
 ## The hurt counter (protocol 17)
 

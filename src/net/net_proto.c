@@ -66,6 +66,7 @@ static void PutOwner(NetW *w, const NetOwnerState *o)
     for (int i = 0; i < NET_BAG_SLOTS; ++i) { NetW_U8(w, o->bagItem[i]); NetW_U8(w, o->bagCount[i]); }
     NetW_U8(w, o->torchOn); NetW_F32(w, o->torchCharge);
     NetW_F32(w, o->aimBlend); NetW_F32(w, o->leanBlend); NetW_F32(w, o->leanDwell); NetW_I8(w, o->leanDir);
+    NetW_U8(w, o->shield);
 }
 static bool GetOwner(NetR *r, NetOwnerState *o)
 {
@@ -86,7 +87,7 @@ static bool GetOwner(NetR *r, NetOwnerState *o)
     }
     o->torchOn = NetR_U8(r); o->torchCharge = NetR_F32(r);
     if (o->torchOn > 1 || !isfinite(o->torchCharge) || o->torchCharge < 0.0f) return false;
-    o->aimBlend = NetR_F32(r); o->leanBlend = NetR_F32(r); o->leanDwell = NetR_F32(r); o->leanDir = NetR_I8(r);
+    o->aimBlend = NetR_F32(r); o->leanBlend = NetR_F32(r); o->leanDwell = NetR_F32(r); o->leanDir = NetR_I8(r); o->shield = NetR_U8(r);
     if (!isfinite(o->aimBlend) || o->aimBlend < 0.0f || o->aimBlend > 1.0f) return false;                       // a blend outside its range is not a state the controller can be in
     if (!isfinite(o->leanBlend) || o->leanBlend < -1.0f || o->leanBlend > 1.0f) return false;
     if (!isfinite(o->leanDwell) || o->leanDwell < 0.0f || o->leanDwell > 1.0f) return false;
@@ -175,7 +176,7 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         NetW_U8(&w, s->nRemote);
         for (int i = 0; i < s->nRemote; ++i) {
             const NetRemote *r = &s->remote[i];
-            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags); NetW_U8(&w, r->act); NetW_U8(&w, r->team); NetW_U8(&w, r->lamp); NetW_U8(&w, r->hurt);
+            NetW_U8(&w, r->id); NetW_I32(&w, r->px); NetW_I32(&w, r->py); NetW_I32(&w, r->pz); NetW_U16(&w, r->yaw); NetW_I16(&w, r->pitch); NetW_U8(&w, r->flags); NetW_U8(&w, r->act); NetW_U8(&w, r->team); NetW_U8(&w, r->lamp); NetW_U8(&w, r->hurt); NetW_U8(&w, r->shield);
             if (r->team >= NET_TEAMS_MAX || r->lamp > 1) return 0;
         }
         if (s->nMonster > NET_MAX_MONSTERS) return 0;
@@ -263,7 +264,7 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         if (s->nRemote > NET_MAX_PLAYERS - 1) return false;
         for (int i = 0; i < s->nRemote; ++i) {
             NetRemote *m = &s->remote[i];
-            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r); m->act = NetR_U8(&r); m->team = NetR_U8(&r); m->lamp = NetR_U8(&r); m->hurt = NetR_U8(&r);
+            m->id = NetR_U8(&r); m->px = NetR_I32(&r); m->py = NetR_I32(&r); m->pz = NetR_I32(&r); m->yaw = NetR_U16(&r); m->pitch = NetR_I16(&r); m->flags = NetR_U8(&r); m->act = NetR_U8(&r); m->team = NetR_U8(&r); m->lamp = NetR_U8(&r); m->hurt = NetR_U8(&r); m->shield = NetR_U8(&r);
             if (m->team >= NET_TEAMS_MAX || m->lamp > 1 || m->id >= NET_MAX_PLAYERS || (m->flags & ~(NET_REM_SPRINTING | NET_REM_SLIDING | NET_REM_GROUNDED | NET_REM_DOWNED | NET_REM_AUDIENCE | (7 << NET_REM_WEAPON_SHIFT))) || NET_REM_WEAPON(m->flags) > NET_GEAR_MAX_ID || ((m->flags & NET_REM_DOWNED) && (m->flags & NET_REM_AUDIENCE))) return false;
         }
         s->nMonster = NetR_U8(&r);

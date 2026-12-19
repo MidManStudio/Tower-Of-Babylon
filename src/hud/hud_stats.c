@@ -43,7 +43,9 @@ void HudStats_Draw(const HudView *v)
     DrawText("FPS", lx, y, 15, label);     DrawText(TextFormat("%d", GetFPS()), vx, y, 15, WHITE);                      y += 24;
     DrawText(v->floorInfo, lx, y, 11, (Color){ 130, 130, 140, 255 });
 
-    DrawRectangleRec(R(d), Fade(Hud_DiagnosticsOn() ? DARKGREEN : DARKGRAY, 0.9f));
-    DrawRectangleLines((int)d.x, (int)d.y, (int)d.w, (int)d.h, WHITE);
-    DrawText(Hud_DiagnosticsOn() ? "DIAGNOSTICS: ON" : "DIAGNOSTICS: OFF", (int)d.x + 14, (int)d.y + 9, 16, WHITE);
+    if (!v->noDiagnostics) {
+        DrawRectangleRec(R(d), Fade(Hud_DiagnosticsOn() ? DARKGREEN : DARKGRAY, 0.9f));
+        DrawRectangleLines((int)d.x, (int)d.y, (int)d.w, (int)d.h, WHITE);
+        DrawText(Hud_DiagnosticsOn() ? "DIAGNOSTICS: ON" : "DIAGNOSTICS: OFF", (int)d.x + 14, (int)d.y + 9, 16, WHITE);
+    }
 }

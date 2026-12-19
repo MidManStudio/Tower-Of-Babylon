@@ -138,7 +138,7 @@ static void DrawFists(Vector3 feet, float yaw, int weapon, uint8_t act, Color sk
 }
 
 // Another player. A downed one (docs/vitals.md) lies on the floor along the way they face, paler, so a teammate sees who to heal.
-static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon, uint8_t act, bool lamp)
+static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon, uint8_t act, bool lamp, bool shielded)
 {
     Color col = Lit(PlayUI_PlayerColor(id), Lighting_AtPoint(feet));
     if (downed) {
@@ -162,6 +162,12 @@ static void DrawFigure(Vector3 feet, float yaw, int id, bool downed, int weapon,
     }
     DrawFists(feet, yaw, weapon, act, Lit((Color){ 215, 175, 140, 255 }, Lighting_AtPoint(feet)));
     DrawHeld(feet, yaw, weapon, act);
+    if (shielded) {                                                            // protected after a respawn (docs/spawn.md): a cool shell that pulses, light added to what is behind it
+        const float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 6.0f);
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawSphere((Vector3){ feet.x, feet.y + 0.36f, feet.z }, 0.42f, (Color){ (unsigned char)(20 + 30 * pulse), (unsigned char)(70 + 80 * pulse), (unsigned char)(110 + 90 * pulse), 255 });
+        EndBlendMode();
+    }
 }
 
 // One creature of the server's world (the G.V.E.X., docs/design/10-gvex-dossier.md). Its size and colour come from the same hash the single-player game uses for its
@@ -238,7 +244,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
         Vector3 pos; float yaw;
         const uint8_t flags = NetClient_RemoteFlags(c, (uint8_t)id);
         if (flags & NET_REM_AUDIENCE) continue;                                                     // out of the match: not in the world any more
-        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags), NetClient_RemoteAct(c, (uint8_t)id), NetClient_RemoteLamp(c, (uint8_t)id));
+        if (NetClient_RemoteView(c, (uint8_t)id, nowMs, &pos, &yaw)) DrawFigure(pos, yaw, id, (flags & NET_REM_DOWNED) != 0, NET_REM_WEAPON(flags), NetClient_RemoteAct(c, (uint8_t)id), NetClient_RemoteLamp(c, (uint8_t)id), NetClient_RemoteShield(c, (uint8_t)id) != 0);
     }
     static double lastMs = 0.0;                                          // the screen's frame time, for easing the attack pose
     float dt = (float)((nowMs - lastMs) / 1000.0);
@@ -294,7 +300,49 @@ void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs)
     }
 }
 
-void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, QuickUse *quick, bool bagOpen)
+// The cue for the protection after a respawn (docs/spawn.md): a cool frame round the screen that pulses, the word, and a bar that runs down with what is left (`shield` is 1 to 255 of the
+// mode's protect_secs). Drawing only.
+static void DrawProtection(uint8_t shield)
+{
+    const float f = (float)shield / 255.0f, pulse = 0.6f + 0.4f * sinf((float)GetTime() * 6.0f);
+    const Color glow = (Color){ 90, 190, 255, 255 };
+    DrawRectangle(0, 0, 800, 6, Fade(glow, 0.35f * pulse));
+    DrawRectangle(0, 444, 800, 6, Fade(glow, 0.35f * pulse));
+    DrawRectangle(0, 0, 6, 450, Fade(glow, 0.35f * pulse));
+    DrawRectangle(794, 0, 6, 450, Fade(glow, 0.35f * pulse));
+    const char *t = "PROTECTED";
+    DrawText(t, 400 - MeasureText(t, 14) / 2, 262, 14, Fade(glow, 0.55f + 0.35f * pulse));
+    DrawRectangle(340, 280, 120, 5, Fade(BLACK, 0.5f));
+    DrawRectangle(341, 281, (int)(118.0f * f), 3, glow);
+}
+
+// The popup STATS shows, filled from what the screen knows (the same HudStats_Draw single play uses): health as the server says it, stamina, the weapon in hand, the creatures on the
+// screen, the light, the floor and the game. Not the bag's contents (that is the inventory screen).
+static void FillStatsView(const NetClient *c, const PlayerController *p, HudView *hv)
+{
+    const NetClientVitals *vt = &c->vit;
+    const VitalsConfig *vc = VitalsConfig_Get();
+    static char info[96];
+    hv->alive = vt->status == NETV_ALIVE;
+    hv->maxHp = vc->maxHealth; hv->hp = (float)vt->hp / 255.0f * vc->maxHealth;
+    hv->stamina01 = p->stamina / PLAYER_STAMINA_MAX; hv->exhausted = p->exhausted; hv->exhaustRecover01 = STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX;
+    const NetClientGear *g = &c->gear;
+    const WeaponDef *d = Weapon_Def(g->cur < WEAPON_COUNT ? (WeaponId)g->cur : WEAPON_HANDS);
+    hv->weaponName = d->name; hv->weaponIsGun = d->kind == WEAPON_KIND_GUN; hv->weaponIsMelee = d->kind == WEAPON_KIND_MELEE;
+    hv->magSize = d->magSize; hv->mag = g->mag; hv->ammo = g->ammo; hv->weaponDry = hv->weaponIsGun && g->mag == 0 && g->ammo == 0;
+    hv->weaponWears = d->durability > 0; hv->durabilityLeft = (int)(((float)g->cond / 255.0f) * (float)d->durability + 0.5f);
+    NetMonsterView seen[NET_MAX_MONSTERS];
+    hv->enemies = NetClient_MonsterViews(c, GetTime() * 1000.0, seen, NET_MAX_MONSTERS);
+    for (int i = 0; i < INV_SLOTS; ++i) if (c->bag.item[i] == ITEM_FLASHLIGHT && c->bag.count[i] > 0) hv->hasTorch = true;
+    hv->torchOn = c->torch.on; hv->torchSecs = c->torch.charge;
+    hv->torchLow = c->torch.charge < Flashlight_Config()->lowFraction * Flashlight_Config()->capacitySecs;
+    hv->floorNumber = c->floorNumber;
+    snprintf(info, sizeof info, "%s   SEED %u   PING %d MS", NetModes_Get(c->mode)->name, (unsigned)c->floorSeed, (int)c->rttMs);
+    hv->floorInfo = info;
+    hv->noDiagnostics = true;
+}
+
+void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, QuickUse *quick, bool bagOpen, bool statsOpen)
 {
     const NetClient *c = &s->client;
     const PlayerController *p = &c->player;
@@ -399,5 +447,13 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
         HudControls_Draw(&hv);
     }
 #endif
+    if (vt->status == NETV_ALIVE && c->shield > 0) DrawProtection(c->shield);
+    if (!bagOpen && vt->status != NETV_AUDIENCE) {                                                  // the STATS button and its popup, as single play has them (the inventory screen covers them)
+        const UiRect sb = SessionUI_Stats(c->cheats);
+        DrawRectangleRec(R(sb), Fade(statsOpen ? DARKBLUE : DARKGRAY, 0.75f));
+        DrawRectangleLines((int)sb.x, (int)sb.y, (int)sb.w, (int)sb.h, WHITE);
+        DrawText("STATS", (int)sb.x + 14, (int)sb.y + 7, 14, WHITE);
+        if (statsOpen) { HudView sv = { 0 }; FillStatsView(c, p, &sv); HudStats_Draw(&sv); }
+    }
     if (c->cheats) CheatPanel_Draw(c->cheatFlags);                                                   // over everything: the cheat panel, when the server allows cheats (docs/cheats.md)
 }

@@ -183,7 +183,7 @@ int main(void)
         msgs[4].u.snap.nItem = 2;
         msgs[4].u.snap.item[0] = (NetItem){ 3, 1, 1, 12000, -5000 }; msgs[4].u.snap.item[1] = (NetItem){ 9, NET_ITEM_KIND_MAX, 40, 1, 2 };
         msgs[4].u.snap.nRemote = 3;
-        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1), .lamp = (uint8_t)(i == 1), .hurt = (uint8_t)(i * 100 + 7) };
+        for (int i = 0; i < 3; ++i) msgs[4].u.snap.remote[i] = (NetRemote){ (uint8_t)(i + 1), 1000 * i, -2000, 30000 + i, (uint16_t)(1000 * i), (int16_t)(-100 * i), NET_REM_SPRINTING, (uint8_t)(i * 40), (uint8_t)(i + 1), .lamp = (uint8_t)(i == 1), .hurt = (uint8_t)(i * 100 + 7), .shield = (uint8_t)(i * 120 + 3) };
         msgs[5].kind = NET_MSG_SNAPSHOT; msgs[5].u.snap.owner.px = 1.0f;
         int roundtrip = 1;
         size_t lens[6];
@@ -261,7 +261,7 @@ int main(void)
         Check(!NetProto_Decode(buf, lens[3], &o), "and one with more than the limit"); buf[11] = keep;
         NetProto_Encode(&msgs[4], buf, sizeof buf);
         uint8_t save[NET_MTU]; memcpy(save, buf, lens[4]);
-        const int OWN_BAG_BYTES = 12 + 24 + 5 + 13, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot, 12 slots of the bag, the flashlight's on byte and charge, and the sights' and the lean's three floats and direction byte), and the first one's flags byte
+        const int OWN_BAG_BYTES = 12 + 24 + 5 + 13 + 1, NREM_AT = 3 + 4 + 1 + 1 + 80 + 1 + 14 + OWN_BAG_BYTES, FLAGS_AT = NREM_AT + 18;      // the count of other players (after the owner's 80 bytes of floats, its flags, its five bytes of health, its five of weapons, its cheat flags, its ammo and its counters of hits and kills, then three floats of stim shot, 12 slots of the bag, the flashlight's on byte and charge, and the sights' and the lean's three floats and direction byte), and the first one's flags byte
         const float nan = NAN; memcpy(buf + 3 + 4 + 1 + 1, &nan, 4);
         Check(!NetProto_Decode(buf, lens[4], &o), "a Snapshot with a NaN in the owner's state is refused"); memcpy(buf, save, lens[4]);
         buf[FLAGS_AT] = 0xF0;                          // the first other player's flags byte: weapon 7 (and the audience bit)
@@ -285,7 +285,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 13 - 5 - 24, OWN_TORCH = NREM_AT - 13 - 5, OWN_AIM = NREM_AT - 13, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 14 - 5 - 24, OWN_TORCH = NREM_AT - 14 - 5, OWN_AIM = NREM_AT - 14, OWN_SHIELD = NREM_AT - 1, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;
@@ -322,12 +322,24 @@ int main(void)
                 Check(NetProto_Decode(buf, lens[4], &o) && o.u.snap.owner.torchOn == 1 && o.u.snap.owner.torchCharge == 123.5f, "the flashlight's state comes back: on, and its charge");
                 Check(o.u.snap.remote[0].lamp == 0 && o.u.snap.remote[1].lamp == 1 && o.u.snap.remote[2].lamp == 0, "and which of the other players have their light on");
                 Check(o.u.snap.remote[0].hurt == 7 && o.u.snap.remote[1].hurt == 107 && o.u.snap.remote[2].hurt == 207, "and how many times each has been hurt (protocol 17: a counter, any value is fine)");
+                Check(o.u.snap.remote[0].shield == 3 && o.u.snap.remote[1].shield == 123 && o.u.snap.remote[2].shield == 243, "and how much protection each has left (protocol 18: 0 none, any other value is a share of it)");
                 buf[OWN_TORCH] = 2;
                 Check(!NetProto_Decode(buf, lens[4], &o), "a light that is neither on nor off is refused"); memcpy(buf, save, lens[4]);
                 memcpy(buf + OWN_TORCH + 1, &nan, 4);
                 Check(!NetProto_Decode(buf, lens[4], &o), "a NaN charge is refused"); memcpy(buf, save, lens[4]);
                 memcpy(buf + OWN_TORCH + 1, &neg, 4);
                 Check(!NetProto_Decode(buf, lens[4], &o), "and a charge below nothing"); memcpy(buf, save, lens[4]);
+                {   // the owner's own protection (protocol 18): a byte at the very end of the owner's state, any value
+                    NetMsg own = msgs[4];
+                    NetMsg back;
+                    uint8_t b3[NET_MTU];
+                    own.u.snap.owner.shield = 0;   size_t n3 = NetProto_Encode(&own, b3, sizeof b3);
+                    Check(n3 == lens[4] && NetProto_Decode(b3, n3, &back) && back.u.snap.owner.shield == 0, "an owner who is not protected: 0 comes back");
+                    own.u.snap.owner.shield = 255; n3 = NetProto_Encode(&own, b3, sizeof b3);
+                    Check(b3[OWN_SHIELD] == 255 && NetProto_Decode(b3, n3, &back) && back.u.snap.owner.shield == 255, "all of it left: 255 comes back, and it is the last byte of the owner's state");
+                    own.u.snap.owner.shield = 77; n3 = NetProto_Encode(&own, b3, sizeof b3);
+                    Check(b3[OWN_SHIELD] == 77 && NetProto_Decode(b3, n3, &back) && back.u.snap.owner.shield == 77 && back.u.snap.owner.leanDir == own.u.snap.owner.leanDir, "a share of it: 77, and the byte before it (the lean direction) is not disturbed");
+                }
                 // the sights and the lean (protocol 16, docs/aim_lean.md): aimBlend, leanBlend, leanDwell, leanDir
                 {
                     NetMsg own = msgs[4];

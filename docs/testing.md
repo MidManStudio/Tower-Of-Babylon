@@ -146,3 +146,8 @@ The first pass (before the owner's phone test) broke 60 rules and the tests miss
 ## Round R5 follow-up notes
 
 New checks: `stairs_headless` "the railings" (110 bars with ids, none taller than a metre, the gap rules over 200 floors and four corners, a body blocked at a whole bar and through a broken one at 440 places, the real player falling out of a gap and staying in at a whole bar, the drawing leaving broken bars out) and "the portal's reach"; `floor_run_headless`, `game_sim_headless` and `floor_game_headless` for the elevator trap (put the old 4 s door back and six of those checks fail). `glb_bake_test.py` is the new Python test for `tools/glb_bake.py` (docs/models.md).
+
+## The protection cue and the stats popup (protocol 18)
+
+The byte (`NetModes_ShieldByte`: 0 for nothing left or a mode with none, never 0 while any is left, 255 for all of it, held to range, a NaN or infinity safe), its place at the end of the owner state and of every other player's record, who is told what (the owner's own screen and everybody else's, none at joining, none once it runs out or the player fires) and `protect_secs` in the modes loader (a row's range 0 to 30 s, tested on both sides of each limit) are under test. A previous round had shipped `protect_secs` without a loader test: the modes test now has it. The drawing (the frame and bar, the shell on a figure, the STATS button and popup, the tap routing in `main.c`) is raylib and only compile-checked.
+

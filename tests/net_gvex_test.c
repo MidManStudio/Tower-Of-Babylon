@@ -370,7 +370,7 @@ int main(void)
         NetMsg none; memset(&none, 0, sizeof none); none.kind = NET_MSG_SNAPSHOT;
         const size_t n0 = NetProto_Encode(&none, buf, sizeof buf);
         Check(n0 > 0, "(an empty snapshot encodes)");
-        Check(n - n0 == 3u * 22u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 22 (with what their hands are doing, their team, whether their light is on and how often they have been hurt)");
+        Check(n - n0 == 3u * 23u + 19u * NET_MAX_MONSTERS, "a creature costs 19 bytes and another player 23 (with what their hands are doing, their team, whether their light is on, how often they have been hurt and how much protection they have)");
 
         NetMsg bad = m;
         bad.u.snap.nMonster = 1; bad.u.snap.monster[0].kind = NET_MON_KINDS;
@@ -1957,8 +1957,11 @@ int main(void)
             uint8_t hurtAtBack = 0;
             hurtAtBack = g_srv.c[1].hurtCount;
             Check(ffa->protectSecs == 3.0f && g_srv.c[1].shieldT > 1.0f && g_srv.c[1].shieldT < ffa->protectSecs, "just back, they have what is left of the mode's 3 seconds of protection");
+            Run(100.0);
+            Check(g_cl[1].shield > 0 && g_cl[1].shield < 255 && NetClient_RemoteShield(&g_cl[0], 1) > 0, "their own screen is told they are protected, with part of it spent, and so is the other player's");
+            Check(g_cl[0].shield == 0 && NetClient_RemoteShield(&g_cl[1], 0) == 0 && NetClient_RemoteShield(&g_cl[0], 3) == 0, "(the one who never left: none, on either screen; and none for a player who is not there)");
             g_pinOn = 1;                                                                           // both players back on the arena, as before the kill
-            Run(200.0);
+            Run(100.0);
             const float s0 = g_srv.c[1].shieldT; const unsigned hits0 = g_srv.c[0].pvpHits; const float hp0 = g_srv.c[1].vit.hp;
             Pull(0, 1); Run(300.0);
             Check(g_srv.c[0].pvpHits == hits0 && g_srv.c[1].vit.hp == hp0, "a shot that would hit them does nothing while they are protected");
@@ -1967,6 +1970,8 @@ int main(void)
             Check(fabsf((s0 - g_srv.c[1].shieldT) - 1.3f) < 0.15f && g_srv.c[1].shieldT > 0.0f, "the clock runs down in real time (1.3 s of it here)");
             Run(2000.0);
             Check(g_srv.c[1].shieldT == 0.0f, "and runs out");
+            Run(100.0);
+            Check(g_cl[1].shield == 0 && NetClient_RemoteShield(&g_cl[0], 1) == 0, "and both screens are told it is over");
             Pull(0, 1); Run(300.0);
             Check(g_srv.c[0].pvpHits == hits0 + 1 && g_srv.c[1].vit.hp < hp0, "and then a shot hurts them");
             Check(g_srv.c[1].hurtCount == (uint8_t)(hurtAtBack + 1), "which moves the counter by one");
@@ -1977,10 +1982,13 @@ int main(void)
             NetVitals_Kill(&g_srv.c[1].vit);
             Run(5600.0);
             Check(g_srv.c[1].vit.status == NETV_ALIVE && g_srv.c[1].shieldT > 2.0f, "(out and back a second time: protected again)");
+            Check(g_cl[1].shield > 128, "(and their own screen has more than half of it left)");
             Run(200.0);
             const unsigned hits1 = g_srv.c[0].pvpHits;
             g_fire[1] = 1; Run(150.0); g_fire[1] = 0;
             Check(g_srv.c[1].shieldT == 0.0f, "the moment they press fire, the protection is over");
+            Run(100.0);
+            Check(g_cl[1].shield == 0 && NetClient_RemoteShield(&g_cl[0], 1) == 0, "and both screens know it at once");
             Pull(0, 1); Run(300.0);
             Check(g_srv.c[0].pvpHits == hits1 + 1, "and a shot hurts them");
             // joining gives none
@@ -2021,6 +2029,7 @@ int main(void)
         Check(apart >= NET_SPAWN_CROWD, "the second is not on top of them: at least 3 m apart");
         Check(hypotf(g_cl[1].player.position.x - g_srv.c[1].player.position.x, g_cl[1].player.position.z - g_srv.c[1].player.position.z) < 0.3f, "and their own screen began where the server put them (the Welcome says where)");
         Check(g_cl[1].corrections == 0 && g_cl[1].hardSnaps == 0, "and it did not have to be moved: the Welcome told it the spot, not the start");
+        Check(g_cl[0].shield == 0 && g_cl[1].shield == 0 && NetClient_RemoteShield(&g_cl[0], 1) == 0 && NetClient_RemoteShield(&g_cl[1], 0) == 0, "joining tells no screen of any protection");
         Check(g_srv.c[0].shieldT == 0.0f && g_srv.c[1].shieldT == 0.0f && NetModes_Get(1)->protectSecs > 0.0f, "(joining gives no protection, in a mode that gives some after a respawn)");
         // coming back: with the other player standing on the start, they do not come back on top of them
         g_srv.c[0].player.position = (Vector3){ g_srv.map.startX, 0.0f, g_srv.map.startZ };

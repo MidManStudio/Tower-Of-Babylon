@@ -753,6 +753,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
                 o->bagItem[k] = (uint8_t)sl->item;
                 o->bagCount[k] = (uint8_t)(sl->count > 255 ? 255 : sl->count);
             }
+            o->shield = NetModes_ShieldByte(cl->shieldT, NetModes_Get(s->mode)->protectSecs);                  // the protection they have left (the screen draws the cue)
             o->torchOn = cl->torch.on ? 1 : 0; o->torchCharge = cl->torch.charge;                    // their light, for their screen: the beam, the LIGHT button, the charge
             o->cheat = cl->cheat;
             o->hits = cl->hitSeq; o->kills = cl->killSeq;
@@ -767,6 +768,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
             r->act = NetServer_Act(&s->c[j].arsenal);                                                // and what their hands are doing
             r->lamp = s->c[j].torch.on ? 1 : 0;                                                      // and whether their light is on
+            r->shield = NetModes_ShieldByte(s->c[j].shieldT, NetModes_Get(s->mode)->protectSecs);    // whether they are protected (their figure shows it)
             r->hurt = s->c[j].hurtCount;                                                             // and how many times they have been hurt (a screen plays the sound when it moves)
             r->team = s->c[j].team;                                                                  // and whose side they are on
         }

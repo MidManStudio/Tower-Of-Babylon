@@ -1,0 +1,108 @@
+# Merging single play and multiplayer: the scope
+
+**The decision this document asks you to confirm:** single play becomes **a one-player session**. The same server code, hosted in the same process, over the loopback transport (no sockets), with the player's screen as its only client. `GameSim` is retired, not extended. After the merge there is one set of rules, so every feature is written once, and the gameplay you will describe afterwards goes in one place.
+
+This replaces the short "end state" paragraph in `parity.md`, which says the same thing in three lines. `parity.md` stays the log of what parity steps are done; this file is the plan for the last one.
+
+## Why this way round (opinion)
+
+Two ways to end up with one program of rules:
+
+- **A. Grow `GameSim` to several players, rebuild the server on it** (what `sim.md` and `parity.md` sketched first). Every multiplayer thing (downed / audience, modes, protection, lag compensation, the Flecs creatures, per-client history, snapshots) would be re-written inside `GameSim`.
+- **B. Make the server the one world, and move what only `GameSim` has into it** (floors, doors, the stair clock, the swarm, the cheats). Single play is a local session. **Recommended.**
+
+B is less work and less risk: the server already has the multi-player parts, and what `GameSim` has that it lacks is mostly *pure rules that already live in their own modules* (`FloorRun`, `Swarm`, the weapons, the bag) which only have to be *called* from the server. B also means single play exercises the netcode (prediction, reconciliation, snapshots) all the time, so a netcode bug shows up when you play alone, not only with a friend. The price is that single play pays the server's costs (a snapshot per tick, a client mirror of the world); on one thread and one process those are small, and they can be optimised later by handing structs over in memory instead of encoding bytes.
+
+## Where the two programs stand today (the facts, from the code)
+
+"Shared" means one implementation called from both. "Two" means the same rule written twice.
+
+| Area | Single play (`GameSim`) | A session (`NetServer`) | State |
+|---|---|---|---|
+| Walking, sprint, slide, dive, lean, sights, stamina | `PlayerController` | the same `PlayerController` through `NetSim_Step` | shared; two step wrappers |
+| Bag and items | `Inventory`, `bag_rules`, `items.mdix` | the same, one per client | shared |
+| Weapons in hand, magazines, reload, wear | `Arsenal` | the same `Arsenal` inside `NetGear` | shared core, two wrappers |
+| Flashlight | `torch_rules` | the same | shared |
+| **Health** (regeneration, extra health, stim, medkit) | `PlayerHealth` inside the controller | `NetVitals` (plus downed, audience, modes, protection, hurt counter) | **two** (both read `vitals.mdix`) |
+| Shots | `Gunfire_Plan`, `projectiles`, enemy hit tests | `Gunfire_Plan` + `NetShot` seeds + lag compensation | planner shared; target finding and applying a hit are **two** |
+| **Creatures** | `enemy_manager` + `spider` (file-scope state), the `Swarm` | `gvex_world` on Flecs (the ghoul only) | **two** |
+| Pickups | `pickups.c` + `pickups_solo.c` (file scope) | `pickups.c` placed and owned by the server (`PICKUPS_SESSION`) | partly shared |
+| **Floors**: stairs, the stair clock, portals, generator, elevator, doors that change the floor | `FloorGame` (adapter, file scope) around `FloorRun` (pure rules) and `GameSim`'s door sequence | **one floor per server**; no clock, no portals, no generator, no elevator | single play only |
+| Props / obstacles | `obstacles` (file scope) | none | single play only |
+| Cheats | `GameSim_Cheat*` + the solo panel (13 ops) | server cheat operations + the session panel (`NET_CHEAT_*`) | **two** sets |
+| Death and coming back | fade, then the start of the floor after 2.6 s | modes: downed, audience, respawn after `respawn_secs` | **two** |
+| Events (sounds, toasts, hit markers) | `SimEvent` queue read by the host | derived from the owner state, snapshot flags and the fx list | **two** feeders |
+| Drawing the hands and the HUD | `Viewmodel` from the arsenal, `HudView` | `PlayHands` mirrors the server's gear into the same drawing; `HudView` filled from the screen's state | drawing shared; two drivers |
+| Prediction, reconciliation, lag | none (same thread) | `NetClient` | session only |
+
+The "file scope" entries are the real blocker: **one simulation per process** (`sim.md`). A server that hosts a world needs its creatures, shots, pickups, props and clock as *instances*, not globals.
+
+## The target
+
+```
+GameWorld  (instance state, no globals; no raylib; no clock)
+  floors (the window of three), players[N] (controller, bag, arsenal, torch, vitals),
+  creatures (Flecs), swarm, shots, pickups, props, the stair clock (FloorRun),
+  the mode (modes.mdix: TEAM, FREE FOR ALL, and a SOLO row), events out per player
+NetServer  = GameWorld + commands in + snapshots out + lag compensation + modes
+LocalSession = NetServer + NetClient + the loopback transport, in one process (single play)
+Hosted / joined session = the same NetServer behind mid-net, the same NetClient
+```
+
+Everything the player sees and hears comes from the **client's mirror** of the world, in single play too, so there is one HUD path, one audio path and one set of cheats (server-gated).
+
+## The work packages
+
+Each package ends with the suite green and the game playable, so the work can stop after any of them. "You" is the floors / doors / stairs restructure you are doing yourself; "me" is everything else.
+
+**WP0. A safety net before anything moves** (me, first). (a) The suite is green again: `net_play_headless` (the DIVE check) and 12 checks in the gvex test fail on the current upstream (they passed before your last sync; the ghoul placement, the medkit / flashlight timings and the pellet-through-wall checks look floor related). (b) A **standing differential test**: the same scripted command streams (walk, sprint, shoot, reload, pick up, use items, die) are played through `GameSim` and through a one-player `LocalSession`, and the observables compared (position, health, ammo, bag, events). `sim.md` records the one-off differential test that moved `SimTick` out of `main.c`; this one stays until `GameSim` is deleted, and is the proof that single play did not change. *Done when:* the suite is green, and the differential test runs the scripts through the old path and reports the differences that exist today (so we know the starting gap).
+
+**WP1. Instances instead of file-scope state** (you for floors / stairs / the clock / doors; me for the rest if you want). `enemy_manager`, `projectiles`, `pickups`, `obstacles`, `FloorGame` become structs that a `GameWorld` owns; the functions take the pointer. *Done when:* a test can create two worlds in one process and run both without either seeing the other.
+
+**WP2. Several players in the rules** (me). The creatures, the swarm and the stair clock take the nearest / every player. `GameWorld_Step` takes `NetCmd[]`. The per-player state (bag, arsenal, torch, vitals) is already per client in `NetServer`: it moves into `GameWorld`.
+
+**WP3. One health model** (me). `PlayerHealth` goes; `NetVitals` is the one. A new **SOLO** mode row in `modes.mdix` (one team, `downed` off, respawn after the same 2.6 s with the fade) makes single play's death a mode, not a special case.
+
+**WP4. One creature system** (me, after WP1). The ghoul is on Flecs; the Aracnid and the worm swarm with its Prime Specimen are ported to it, with the numbers in `monsters.mdix` (S4, S5 in `parity.md`). `enemy_manager`, `spider` and the file-scope enemy state are deleted.
+
+**WP5. Floors on the server** (you, then me for the wire). `NetServer` runs a `FloorRun`: the clock, the portals, the generator, the elevator, the door sequence (`SEQ_OPENING` / `SEQ_FADING` become a server phase plus a client fade), the floor change for everyone, props seeded by the floor. The snapshot carries the phase, the generator's progress and the elevator's state; players start in `Floor_SpawnRoomFor`. This is the item your R5 notes already name as next.
+
+**WP6. Shots, pickups and props in the world** (me). The server owns projectile entities (not only hitscan), pickups (one placement path: `pickups_solo` and `PICKUPS_SESSION` become one) and props; the snapshot carries them.
+
+**WP7. The events path** (me). `SimEvent` becomes what the server posts per player and sends (a small reliable message; in a `LocalSession` it is handed over in memory). The sounds, toasts and markers that single play gets from events then come the same way in a session, replacing the places where the session derives them from state differences.
+
+**WP8. The switch** (me). `main.c`'s single-play path is replaced by a `LocalSession` behind a switch; the old path stays until the differential test shows no difference and you have played it on the phone; then the cheats move to the server's operations (the solo panel's 13 ops become server ops; `cheats.md` has both lists), the solo HUD code merges into the session's, and **`GameSim`, `FloorGame` and the solo cheat code are deleted**. The 157 checks of `game_sim_headless.c` are **moved to test `GameWorld`, not dropped**.
+
+**Order and dependencies:** WP0 first. WP1 and WP2 / WP3 can go side by side (different files). WP4 needs WP1; WP5 needs WP1 and WP2; WP6 needs WP1; WP7 can start after WP2; WP8 needs all. WP5 (yours) is on the critical path.
+
+## How we avoid stepping on each other
+
+- One owner per file per round. You own `floor_*`, `dungeon/*`, `floorgen/*`, `stair*`; I will not edit them. When a package needs a hook in one of your files I send it as a **new file plus a few-line hook**, as before, and say which lines.
+- A tarball overwrites whole files, so each package says which of your files it touches and is based on your **current upstream** (a `git fetch` first, every time).
+- A rule moves into a module both sides call **before** the paths are joined, never copied (`parity.md`'s rule, kept).
+
+## Decisions I am assuming unless you say otherwise
+
+1. **Direction B** above: the server is the world; `GameSim` is retired.
+2. **SOLO mode:** death fades out and brings the player back at the start of the floor after 2.6 s, as today; no downed state, no audience.
+3. **Pause:** the single-play menu pauses by not stepping the local server; hosted sessions never pause.
+4. **Cheats:** single play keeps all of them; in a hosted session the host's setting decides (as `cheats.md` says now).
+5. **Saves:** the game has none today; nothing in the merge adds or removes one.
+6. **The look is untouched** by the merge (the renderer does not touch the rules, `parity.md`): the new gun and arm models, the atmosphere work and the characters can go on beside it. The models in `models.md` wait for the view-model step after WP8, or can come earlier if you want them sooner: they only change how the hands are drawn.
+
+## Risks and how each is held
+
+| Risk | Hold |
+|---|---|
+| Single play feels different (latency, input) | The loopback has no delay; the client predicts as it does now; the differential test compares the result; the old path stays behind a switch until you have played the new one |
+| Speed on the phone (a server and a client in one process, Flecs) | In-memory hand-over instead of byte encoding for the local transport; measure on the phone after WP6 and WP8 with the diagnostics |
+| Breaking your restructure | The owner-per-file rule above; WP5 is yours |
+| Losing a rule while moving it | Nothing is deleted before its checks are moved and green; the differential test is the proof |
+| Android / WASM are single-threaded | The local session runs on the game's thread; mid-net's driver is not involved locally |
+
+## When it is done
+
+- Single play runs as a `LocalSession`; `GameSim_Step`, `FloorGame` and the solo cheat code are gone.
+- No rule exists twice: the "two" rows of the table above are all "shared".
+- The suite is green, the differential test showed no difference for every script before the old path was removed, and the phone check (walk, fight, items, floors, die and come back, cheats) is done by you.
+- The gameplay you describe next goes into `GameWorld` and works the same alone, hosted and joined.

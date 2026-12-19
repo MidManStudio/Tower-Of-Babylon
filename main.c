@@ -380,7 +380,7 @@ static void NetWalkFrame(void)
         PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
         PlayFx_Reset();                                   // no tracers and no hit marker from an earlier game
         CheatPanel_Reset();                               // and the cheat panel starts shut
-        g_netBagOpen = false; g_netBagSel = -1;           // and the bag closed
+        g_netBagOpen = false; g_netBagSel = -1; Hud_SetStatsOpen(false);           // and the bag closed, and the stats popup
         Flashlight_Init(&g_netTorch); g_netTorchWasOn = false; g_netTorchCharge = 0.0f;       // and the light off
         RemoteAudio_Reset(&g_remoteAudio); AudioEvents_Reset();                                // and the sounds of a new game
         g_audVitLast = -1.0f; g_audWasUp = false; g_audBag = -1; g_audGuns = 0; g_audExtra = 0; g_audStim = false;
@@ -412,6 +412,8 @@ static void NetWalkFrame(void)
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
     ictx.blocked[ictx.blockedCount++] = SessionUI_Inv();
+    if (g_session.client.vit.status != NETV_AUDIENCE) ictx.blocked[ictx.blockedCount++] = SessionUI_Stats(g_session.client.cheats);                 // the STATS button, and the popup while it is open
+    if (Hud_StatsOpen()) ictx.blocked[ictx.blockedCount++] = HudLayout_StatsPanel();
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
     InputFrame in;
     Input_Update(&ictx, &in);
@@ -449,11 +451,16 @@ static void NetWalkFrame(void)
     if (Input_NewTap(&tap)) {
         int cheatOp = 0;
         if (g_netBagOpen) DoSessionBagTap(tap);           // the inventory screen is over everything: a tap outside it closes it
-        else if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); }    // the cheat panel (docs/cheats.md)
+        else if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); Hud_SetStatsOpen(false); }    // the cheat panel (docs/cheats.md)
+        else if (g_session.client.vit.status != NETV_AUDIENCE && UiRect_Contains(SessionUI_Stats(g_session.client.cheats), tap.x, tap.y)) { Hud_ToggleStats(); CheatPanel_Reset(); }     // the STATS popup, as single play has it
+        else if (Hud_StatsOpen() && UiRect_Contains(HudLayout_StatsClose(), tap.x, tap.y)) Hud_SetStatsOpen(false);
+        else if (Hud_StatsOpen() && UiRect_Contains(HudLayout_StatsPanel(), tap.x, tap.y)) { /* the popup swallows a tap on itself */ }
         else if (standing && UiRect_Contains(SessionUI_Inv(), tap.x, tap.y)) { g_netBagOpen = true; CheatPanel_Reset(); }
         else if (UiRect_Contains(SessionUI_Leave(), tap.x, tap.y)) leave = true;
     }
     if (in.inventoryToggle && standing) g_netBagOpen = !g_netBagOpen;                       // TAB or I, as in single play
+    if (in.statsToggle && g_session.client.vit.status != NETV_AUDIENCE && !g_netBagOpen) { Hud_ToggleStats(); CheatPanel_Reset(); }     // P, as in single play
+    if (g_netBagOpen || g_session.client.vit.status == NETV_AUDIENCE) Hud_SetStatsOpen(false);
     if (in.leaveKey) { if (g_leaveArmed > 0.0f) leave = true; else g_leaveArmed = 3.0f; }     // BACKSPACE twice
     if (g_leaveArmed > 0.0f) g_leaveArmed -= dt;
 
@@ -547,7 +554,7 @@ static void NetWalkFrame(void)
             }
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
-        PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f, &g_quickUse, g_netBagOpen);
+        PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f, &g_quickUse, g_netBagOpen, Hud_StatsOpen());
         {   // the bag: its button while it is closed, the same screen single play has while it is open
             Inventory bag;
             SessionBag_Fill(&g_session.client, &bag);

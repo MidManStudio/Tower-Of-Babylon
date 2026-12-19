@@ -10,6 +10,7 @@
 #ifdef MODES_HEADLESS_TEST
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "config/game_config.h"
 #include "net/net_modes.h"
@@ -46,8 +47,8 @@ int main(void)
     NetMode def[NET_MODE_MAX]; const int defN = NetModes_Count();
     for (int i = 0; i < defN; ++i) def[i] = *NetModes_Get(i);
     Check(defN == 2, "two modes");
-    Check(strcmp(def[0].id, "team") == 0 && strcmp(def[0].name, "TEAM") == 0 && def[0].teams == 1 && def[0].downed && def[0].respawnSecs == 0.0f, "the first is TEAM: one team, downed, and nobody comes back");
-    Check(strcmp(def[1].id, "ffa") == 0 && strcmp(def[1].name, "FREE FOR ALL") == 0 && def[1].teams == 0 && !def[1].downed && def[1].respawnSecs == 5.0f, "the second is FREE FOR ALL: everyone alone, out at once, back after 5 s");
+    Check(strcmp(def[0].id, "team") == 0 && strcmp(def[0].name, "TEAM") == 0 && def[0].teams == 1 && def[0].downed && def[0].respawnSecs == 0.0f && def[0].protectSecs == 0.0f, "the first is TEAM: one team, downed, and nobody comes back");
+    Check(strcmp(def[1].id, "ffa") == 0 && strcmp(def[1].name, "FREE FOR ALL") == 0 && def[1].teams == 0 && !def[1].downed && def[1].respawnSecs == 5.0f && def[1].protectSecs == 3.0f, "the second is FREE FOR ALL: everyone alone, out at once, back after 5 s");
     Check(NetModes_Get(-1) == NetModes_Get(0) && NetModes_Get(2) == NetModes_Get(0) && NetModes_Get(255) == NetModes_Get(0), "an index out of range is the first mode (a stranger's Welcome cannot run off the table)");
     Check(NetModes_Find("team") == 0 && NetModes_Find("ffa") == 1 && NetModes_Find("coop") == -1 && NetModes_Find("") == -1 && NetModes_Find(NULL) == -1, "a mode is found by its id");
     NetModes_Set(NULL, 3); NetModes_Set(def, 0);
@@ -61,7 +62,7 @@ int main(void)
         int same = 1;
         for (int i = 0; i < defN; ++i) {
             const NetMode *m = NetModes_Get(i);
-            if (strcmp(m->id, def[i].id) || strcmp(m->name, def[i].name) || m->teams != def[i].teams || m->downed != def[i].downed || m->respawnSecs != def[i].respawnSecs) same = 0;
+            if (strcmp(m->id, def[i].id) || strcmp(m->name, def[i].name) || m->teams != def[i].teams || m->downed != def[i].downed || m->respawnSecs != def[i].respawnSecs || m->protectSecs != def[i].protectSecs) same = 0;
         }
         Check(same, "and each is what the built-in table says (so a program that has not loaded the file runs the same game)");
     }
@@ -135,6 +136,9 @@ int main(void)
             { "a respawn just below 0", "modes[1].respawn_secs", 'f', "-0.01", 0, "respawn_secs" },
             { "a respawn just above 120 s", "modes[1].respawn_secs", 'f', "120.01", 0, "respawn_secs" },
             { "a respawn that is text", "modes[1].respawn_secs", 's', "five", 0, "respawn_secs" },
+            { "a protection just below 0", "modes[1].protect_secs", 'f', "-0.01", 0, "protect_secs" },
+            { "a protection just above 30 s", "modes[1].protect_secs", 'f', "30.01", 0, "protect_secs" },
+            { "a protection that is text", "modes[1].protect_secs", 's', "three", 0, "protect_secs" },
         };
         for (size_t i = 0; i < sizeof c / sizeof c[0]; ++i) {
             Reset();
@@ -144,8 +148,8 @@ int main(void)
             snprintf(what, sizeof what, "refused: %s (and it says where)", c[i].what);
             Check(!Load(err, sizeof err) && strstr(err, c[i].errHas) != NULL, what);
         }
-        Reset(); Put("modes[0].teams", 'i', "4"); Put("modes[0].downed", 'i', "0"); Put("modes[1].respawn_secs", 'f', "120"); Put("modes[1].teams", 'i', "0");
-        Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 4 && !NetModes_Get(0)->downed && NetModes_Get(1)->respawnSecs == 120.0f, "the edges themselves are allowed (4 teams, 0, 120 s), and the file's numbers reach the game");
+        Reset(); Put("modes[0].teams", 'i', "4"); Put("modes[0].downed", 'i', "0"); Put("modes[1].respawn_secs", 'f', "120"); Put("modes[1].protect_secs", 'f', "30"); Put("modes[1].teams", 'i', "0");
+        Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 4 && !NetModes_Get(0)->downed && NetModes_Get(1)->respawnSecs == 120.0f && NetModes_Get(1)->protectSecs == 30.0f, "the edges themselves are allowed (4 teams, 0, 120 s, 30 s of protection), and the file's numbers reach the game");
         Reset(); Put("modes[0].respawn_secs", 'f', "0"); Put("modes[1].respawn_secs", 'f', "0");
         Check(Load(err, sizeof err) && NetModes_Get(1)->respawnSecs == 0.0f, "and a respawn of 0 (out for good) is fine");
         // one mode is a game too; four are the most
@@ -172,6 +176,21 @@ int main(void)
         Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 1 && NetModes_Count() == 2, "the shipped table goes back in");
         Check(!ModesConfig_LoadFrom(NULL, err, sizeof err) && strstr(err, "no document") != NULL, "no document is refused");
         Check(!ModesConfig_LoadFrom(NULL, NULL, 0), "and does not need an error buffer");
+    }
+
+    printf("the protection byte on the wire (protocol 18)\n");
+    {
+        Check(NetModes_ShieldByte(0.0f, 3.0f) == 0 && NetModes_ShieldByte(-1.0f, 3.0f) == 0, "nothing left is 0");
+        Check(NetModes_ShieldByte(3.0f, 0.0f) == 0 && NetModes_ShieldByte(3.0f, -1.0f) == 0, "a mode that gives none (a total of 0, or less) is 0 whatever is left");
+        Check(NetModes_ShieldByte(NAN, 3.0f) == 0 && NetModes_ShieldByte(1.0f, NAN) == 0, "a NaN either way is 0");
+        Check(NetModes_ShieldByte(3.0f, 3.0f) == 255, "all of it left is 255");
+        Check(NetModes_ShieldByte(1.5f, 3.0f) == 128, "half of it is 128 (rounded up)");
+        Check(NetModes_ShieldByte(0.0001f, 3.0f) == 1, "the last instant of it is still 1, never 0 while any is left");
+        Check(NetModes_ShieldByte(4.0f, 3.0f) == 255 && NetModes_ShieldByte(INFINITY, 3.0f) == 255, "more than the total, or infinitely more, is held to 255");
+        Check(NetModes_ShieldByte(1.0f, 3.0f) == 85 && NetModes_ShieldByte(2.0f, 3.0f) == 170, "a third is 85 and two thirds 170");
+        int mono = 1; unsigned char last = 0;
+        for (int i = 0; i <= 300; ++i) { const unsigned char b = NetModes_ShieldByte((float)i * 0.01f, 3.0f); if (b < last) mono = 0; last = b; }
+        Check(mono && last == 255, "it never goes down as the time left goes up, and reaches 255 exactly at the total");
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

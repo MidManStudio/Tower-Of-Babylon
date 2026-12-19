@@ -25,6 +25,9 @@ typedef struct {
 } NetMode;
 
 int            NetModes_Count(void);                       // 1 or more: the file's modes, or the two built-in ones until it is loaded
+// The protection a player has left as a byte for the wire (docs/spawn.md): 0 when there is none (nothing left, or the mode gives none), else 1 to 255, the share of `total` that is left
+// (a screen draws a bar without needing to know the mode). Anything not a positive number, or `left` beyond `total`, is held to its range.
+uint8_t NetModes_ShieldByte(float left, float total);
 const NetMode *NetModes_Get(int index);                    // an index out of range gives mode 0 (a Welcome from a stranger must not run off the table)
 int            NetModes_Find(const char *id);              // the index, or -1
 void           NetModes_Defaults(void);                    // the built-in two: the numbers of modes.mdix, so a program or test that has not loaded the file runs the same game

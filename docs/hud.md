@@ -44,3 +44,8 @@ The popup also holds the **DIAGNOSTICS switch**, which shows the overlay that us
 ## Fixes and Problems
 
 - None recorded yet.
+
+## The stats popup in a session
+
+A session has the STATS popup single play has: the same `HudStats_Draw` (health, stamina, the weapon in hand and its magazine, the creatures on the screen, the light, the floor) filled by `FillStatsView` in `play_ui.c` from what the screen knows (health as the server says it, the gear, the torch, the floor number; the line at the bottom reads `MODE  SEED n  PING n MS`). Differences: the **STATS button** (`SessionUI_Stats`) is on the left under the two header lines, under CHEAT when the server allows cheats, not at the top left corner where single play has it; the **DIAGNOSTICS** toggle is left out (`HudView.noDiagnostics`; a session has no diagnostics panel); the popup shares its place with the cheat panel (opening one closes the other) and is shut while the bag is open and in the audience. P toggles it, as in single play. The state is the same `Hud_StatsOpen` single play uses and is reset on leaving. Not under a test: it is drawing.
+
