@@ -1,0 +1,305 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/testing.md, section "sim_diff_headless.c", and docs/merge_scope.md, section "WP0"
+// ============================================================================
+// The STANDING DIFFERENTIAL TEST of the merge (docs/merge_scope.md, WP0): the same scripted commands are played through single play (GameSim) and
+// through a one-player local session (a server and a client over the in-process loopback, src/net/local_session.h), each from the same floor and
+// the same start (the whole player, the arsenal and the bag are copied from one to the other), and the observables are compared tick by tick:
+// where the player is, the stamina, the body's flags, the speed, the health, the rounds in the gun, in the bag, the medkits, the sights and the lean.
+//
+// It is a report AND a guard. KNOWN_GAPS below lists every (script, observable) that differs TODAY and why. A pair that differs and is not listed
+// FAILS (single play and a session have moved apart: a rule changed in one place). A listed pair that no longer differs FAILS too (a gap closed:
+// take it off the list, so the list stays the true size of what the merge still has to do). The test stays until GameSim is deleted (WP8): it is
+// the proof that single play did not change.
+// Build and run from the project root (the raylib sources are only read for their headers):
+//   cc -O2 -std=c99 -DSIM_DIFF_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_diff_headless.c src/net/local_session.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/net/net_vitals.c src/net/net_gear.c src/net/net_history.c src/net/net_client.c src/sim/game_sim.c src/input/input_latch.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o sim_diff_headless
+#ifdef SIM_DIFF_HEADLESS_TEST
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "config/game_config.h"
+#include "dungeon/floor_access.h"
+#include "enemies/enemy_manager.h"
+#include "enemies/enemy_plan.h"
+#include "floor/floor_game.h"
+#include "inventory/inventory.h"
+#include "net/local_session.h"
+#include "net/net_proto.h"
+#include "obstacles/obstacles.h"
+#include "projectiles/projectiles.h"
+#include "rlgl.h"
+#include "sim/game_sim.h"
+#include "swarm/swarm_config.h"
+#include "weapons/weapons.h"
+
+// ---- stand-ins for what a window would be: drawing does nothing, the clock is never read ----
+double GetTime(void) { return 0.0; }
+float GetFrameTime(void) { return 0.0f; }
+void DrawCube(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; (void)c; }
+void DrawCubeWires(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; (void)c; }
+void DrawCylinderEx(Vector3 a, Vector3 b, float r0, float r1, int sides, Color c) { (void)a; (void)b; (void)r0; (void)r1; (void)sides; (void)c; }
+void DrawCylinder(Vector3 p, float rt, float rb, float h, int s, Color c) { (void)p; (void)rt; (void)rb; (void)h; (void)s; (void)c; }
+void DrawCylinderWires(Vector3 p, float rt, float rb, float h, int s, Color c) { (void)p; (void)rt; (void)rb; (void)h; (void)s; (void)c; }
+void DrawSphereEx(Vector3 p, float r, int a, int b, Color c) { (void)p; (void)r; (void)a; (void)b; (void)c; }
+Color Fade(Color c, float a) { (void)a; return c; }
+const char *TextFormat(const char *fmt, ...) { static char b[8][512]; static int i = 0; char *o = b[i++ & 7]; va_list ap; va_start(ap, fmt); vsnprintf(o, 512, fmt, ap); va_end(ap); return o; }
+void BeginBlendMode(int m) { (void)m; }
+void EndBlendMode(void) {}
+void rlBegin(int m) { (void)m; }
+void rlEnd(void) {}
+void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { (void)r; (void)g; (void)b; (void)a; }
+void rlVertex3f(float x, float y, float z) { (void)x; (void)y; (void)z; }
+bool rlCheckRenderBatchLimit(int n) { (void)n; return false; }
+void rlDrawRenderBatchActive(void) {}
+void rlDisableBackfaceCulling(void) {}
+void rlEnableBackfaceCulling(void) {}
+void rlDisableDepthMask(void) {}
+void rlEnableDepthMask(void) {}
+
+static int g_failures = 0, g_checks = 0;
+static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", ok ? "pass" : "FAIL", what); if (!ok) ++g_failures; }
+
+#define SEED 4251u
+#define MAX_TICKS 320
+
+// ---- what is compared ------------------------------------------------------------------------------------------------
+enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_COUNT };
+static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand" };
+static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f };
+typedef struct { float v[O_COUNT]; } Obs;
+
+static float Flags(const PlayerController *p)
+{
+    return (float)((p->sprinting ? 1 : 0) | (p->sliding ? 2 : 0) | (p->diving ? 4 : 0) | (p->rolling ? 8 : 0) | (p->lying ? 16 : 0) | (p->isGrounded ? 32 : 0));
+}
+static void Fill(Obs *o, const PlayerController *p, float hp, float extra, const Arsenal *a, const Inventory *inv)
+{
+    o->v[O_X] = p->position.x; o->v[O_Y] = p->position.y; o->v[O_Z] = p->position.z;
+    o->v[O_STAMINA] = p->stamina; o->v[O_FLAGS] = Flags(p);
+    o->v[O_SPEED] = hypotf(p->moveVel.x, p->moveVel.z);
+    o->v[O_HP] = hp; o->v[O_EXTRA] = extra;
+    o->v[O_MAG] = (float)a->mag[WEAPON_PISTOL];
+    o->v[O_RESERVE] = (float)Inventory_Count(inv, Item_ForAmmo(AMMO_PISTOL));
+    o->v[O_MEDKITS] = (float)Inventory_Count(inv, ITEM_MEDKIT);
+    o->v[O_AIM] = p->aimBlend; o->v[O_LEAN] = p->leanBlend;
+    o->v[O_HELD] = (float)a->current;
+}
+
+// ---- the scripts: one NetCmd per tick (the wire's own rounding; GameSim is given the same rounded numbers) ---------------------
+typedef struct { const char *name; int ticks; void (*cmd)(int i, NetCmd *c); int prep; } Script;
+enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2 };   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
+                                                            // scripts run with single play's creatures put out: the session of this build has none, and where the plan puts them depends on the floor generator)
+
+static NetCmd Cmd(float mx, float my, float yaw, float pitch, unsigned buttons) { return NetCmd_Make(mx, my, yaw, pitch, (uint16_t)buttons); }
+static void S_stand(int i, NetCmd *c)   { (void)i; *c = Cmd(0, 0, 0.5f, 0, 0); }
+static void S_walk(int i, NetCmd *c)    { (void)i; *c = Cmd(0, -1, 0.5f, 0, 0); }
+static void S_turn(int i, NetCmd *c)    { *c = Cmd(0, -1, 0.5f + 0.03f * (float)i, 0.1f * sinf(0.1f * (float)i), 0); }
+static void S_strafe(int i, NetCmd *c)  { *c = Cmd(i < 45 ? 1.0f : -1.0f, 0, 0.5f, 0, 0); }
+static void S_sprint(int i, NetCmd *c)  { (void)i; *c = Cmd(0, -1, 0.5f, 0, NET_BTN_SPRINT); }
+static void S_slide(int i, NetCmd *c)   { *c = Cmd(0, -1, 0.5f, 0, NET_BTN_SPRINT | (i == 40 ? NET_BTN_SLIDE : 0)); }
+static void S_dive(int i, NetCmd *c)    { *c = Cmd(i < 80 ? 1.0f : 0.0f, 0, 0.5f, 0, (i < 80 ? NET_BTN_SPRINT : 0) | (i == 30 ? NET_BTN_DIVE : 0)); }
+static void S_jump(int i, NetCmd *c)    { *c = Cmd(0, -1, 0.5f, 0, NET_BTN_SPRINT | (i == 30 ? NET_BTN_JUMP : 0)); }
+static void S_tire(int i, NetCmd *c)    { *c = Cmd(0.7f, -0.7f, 0.5f + 0.01f * (float)i, 0, i < 200 ? NET_BTN_SPRINT : 0); }
+static void S_fire(int i, NetCmd *c)    { *c = Cmd(0, 0, 0.5f, 0, (i >= 20 && i % 12 == 0 && i < 100) ? NET_BTN_FIRE : (i == 110 ? NET_BTN_RELOAD : 0)); }
+static void S_medkit(int i, NetCmd *c)  { *c = Cmd(0, 0, 0.5f, 0, 0); if (i == 10) c->useItem = (uint8_t)ITEM_MEDKIT; }
+static void S_equip(int i, NetCmd *c)   { *c = Cmd(0, 0, 0.5f, 0, 0); if (i == 10) c->equip = (uint8_t)(WEAPON_HANDS + 1); if (i == 50) c->equip = (uint8_t)(WEAPON_PISTOL + 1); }
+
+static const Script SCRIPTS[] = {
+    { "stand still",           60, S_stand,  PREP_NONE },
+    { "walk forward",          90, S_walk,   PREP_NONE },
+    { "walk and turn",        120, S_turn,   PREP_NONE },
+    { "strafe",                90, S_strafe, PREP_NONE },
+    { "sprint forward",        90, S_sprint, PREP_NONE },
+    { "sprint then slide",    120, S_slide,  PREP_NONE },
+    { "sprint sideways, dive", 150, S_dive,  PREP_NONE },
+    { "sprint and jump",      120, S_jump,   PREP_NONE },
+    { "sprint until tired",   240, S_tire,   PREP_NONE },
+    { "fire and reload",      220, S_fire,   PREP_NONE },
+    { "use a medkit when hurt", 90, S_medkit, PREP_HURT },
+    { "put the gun away and back", 90, S_equip, PREP_NONE },
+    { "stand beside a creature", 150, S_stand, PREP_CREATURE },
+};
+#define N_SCRIPTS ((int)(sizeof SCRIPTS / sizeof SCRIPTS[0]))
+
+static SimCmd ToSim(const NetCmd *c, GameSim *s)
+{
+    SimCmd o; SimCmd_Init(&o);
+    float mx, my; NetCmd_Move(c, &mx, &my);
+    o.move = (Vector2){ mx, my };
+    const unsigned b = c->buttons;
+    o.sprint = (b & NET_BTN_SPRINT) != 0; o.useHeld = (b & NET_BTN_USEHELD) != 0;
+    o.jump = (b & NET_BTN_JUMP) != 0; o.fire = (b & NET_BTN_FIRE) != 0; o.use = (b & NET_BTN_USE) != 0; o.swap = (b & NET_BTN_SWAP) != 0;
+    o.light = (b & NET_BTN_LIGHT) != 0; o.slide = (b & NET_BTN_SLIDE) != 0; o.reload = (b & NET_BTN_RELOAD) != 0; o.dive = (b & NET_BTN_DIVE) != 0;
+    o.drop = (b & NET_BTN_DROP) != 0; o.fireHeld = (b & NET_BTN_AIM) != 0;
+    o.equip = c->equip; o.useItem = c->useItem; o.dropSlot = c->dropSlot;
+    s->player.yaw = NetCmd_Yaw(c); s->player.pitch = NetCmd_Pitch(c);      // the host turns the view before the step (main.c); the session's step does it from the command
+    PlayerSyncCamera(&s->player);
+    return o;
+}
+
+// ---- the two programs ------------------------------------------------------------------------------------------------
+static GameSim g_sim;
+static LocalSession g_ls;
+static Obs g_a[MAX_TICKS], g_b[MAX_TICKS];       // single play, the session
+static int g_simEvents;                           // events single play posted over the script (the session posts none: WP7)
+
+typedef struct { PlayerController player; Arsenal arsenal; Inventory inv; Flashlight torch; float hp; } Start;
+static Start g_start;                             // single play's state at the start of a script: the session is given the same
+
+static void Loadout(GameSim *s)                   // a pistol in hand with a full magazine, 40 rounds and two medkits in the bag
+{
+    Arsenal_Give(&s->arsenal, WEAPON_PISTOL);
+    Arsenal_Fill(&s->arsenal, WEAPON_PISTOL, 12);
+    Inventory_Add(&s->inv, Item_ForAmmo(AMMO_PISTOL), 40);
+    Inventory_Add(&s->inv, ITEM_MEDKIT, 2);
+}
+
+static void RunSingle(const Script *sc)
+{
+    GameSim_Init(&g_sim, SEED);
+    InitObstaclesSystem();
+    InitProjectilesSystem();
+    InitEnemiesSystem();
+    GameSim_Begin(&g_sim);
+    Loadout(&g_sim);
+    if (sc->prep == PREP_HURT) g_sim.player.health.hp = 40.0f;
+    if (sc->prep == PREP_CREATURE) {
+        for (int e = 0; e < MAX_FLOOR_ENEMIES; ++e) {
+            const Enemy *en = Enemies_At(e);
+            if (!en || !en->active) continue;
+            static const float off[4][2] = { { 1.4f, 0 }, { -1.4f, 0 }, { 0, 1.4f }, { 0, -1.4f } };
+            Vector3 at = en->position;
+            for (int k = 0; k < 4; ++k) if (!EnemyWalk_Blocked(g_sim.map, en->position.x + off[k][0], en->position.z + off[k][1], 0.5f)) { at.x += off[k][0]; at.z += off[k][1]; break; }
+            TeleportPlayer(&g_sim.player, at, 0.0f);
+            g_sim.prevEye = g_sim.player.camera.position;
+            break;
+        }
+    } else GameSim_CheatKillAll(&g_sim);
+    g_start.player = g_sim.player; g_start.arsenal = g_sim.arsenal; g_start.inv = g_sim.inv; g_start.torch = g_sim.torch; g_start.hp = g_sim.player.health.hp;
+    SimEvent ev;
+    while (GameSim_PopEvent(&g_sim, &ev)) {}
+    g_simEvents = 0;
+    for (int i = 0; i < sc->ticks; ++i) {
+        NetCmd c; sc->cmd(i, &c);
+        GameSim_Step(&g_sim, ToSim(&c, &g_sim));
+        while (GameSim_PopEvent(&g_sim, &ev)) ++g_simEvents;
+        Fill(&g_a[i], &g_sim.player, g_sim.player.health.hp, 0.0f, &g_sim.arsenal, &g_sim.inv);
+    }
+}
+
+typedef struct { const Script *sc; bool armed; uint32_t base; } Feed;
+static NetCmd FeedCmd(void *user, uint32_t tick)
+{
+    Feed *f = (Feed *)user;
+    const NetCmd idle = Cmd(0, 0, 0.5f, 0, 0);
+    if (!f->armed || tick < f->base) return idle;
+    const int i = (int)(tick - f->base);
+    if (i >= f->sc->ticks) return idle;
+    NetCmd c; f->sc->cmd(i, &c);
+    return c;
+}
+
+static float g_startGap = -1.0f;                           // how far the session's own spawn spot is from single play's start (m)
+static int g_tilesDiffer = -1;                     // door tiles that are not the same type in single play's floor 1 and the session's (-1: not measured)
+static int g_tilesOther = 0;                       // and tiles that are not doors and differ (the floors must be the same floor: 0)
+static int g_late;                                 // commands that reached the server late or not at all (the feed must be clean for the comparison to mean anything)
+
+static bool RunSession(const Script *sc)
+{
+    InitObstaclesSystem();                         // a session has no props (single play only): clear the ones single play made, the process has one set
+    LocalSession_Init(&g_ls, SEED, 1, "steve");
+    Feed feed = { sc, false, 0 };
+    for (int guard = 0; guard < 400 && !LocalSession_InGame(&g_ls); ++guard) LocalSession_NextTick(&g_ls, FeedCmd, &feed);
+    if (!LocalSession_InGame(&g_ls)) { LocalSession_Free(&g_ls); return false; }
+    feed.base = g_ls.client.tick; feed.armed = true;                                         // the script starts with the next command the client makes
+    // The server counts a tick BEFORE it runs it (NetServer_Tick: T = ++tick, then command T): after the tick with number base - 1 has run, the next one runs
+    // the first command of the script. That is the moment the session is given single play's start.
+    if (g_ls.server.tick + 1u > feed.base) { LocalSession_Free(&g_ls); return false; }       // the client is not ahead of the server: nothing to align to
+    while (g_ls.server.tick + 1u < feed.base) LocalSession_NextTick(&g_ls, FeedCmd, &feed);   // the commands already sent are idle ones: let them run
+    NetServerClient *cl = &g_ls.server.c[g_ls.slot];
+    {
+        int diff = 0, other = 0;
+        const FloorMap *a = g_sim.map, *b = &g_ls.server.map;
+        if (a->w != b->w || a->h != b->h) other = -2;
+        else for (int z = 0; z < a->h; ++z) for (int x = 0; x < a->w; ++x)
+            if (Floor_Type(a, 0, x, z) != Floor_Type(b, 0, x, z)) { if (Floor_Flags(a, x, z) & CELL_DOOR) ++diff; else ++other; }
+        if (g_tilesDiffer < 0) { g_tilesDiffer = diff; g_tilesOther = other; }
+    }
+    if (sc->prep != PREP_CREATURE && g_startGap < 0.0f) g_startGap = hypotf(cl->player.position.x - g_start.player.position.x, cl->player.position.z - g_start.player.position.z);   // (the first ordinary start; the creature script teleports single play's player)
+    cl->player = g_start.player; cl->arsenal = g_start.arsenal; cl->inv = g_start.inv; cl->torch = g_start.torch;       // the same start, by copy
+    cl->vit.hp = g_start.hp; cl->vit.extra = 0.0f; cl->vit.sinceHit = 0.0f;
+    for (int i = 0; i < sc->ticks; ++i) {
+        const uint32_t want = feed.base + (uint32_t)i;                                         // the tick that ran command i of the script
+        for (int guard = 0; guard < 4 && g_ls.server.tick < want; ++guard) LocalSession_NextTick(&g_ls, FeedCmd, &feed);
+        if (g_ls.server.tick != want) { LocalSession_Free(&g_ls); return false; }
+        Fill(&g_b[i], &cl->player, cl->vit.hp, cl->vit.extra, &cl->arsenal, &cl->inv);
+    }
+    g_late = (int)(cl->cmdsLate + cl->ticksRepeated + cl->ticksNeutral);
+    LocalSession_Free(&g_ls);
+    return true;
+}
+
+// ---- the gaps that exist today (the starting point of the merge) --------------------------------------------------------
+// {script, observable, why}. Filled from the first run of this test; see docs/merge_scope.md, WP0, for the reading of each.
+typedef struct { const char *script; int obs; const char *why; } Gap;
+static const Gap KNOWN_GAPS[] = {
+    // Creatures (merge WP4): the player stands 1.4 m from single play's first creature, which hits for 10 (three blows in the 5 s; the blows push the player several metres);
+    // the session of this build has no creature there, and its own creatures (gvex_world, Flecs) are a different system with different numbers again.
+    { "stand beside a creature", O_X, "the creature's blows push the player (WP4)" },
+    { "stand beside a creature", O_HP, "single play's creature hits for 10 a blow (WP4)" },
+    // One health model (merge WP3): a medkit heals 40 health in single play (PlayerHealth: 40 -> 80) and gives 40 EXTRA health in a session (NetVitals: health stays 40).
+    { "use a medkit when hurt", O_HP, "medkit: health in single play, extra health in a session (WP3)" },
+    { "use a medkit when hurt", O_EXTRA, "medkit: health in single play, extra health in a session (WP3)" },
+    { NULL, 0, NULL }
+};
+static bool IsKnownGap(const char *script, int obs)
+{
+    for (int i = 0; KNOWN_GAPS[i].script; ++i) if (!strcmp(KNOWN_GAPS[i].script, script) && KNOWN_GAPS[i].obs == obs) return true;
+    return false;
+}
+
+int main(void)
+{
+    printf("sim_diff_headless: single play and a one-player session, the same scripts\n");
+    FloorGame_Register();
+    Swarm_Register();
+    Items_Register();
+    GameConfig_Init();
+
+    int gaps = 0, unexpected = 0, closed = 0;
+    for (int s = 0; s < N_SCRIPTS; ++s) {
+        const Script *sc = &SCRIPTS[s];
+        printf("\n-- %s (%d ticks)\n", sc->name, sc->ticks);
+        memset(g_a, 0, sizeof g_a); memset(g_b, 0, sizeof g_b);
+        RunSingle(sc);
+        const bool ran = RunSession(sc);
+        Check(ran, "(set up: the session ran every tick of the script)");
+        if (!ran) continue;
+        Check(g_late == 0, "(set up: every command reached the server on time: none late, none repeated, none dropped)");
+        for (int o = 0; o < O_COUNT; ++o) {
+            float worst = 0.0f; int first = -1;
+            for (int i = 0; i < sc->ticks; ++i) {
+                const float d = fabsf(g_a[i].v[o] - g_b[i].v[o]);
+                if (d > OBS_TOL[o]) { if (first < 0) first = i; }
+                if (d > worst) worst = d;
+            }
+            const bool differs = first >= 0, known = IsKnownGap(sc->name, o);
+            if (differs) ++gaps;
+            if (differs && !known) { ++unexpected; printf("  [FAIL] %s: DIFFERS from tick %d, by up to %.3f (single %.3f, session %.3f at the end): not in KNOWN_GAPS\n", OBS_NAME[o], first, worst, g_a[sc->ticks - 1].v[o], g_b[sc->ticks - 1].v[o]); ++g_failures; ++g_checks; }
+            else if (!differs && known) { ++closed; printf("  [FAIL] %s: no longer differs, take it off KNOWN_GAPS\n", OBS_NAME[o]); ++g_failures; ++g_checks; }
+            else if (differs) printf("  [gap ] %s: from tick %d, by up to %.3f (single %.3f, session %.3f at the end)\n", OBS_NAME[o], first, worst, g_a[sc->ticks - 1].v[o], g_b[sc->ticks - 1].v[o]);
+            else { ++g_checks; }
+        }
+        printf("  events: single play posted %d, the session posts none (it derives them on the screen: WP7)\n", g_simEvents);
+    }
+    printf("\n-- the start\n");
+    Check(g_tilesOther == 0, "the same seed makes the same floor 1 in single play and in a session (every tile that is not a door has the same type)");
+    Check(g_tilesDiffer == 3, "KNOWN GAP (WP5): the three tiles of the elevator door differ: single play shuts them when the floor begins (GameSim_Begin), a session leaves them open");
+    Check(g_startGap >= 0.0f && g_startGap < 0.01f, "a lone player in a session starts where single play's player does (the spawn spot spreading moves nobody when nobody is close)");
+    printf("\n%d observable(s) differ across %d scripts; %d not listed, %d listed but gone\n", gaps, N_SCRIPTS, unexpected, closed);
+    printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);
+    return g_failures ? 1 : 0;
+}
+#endif

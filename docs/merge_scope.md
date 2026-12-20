@@ -55,7 +55,7 @@ Everything the player sees and hears comes from the **client's mirror** of the w
 
 Each package ends with the suite green and the game playable, so the work can stop after any of them. "You" is the floors / doors / stairs restructure you are doing yourself; "me" is everything else.
 
-**WP0. A safety net before anything moves** (me, first). (a) The suite is green again: `net_play_headless` (the DIVE check) and 12 checks in the gvex test fail on the current upstream (they passed before your last sync; the ghoul placement, the medkit / flashlight timings and the pellet-through-wall checks look floor related). (b) A **standing differential test**: the same scripted command streams (walk, sprint, shoot, reload, pick up, use items, die) are played through `GameSim` and through a one-player `LocalSession`, and the observables compared (position, health, ammo, bag, events). `sim.md` records the one-off differential test that moved `SimTick` out of `main.c`; this one stays until `GameSim` is deleted, and is the proof that single play did not change. *Done when:* the suite is green, and the differential test runs the scripts through the old path and reports the differences that exist today (so we know the starting gap).
+**WP0. A safety net before anything moves** (me, first). (a) The suite is green again: `net_play_headless` (the DIVE check) and 12 checks in the gvex test fail on the current upstream (they passed before your last sync; the ghoul placement, the medkit / flashlight timings and the pellet-through-wall checks look floor related). (b) A **standing differential test**: the same scripted command streams (walk, sprint, shoot, reload, pick up, use items, die) are played through `GameSim` and through a one-player `LocalSession`, and the observables compared (position, health, ammo, bag, events). `sim.md` records the one-off differential test that moved `SimTick` out of `main.c`; this one stays until `GameSim` is deleted, and is the proof that single play did not change. *Done when:* the suite is green, and the differential test runs the scripts through the old path and reports the differences that exist today (so we know the starting gap). **Done: see "WP0: the local session and the differential test" below.**
 
 **WP1. Instances instead of file-scope state** (you for floors / stairs / the clock / doors; me for the rest if you want). `enemy_manager`, `projectiles`, `pickups`, `obstacles`, `FloorGame` become structs that a `GameWorld` owns; the functions take the pointer. *Done when:* a test can create two worlds in one process and run both without either seeing the other.
 
@@ -81,12 +81,12 @@ Each package ends with the suite green and the game playable, so the work can st
 - A tarball overwrites whole files, so each package says which of your files it touches and is based on your **current upstream** (a `git fetch` first, every time).
 - A rule moves into a module both sides call **before** the paths are joined, never copied (`parity.md`'s rule, kept).
 
-## Decisions I am assuming unless you say otherwise
+## Decisions (the first four confirmed by you; 5 and 6 stand unless you say otherwise)
 
-1. **Direction B** above: the server is the world; `GameSim` is retired.
-2. **SOLO mode:** death fades out and brings the player back at the start of the floor after 2.6 s, as today; no downed state, no audience.
-3. **Pause:** the single-play menu pauses by not stepping the local server; hosted sessions never pause.
-4. **Cheats:** single play keeps all of them; in a hosted session the host's setting decides (as `cheats.md` says now).
+1. **Direction B** above: the server is the world; `GameSim` is retired. *Confirmed.*
+2. **SOLO mode:** a death restarts the match: the player is back on floor one. No downed state, no audience for now; more options when you decide them. *Confirmed, changed from "back at the start of the floor after 2.6 s".*
+3. **Pause:** the single-play menu pauses by not stepping the local server; hosted sessions never pause. *Confirmed.*
+4. **Cheats:** in a hosted session the host's setting decides (as `cheats.md` says now). The cheat panel of the merged game is the **single-play one** (`hud/solo_cheats.h`), because it has more features: the session panel is retired and its cheats become server operations the single-play panel sends (WP8). *Confirmed.*
 5. **Saves:** the game has none today; nothing in the merge adds or removes one.
 6. **The look is untouched** by the merge (the renderer does not touch the rules, `parity.md`): the new gun and arm models, the atmosphere work and the characters can go on beside it. The models in `models.md` wait for the view-model step after WP8, or can come earlier if you want them sooner: they only change how the hands are drawn.
 
@@ -106,3 +106,29 @@ Each package ends with the suite green and the game playable, so the work can st
 - No rule exists twice: the "two" rows of the table above are all "shared".
 - The suite is green, the differential test showed no difference for every script before the old path was removed, and the phone check (walk, fight, items, floors, die and come back, cheats) is done by you.
 - The gameplay you describe next goes into `GameWorld` and works the same alone, hosted and joined.
+
+## WP0: the local session and the differential test (done)
+
+**The two red checks were tests, not game rules.** Both were tied to what the floor generator happened to make, and the generator changed in your restructure.
+- `net_play_headless.c`, "a press of DIVE": the old test sprinted for a second and pressed DIVE after it. On the new floor a wall stands 7 cm ahead at the end of that second, and a dive into a wall is no dive. The press now goes in the moment the sprint is at speed (50 ms steps), and a way that is blocked at once is given up for the next one. The player controller was right.
+- `net_gvex_test.c`, twelve checks, one cause: on seed 4242 the plan now puts a ghoul 12 m from the second player's spawn spot. That is outside the 8-tile no-spawn ring round the room's middle (16 m) and inside the ghoul's 14 m sight, so it woke in almost every scenario and hurt the players. The test now takes the first seed from 4242 whose ghouls are all at least 24 m from the start (`PickSeed`, 4251 today) and says which it took; `FindSide` wants clear floor on both sides of a creature (the blows push it away from the player); the pistol knockback test stands 7 m back (a creature that has reached its attack distance holds there and closes again over any smaller push). **For the game, not the tests:** a ghoul can sit in sight of a spawn spot without breaking the no-spawn ring, because players spawn up to 4.5 m off the room's middle. Nothing to change unless you want a wider ring.
+- The rule for tests on a generated floor: do not assume a layout; check what the scenario needs (a quiet start, room ahead, clear sides) or choose a floor that has it, and fail with a message that names it.
+
+**`LocalSession`** (`src/net/local_session.h`, `.c`): a `NetServer`, a `NetClient` and the in-process `NetLoopback` between them, driven one server tick at a time (`LocalSession_NextTick`) with the player's commands coming from a function, as the screen's input does. No socket, no delay, no loss; the commands go through the real wire encoding for now (the in-memory hand-over is a later step, see Risks). It draws and plays nothing. This is the shape single play takes at WP8; today only the test uses it.
+
+**The differential test** (`tests/sim_diff_headless.c`). Thirteen scripts of one `NetCmd` per tick (the wire's own rounding; `GameSim` is given the same rounded numbers): stand, walk, walk and turn, strafe, sprint, sprint and slide, sprint sideways and dive, sprint and jump, sprint until tired, fire and reload, use a medkit when hurt, put the gun away and back, stand beside a creature. Each runs through `GameSim` and through a one-player session from the same floor and the same start (the player, the arsenal and the bag are copied from one to the other at the first command), and 14 observables are compared tick by tick: x, y, z, stamina, the body's flags, speed, health, extra health, magazine, reserve rounds, medkits, sights, lean, the weapon in hand. Every command reached the server on time in every script (checked). Single play's creatures are put out for all but the last script, so where the generator puts them cannot change what the others say (the session of this build has none either).
+
+What it found, today:
+
+| Where they differ | Evidence | Closed by |
+|---|---|---|
+| Medkit | single play: health 40 -> 80; a session: health stays 40, extra health 40 | WP3 (one health model) |
+| Creatures | "stand beside a creature": the player stands 1.4 m from single play's first cylinder enemy, which hits for 10 a blow (health 100 -> 70 in 5 s) and pushes the player some 4 m; the session of this build has no creature there (and its own, `gvex_world`, are another system again) | WP4 |
+| The elevator door | 3 tiles (`CELL_DOOR`): single play shuts them when a floor begins (`GameSim_Begin`), a session leaves them open; every other tile of floor 1 is the same | WP5 |
+| Events | single play posts 4 to 13 per script (floor, sounds, toasts); a session posts none (the screen derives them) | WP7 |
+
+Everything else is the same in all the other scripts: walking, turning, strafing, sprint, slide, dive, jump, stamina, the sights and the lean, firing, reload, the weapon in hand. Movement and gun handling are already one rule in both programs; the merge is about everything around them. A lone player also starts where single play's player does.
+
+How it guards: `KNOWN_GAPS` in the test lists each differing pair with its reason. A pair that differs and is not listed fails (the two programs moved apart), and a listed pair that no longer differs fails too (a gap closed: take it off). Broken one change at a time it noticed: the jump after the step instead of before (in the session), no slide (in single play), no lean for the session, no weapon equip and no reload in single play. The first run found two slips of the harness itself (the server counts a tick before it runs it) which are fixed and noted in the test.
+
+Not covered yet, and the next scripts to add as the packages land: pickups and drops (WP6), doors and floors (WP5), death and coming back, the solo cheats, the flashlight and a stim shot, aiming down the sights while holding the fire pad (the session's client strips the bit without a screen), props (single play only, cleared for the session run).

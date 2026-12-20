@@ -218,16 +218,24 @@ int main(void)
         Check(g_cl[0].corrections == 0, "and turning while walking is not a correction either");
 
         const Vector2 tries[3] = { { 1.0f, 0.0f }, { -1.0f, 0.0f }, { 0.0f, 1.0f } };       // right, left, back: whichever way is open (the floor is random, a wall may be there)
-        bool open = false;
-        for (int i = 0; i < 3 && !open; ++i) {
+        // The press goes in the moment the sprint is at speed, in 50 ms steps, not after a long run: a generated floor decides how far a straight
+        // run goes (a wall seven centimetres ahead at the end of a one-second run failed this check when the generator changed), and a dive into a
+        // wall is a press with nothing to dive with. A way that is blocked at once is given up and the next one tried.
+        bool open = false, dived = false;
+        for (int i = 0; i < 3 && !dived; ++i) {
             g_in[0].move = tries[i]; g_in[0].sprint = true;
-            Run(1000.0);
-            open = Srv(0)->sprinting && PlayerSprintingSideways(Srv(0)) && hypotf(Srv(0)->moveVel.x, Srv(0)->moveVel.z) > 4.0f;
+            open = false;
+            for (int step = 0; step < 30 && !open; ++step) {
+                Run(50.0);
+                open = Srv(0)->sprinting && PlayerSprintingSideways(Srv(0)) && hypotf(Srv(0)->moveVel.x, Srv(0)->moveVel.z) > 4.0f;
+            }
+            if (!open) continue;
+            g_in[0].dive = true;
+            Run(150.0);
+            dived = Srv(0)->diving || Srv(0)->rolling;
         }
         Check(open, "a sprint to the side (or back): sprinting sideways on the server");
-        g_in[0].dive = true;
-        Run(150.0);
-        Check(Srv(0)->diving || Srv(0)->rolling, "a press of DIVE (one frame) makes the server's player dive");
+        Check(dived, "a press of DIVE (one frame) makes the server's player dive");
         Run(2500.0);
         g_in[0].move = (Vector2){ 0.0f, 0.0f }; g_in[0].sprint = false;
         Run(1500.0);

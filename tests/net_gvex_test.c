@@ -40,7 +40,8 @@ static int Near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
 #define TICK_MS (1000.0 / 30.0)
 #define FLOOR 3
-#define SEED  4242u
+#define SEED  g_seed          // the floor's seed: chosen by PickSeed() at the start of main (4242 unless that floor is not quiet)
+static uint32_t g_seed = 4242u;
 static NetServer g_srv;
 static NetLoopback g_lb[2];
 static NetClient g_cl[2];
@@ -134,7 +135,7 @@ static void Run(double ms)
 }
 static void Finish(void) { NetServer_Free(&g_srv); }
 
-// A creature (other than skipId) with clear floor to one side of it, and which side: (dx, dz) points from the creature to where a player can stand.
+// A creature (other than skipId) with clear floor to one side of it AND to the other (the blows push it that way), and which side: (dx, dz) points from the creature to where a player can stand.
 static int FindSideTo(float reachM, int *outId, float *dx, float *dz, int skipId)
 {
     GvexRecord rec[GVEX_MAX_CREATURES];
@@ -144,15 +145,21 @@ static int FindSideTo(float reachM, int *outId, float *dx, float *dz, int skipId
         if (rec[i].id == skipId) continue;
         for (int k = 0; k < 4; ++k) {
             int clear = 1;
-            for (float d = 0.8f; d <= reachM; d += 0.2f) {
-                const float px = rec[i].x + dirs[k][0] * d, pz = rec[i].z + dirs[k][1] * d;
-                if (EnemyWalk_Blocked(&g_srv.map, px, pz, 0.7f) || !EnemyWalk_LineOfSight(&g_srv.map, (Vector3){ rec[i].x, 0, rec[i].z }, (Vector3){ px, 0, pz })) { clear = 0; break; }
+            for (float d = 0.8f; d <= reachM && clear; d += 0.2f) {
+                for (int side = 0; side < 2 && clear; ++side) {            // the side a player stands on, and the one a blow pushes the creature to: a wall there stops a knockback
+                    const float sgn = side ? -1.0f : 1.0f;
+                    const float px = rec[i].x + sgn * dirs[k][0] * d, pz = rec[i].z + sgn * dirs[k][1] * d;
+                    if (EnemyWalk_Blocked(&g_srv.map, px, pz, 0.7f) || !EnemyWalk_LineOfSight(&g_srv.map, (Vector3){ rec[i].x, 0, rec[i].z }, (Vector3){ px, 0, pz })) clear = 0;
+                }
             }
             if (clear) { *outId = rec[i].id; *dx = dirs[k][0]; *dz = dirs[k][1]; return 1; }
         }
     }
     return 0;
 }
+// The shot scenarios judge ONE creature: the others of the floor are put out, or one of them could stand between the shooter and the target (the creatures walk to a
+// player they see, and on some floors they come in a bunch).
+static void KillOthers(int keepId) { for (int i = 0; i < NET_MAX_MONSTERS; ++i) if (i != keepId) GvexWorld_Damage(g_srv.gvex, i, 100000.0f); }
 static int FindSide(int *outId, float *dx, float *dz, int skipId) { return FindSideTo(3.0f, outId, dx, dz, skipId); }
 static int RecOf(int id, GvexRecord *out)
 {
@@ -321,7 +328,7 @@ static float AfterShot(float knock, int *hurt)
     World(30.0f, 0.0f, 0.0f);
     Run(600.0);
     int id = -1; float dx = 0.0f, dz = 0.0f;
-    FindSideTo(5.0f, &id, &dx, &dz, -1);
+    FindSideTo(7.0f, &id, &dx, &dz, -1);
     GvexRecord rec[GVEX_MAX_CREATURES];
     const int nrec = GvexWorld_Records(g_srv.gvex, rec, GVEX_MAX_CREATURES);
     for (int i = 0; i < nrec; ++i) if (rec[i].id != id) GvexWorld_Damage(g_srv.gvex, rec[i].id, 100000.0f);
@@ -329,7 +336,9 @@ static float AfterShot(float knock, int *hurt)
     g_srv.c[1].player.position = (Vector3){ c.x + 80.0f, c.y, c.z };
     Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
     SetReserve(0, AMMO_PISTOL, 30);
-    Stand(0, &c, dx, dz, 4.0f, 1);
+    // Seven metres off: a creature charges at its speed (a grade changes it), and one that has got within its attack range holds there (98% of 1.8 m)
+    // and closes again over any push smaller than that gap, so the push could not be seen. In the 0.5 s of the run it comes at most about 3 m.
+    Stand(0, &c, dx, dz, 7.0f, 1);
     Run(500.0);
     RecOf(id, &c);
     const Vector3 me = g_srv.c[0].player.position;
@@ -345,10 +354,39 @@ static float AfterShot(float knock, int *hurt)
     return along;
 }
 
+// The floor the checks play on. Most of them need the creatures to leave the players alone (the idle ghouls at full health, a medkit, a
+// flashlight timer, a downed player's bleed-out), and a ghoul sees 14 m (GVEX_SIGHT_RANGE) and walks to a player it sees. Where the plan puts
+// them depends on the floor generator, so a fixed seed that was quiet once stopped being so when the generator changed (a ghoul 12 m from the
+// second player's spawn spot: twelve checks failed for that one reason). So the first seed from 4242 on whose creatures are all at least
+// QUIET_CLEAR metres from where the players start is used, and main says so in a check of its own.
+#define QUIET_CLEAR 24.0f
+static int SeedIsQuiet(uint32_t seed)
+{
+    NetServer s;
+    NetServer_Init(&s, seed, FLOOR);
+    EnemySpawn plan[GVEX_MAX_CREATURES];
+    const int n = EnemyPlan_Spawns(&s.map, FLOOR, plan, GVEX_MAX_CREATURES);
+    int quiet = n == 6 + 2 * FLOOR;
+    for (int i = 0; i < n; ++i) if (hypotf(plan[i].x - s.map.startX, plan[i].z - s.map.startZ) < QUIET_CLEAR) quiet = 0;
+    NetServer_Free(&s);
+    return quiet;
+}
+static int PickSeed(void)
+{
+    for (uint32_t k = 0; k < 200; ++k) if (SeedIsQuiet(4242u + k)) { g_seed = 4242u + k; return 1; }
+    return 0;
+}
+
 int main(void)
 {
     Items_Register();                            // the items' numbers (stacks, heals), as the server program installs them: the bag needs them
     GameConfig_LoadBaked();                      // the hands' numbers, as the server program installs them
+    {
+        const int found = PickSeed();
+        printf("the floor of the checks: seed %u\n", (unsigned)g_seed);
+        Check(found, "a floor was found whose creatures are all at least 24 m from where the players start (so they do not come to them): if this fails the generator changed, widen the search in PickSeed");
+        if (!found) return 1;
+    }
     printf("the wire format\n");
     {
         NetMsg m; memset(&m, 0, sizeof m);
@@ -1403,7 +1441,7 @@ int main(void)
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
         Check(FindSideTo(5.0f, &id, &dx, &dz, -1), "(set up: a creature with 5 metres of clear floor to one side was found)");
-        RecOf(id, &c);
+        RecOf(id, &c); KillOthers(id);                                                                 // (the shot rules, not a crowd: on a floor where creatures cluster another one stood in the line of fire and took the shot)
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_PISTOL); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_PISTOL, 12);
         SetReserve(0, AMMO_PISTOL, 30);
         Stand(0, &c, dx, dz, 4.0f, 1); KEEP(0, id, dx, dz, 4.0f, 1);
@@ -1466,7 +1504,7 @@ int main(void)
         // a shotgun: its pellets spread, the body is counted once, each pellet does its damage
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
-        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c); KillOthers(id);
         Arsenal_Give(&g_srv.c[0].arsenal, WEAPON_SHOTGUN); Arsenal_Fill(&g_srv.c[0].arsenal, WEAPON_SHOTGUN, 6);
         SetReserve(0, AMMO_SHELLS, 10);
         Stand(0, &c, dx, dz, 3.0f, 1); KEEP(0, id, dx, dz, 3.0f, 1);
@@ -1584,7 +1622,7 @@ int main(void)
         // where the player looks, up and down, from the height of their eyes
         World(30.0f, 4.0f, 0.0f);
         Run(600.0);
-        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c);
+        FindSideTo(5.0f, &id, &dx, &dz, -1); RecOf(id, &c); KillOthers(id);
         {
             float H, R; Color tint;
             EnemyLook(EnemyHash32(g_srv.map.seed + (uint32_t)id * 0x9e3779b1U), &H, &R, &tint);
