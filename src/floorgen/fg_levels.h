@@ -21,6 +21,14 @@
 #define FG_PILLAR_PITCH    6                                           // the pillar lattice of a stacked zone
 #define FG_PILLAR_LANE     2                                           // open tiles kept between a pillar and a hole
 #define FG_STACK_SPAN      (STACK_SIDE_MAX + 2)                        // the interior and its border, for the flood
+#define FG_MEZZ_SHORT_MIN  (HOLE_WIDE_TILES + 2 * MEZZ_MARGIN_TILES)   // 7: the smallest mezzanine, round R5 follow-up
+#define FG_MEZZ_LONG_MIN   (STAIR_RUN_TILES + 2 * MEZZ_MARGIN_TILES)   // 8
+
+static inline int FgStack_Margin(const Stack *s) { return s->margin ? s->margin : HOLE_MARGIN_TILES; }
+
+// What a mezzanine's connector may stand on: its hole is open ground, the three tiles of the stair itself are not protected (they become walls
+// while the layout is made), and the three tiles before the first step are open ground. NULL for a whole-zone stack (its zone is empty).
+typedef struct { const FloorMap *f; const bool (*prot)[MAP_MAX]; } FgGround;
 
 static inline bool FgStack_ZoneFits(const Zone *q)
 {
@@ -51,10 +59,34 @@ static inline void FgStack_EndTile(const Connector *c, bool head, int i, int *x,
 }
 
 // May a hole go here? Far enough inside the zone, far enough from the other holes, and outside the open discs of the approaches.
-static inline bool FgStack_HoleOk(const Stack *s, const Connector *c, int keep[2][2], int keepRadius)
+static inline bool FgStack_GroundOk(const FgGround *g, const Connector *c)
 {
-    if (c->x0 < s->x0 + HOLE_MARGIN_TILES || c->x1 > s->x1 - HOLE_MARGIN_TILES) return false;
-    if (c->z0 < s->z0 + HOLE_MARGIN_TILES || c->z1 > s->z1 - HOLE_MARGIN_TILES) return false;
+    const FloorMap *f = g->f;
+    for (int z = c->z0; z <= c->z1; ++z)
+        for (int x = c->x0; x <= c->x1; ++x) if (f->grid[z][x].type != TILE_FLOOR) return false;
+    int x0, z0, x1, z1;
+    FgStack_StairTiles(c, &x0, &z0, &x1, &z1);
+    for (int z = z0; z <= z1; ++z)
+        for (int x = x0; x <= x1; ++x) if (g->prot[z][x]) return false;
+    for (int i = 0; i < STAIR_WIDE_TILES; ++i) {
+        int x, z;
+        FgStack_EndTile(c, false, i, &x, &z);
+        if (x < 0 || z < 0 || x >= f->w || z >= f->h || f->grid[z][x].type != TILE_FLOOR) return false;
+    }
+    return true;
+}
+
+static inline bool FgStack_HoleOk(const Stack *s, const Connector *c, int keep[2][2], int keepRadius, const FgGround *g)
+{
+    const int m = FgStack_Margin(s);
+    if (c->x0 < s->x0 + m || c->x1 > s->x1 - m) return false;
+    if (c->z0 < s->z0 + m || c->z1 > s->z1 - m) return false;
+    if (g) {                                                       // the stair stands on one side of the hole, chosen later: one of the two must do
+        Connector t = *c;
+        t.side = 0; const bool a = FgStack_GroundOk(g, &t);
+        t.side = 1; const bool b = FgStack_GroundOk(g, &t);
+        if (!a && !b) return false;
+    }
     for (int i = 0; i < s->connectorCount; ++i) {
         const Connector *o = &s->conn[i];
         if (c->x0 <= o->x1 + FG_HOLE_GAP && o->x0 <= c->x1 + FG_HOLE_GAP && c->z0 <= o->z1 + FG_HOLE_GAP && o->z0 <= c->z1 + FG_HOLE_GAP) return false;
@@ -68,7 +100,7 @@ static inline bool FgStack_HoleOk(const Stack *s, const Connector *c, int keep[2
 }
 
 // One connector from level `from`, picked evenly among every place that is allowed. false when there is none.
-static inline bool FgStack_Place(Stack *s, int from, int keep[2][2], int keepRadius, FgPcg32 *rng)
+static inline bool FgStack_Place(Stack *s, int from, int keep[2][2], int keepRadius, FgPcg32 *rng, const FgGround *g)
 {
     if (s->connectorCount >= CONNECTORS_MAX) return false;
     int pick = -1;
@@ -80,9 +112,10 @@ static inline bool FgStack_Place(Stack *s, int from, int keep[2][2], int keepRad
             for (int z = s->z0; z + h - 1 <= s->z1; ++z)
                 for (int x = s->x0; x + w - 1 <= s->x1; ++x) {
                     Connector c = { (uint8_t)x, (uint8_t)z, (uint8_t)(x + w - 1), (uint8_t)(z + h - 1), (uint8_t)dir, 0, (uint8_t)from };
-                    if (!FgStack_HoleOk(s, &c, keep, keepRadius)) continue;
+                    if (!FgStack_HoleOk(s, &c, keep, keepRadius, g)) continue;
                     if (pass == 1 && seen == pick) {
                         c.side = (uint8_t)FgRng_Int(rng, 0, 1);
+                        if (g && !FgStack_GroundOk(g, &c)) c.side = (uint8_t)(1 - c.side);        // (one draw either way)
                         s->conn[s->connectorCount++] = c;
                         return true;
                     }
@@ -96,26 +129,34 @@ static inline bool FgStack_Place(Stack *s, int from, int keep[2][2], int keepRad
 
 // Places the connectors for up to `levels` levels with up to `holes` holes in each deck. Every pair of levels gets its first one
 // before any pair gets a second. Returns the levels achieved, or 0 when not even two fit.
-static inline int FgStack_Plan(Stack *s, const Zone *q, int zi, int levels, int holes, int keep[2][2], int keepRadius, FgPcg32 *rng)
+// The rectangle (x0, z0) to (x1, z1) of zone zi, with margin 0 (a whole zone) or MEZZ_MARGIN_TILES (a mezzanine, with `g` the ground to check).
+static inline int FgStack_PlanRect(Stack *s, int zi, int x0, int z0, int x1, int z1, int margin, int levels, int holes, int keep[2][2], int keepRadius, FgPcg32 *rng, const FgGround *g)
 {
     memset(s, 0, sizeof *s);
     s->zone = (uint8_t)zi;
-    s->x0 = (uint8_t)q->x0; s->z0 = (uint8_t)q->z0; s->x1 = (uint8_t)q->x1; s->z1 = (uint8_t)q->z1;
+    s->x0 = (uint8_t)x0; s->z0 = (uint8_t)z0; s->x1 = (uint8_t)x1; s->z1 = (uint8_t)z1;
+    s->margin = (uint8_t)margin;
     int got = 1;
-    for (int p = 0; p < levels - 1; ++p) { if (!FgStack_Place(s, p, keep, keepRadius, rng)) break; ++got; }
+    for (int p = 0; p < levels - 1; ++p) { if (!FgStack_Place(s, p, keep, keepRadius, rng, g)) break; ++got; }
     if (got < 2) return 0;
     for (int p = 0; p < got - 1; ++p)
         for (int e = 1; e < holes; ++e)
-            if (!FgStack_Place(s, p, keep, keepRadius, rng)) break;
+            if (!FgStack_Place(s, p, keep, keepRadius, rng, g)) break;
     s->levels = (uint8_t)got;
     return got;
+}
+
+static inline int FgStack_Plan(Stack *s, const Zone *q, int zi, int levels, int holes, int keep[2][2], int keepRadius, FgPcg32 *rng)
+{
+    return FgStack_PlanRect(s, zi, q->x0, q->z0, q->x1, q->z1, 0, levels, holes, keep, keepRadius, rng, NULL);
 }
 
 // The pillar lattice: pillars run through every level.
 static inline bool FgStack_Pillar(const Stack *s, int x, int z)
 {
-    const int dx = x - (s->x0 + HOLE_MARGIN_TILES), dz = z - (s->z0 + HOLE_MARGIN_TILES);
-    if (dx < 0 || dz < 0 || x > s->x1 - HOLE_MARGIN_TILES || z > s->z1 - HOLE_MARGIN_TILES) return false;
+    const int m = FgStack_Margin(s);
+    const int dx = x - (s->x0 + m), dz = z - (s->z0 + m);
+    if (dx < 0 || dz < 0 || x > s->x1 - m || z > s->z1 - m) return false;
     if (dx % FG_PILLAR_PITCH != 0 || dz % FG_PILLAR_PITCH != 0) return false;
     for (int i = 0; i < s->connectorCount; ++i) {
         const Connector *c = &s->conn[i];
@@ -192,8 +233,26 @@ static inline const char *FgStack_Error(const FloorMap *f)
     if (s->zone >= f->zoneCount) return "the stacked zone does not exist";
     const Zone *q = &f->zones[s->zone];
     if (q->kind != ZONE_NORMAL || q->fill != ZONE_FILL_ATRIUM) return "the stacked zone is not an atrium";
-    if (q->x0 != s->x0 || q->z0 != s->z0 || q->x1 != s->x1 || q->z1 != s->z1) return "the stack and its zone differ";
-    if (!FgStack_ZoneFits(q)) return "the stacked zone is too small or too large";
+    const int margin = FgStack_Margin(s);
+    if (s->margin != 0 && s->margin != MEZZ_MARGIN_TILES) return "a stack has an unknown margin";
+    if (s->margin == 0) {
+        if (q->x0 != s->x0 || q->z0 != s->z0 || q->x1 != s->x1 || q->z1 != s->z1) return "the stack and its zone differ";
+        if (!FgStack_ZoneFits(q)) return "the stacked zone is too small or too large";
+    } else {                                                        // a mezzanine: a rectangle inside the zone, clear of every place built in it
+        if (s->x0 < q->x0 || s->z0 < q->z0 || s->x1 > q->x1 || s->z1 > q->z1) return "a mezzanine reaches out of its zone";
+        const int w = s->x1 - s->x0 + 1, h = s->z1 - s->z0 + 1, lo = w < h ? w : h, hi = w < h ? h : w;
+        if (lo < FG_MEZZ_SHORT_MIN || hi < FG_MEZZ_LONG_MIN || w > STACK_SIDE_MAX || h > STACK_SIDE_MAX) return "a mezzanine is too small or too large";
+        if (s->levels != 2) return "a mezzanine has more than two levels";
+        for (int k = 0; k < f->socketCount; ++k) {                 // the rectangle clear of every built place; its ring only on a room's wall, never on a stair bay
+            const Socket *o = &f->sockets[k];
+            for (int z = s->z0 - 1; z <= s->z1 + 1; ++z)
+                for (int x = s->x0 - 1; x <= s->x1 + 1; ++x) {
+                    if (x < o->x0 || x > o->x1 || z < o->z0 || z > o->z1) continue;
+                    const bool ring = x < s->x0 || x > s->x1 || z < s->z0 || z > s->z1;
+                    if (!ring || o->kind == SOCKET_STAIRS || f->grid[z][x].type != TILE_WALL) return "a mezzanine overlaps a place built on the floor";
+                }
+        }
+    }
     if (s->connectorCount < s->levels - 1 || s->connectorCount > CONNECTORS_MAX) return "too few connectors";
     int joined = 0;
     for (int i = 0; i < s->connectorCount; ++i) {
@@ -201,7 +260,7 @@ static inline const char *FgStack_Error(const FloorMap *f)
         const bool alongX = c->dir == DIR_EAST || c->dir == DIR_WEST;
         if (c->dir > DIR_NORTH || c->side > 1 || c->from + 1 >= s->levels) return "a connector is malformed";
         if (c->x1 - c->x0 + 1 != (alongX ? STAIR_RUN_TILES : HOLE_WIDE_TILES) || c->z1 - c->z0 + 1 != (alongX ? HOLE_WIDE_TILES : STAIR_RUN_TILES)) return "a hole has the wrong size";
-        if (c->x0 < s->x0 + HOLE_MARGIN_TILES || c->x1 > s->x1 - HOLE_MARGIN_TILES || c->z0 < s->z0 + HOLE_MARGIN_TILES || c->z1 > s->z1 - HOLE_MARGIN_TILES) return "a hole is too near the border";
+        if (c->x0 < s->x0 + margin || c->x1 > s->x1 - margin || c->z0 < s->z0 + margin || c->z1 > s->z1 - margin) return "a hole is too near the border";
         joined |= 1 << c->from;
         for (int j = 0; j < i; ++j) {
             const Connector *o = &s->conn[j];

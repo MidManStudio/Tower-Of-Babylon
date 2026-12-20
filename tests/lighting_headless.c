@@ -227,6 +227,43 @@ int main(void)
     printf("    Lighting_Update: %.3f ms per call on this machine\n", ms);
     Check(ms < 1.0, "updating the whole floor's light takes under a millisecond here");
 
+    // ---- the mezzanine of a small floor (round R5 follow-up) ----------------------------------------------------------------
+    printf("The mezzanine\n");
+    {
+        int found = 0;
+        for (int n = 2; n < 3000 && !found; ++n) {
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 64, 64);
+            if (g_floor.stack.levels == 2 && g_floor.stack.margin == MEZZ_MARGIN_TILES) found = n;
+        }
+        Check(found != 0, "(a floor of 64 tiles with a mezzanine was found)");
+        if (found) {
+            const Stack *s = &g_floor.stack;
+            Lighting_BuildForFloor(&g_floor, found);
+            int up = 0, upOk = 1, groundOk = 1, groundIn = 0, overHole = 0, outsideBad = 0;
+            for (int i = 0; i < Lighting_FixtureCount(); ++i) {
+                const Fixture *fx = Lighting_Fixture(i);
+                if (fx->storey == 1) { ++up; if (fabsf(fx->ceilY - 2.0f * LEVEL_HEIGHT) > 0.01f || !Floor_InStack(&g_floor, fx->tx, fx->tz)) upOk = 0; }
+                else if (Floor_InStack(&g_floor, fx->tx, fx->tz) && fx->storey == 0) {
+                    ++groundIn;
+                    if (fabsf(fx->ceilY - (LEVEL_HEIGHT - DECK_THICK)) > 0.01f) groundOk = 0;
+                    if (Floor_Deck(&g_floor, 1, fx->tx, fx->tz) == DECK_HOLE) ++overHole;
+                } else if (fx->storey == 0 && fabsf(fx->ceilY - WALL_HEIGHT) > 0.01f && fx->ceilY < 8.0f) ++outsideBad;     // beside the rectangle the ceiling is the floor's own, 6 m
+            }
+            Check(upOk, "every panel of the loft is inside the rectangle, hung under the roof at 12 m");
+            Check(groundOk && overHole == 0, "the ground panels under the deck hang at 5.6 m, and none hangs where the deck has a hole");
+            Check(outsideBad == 0, "and the ground panels beside the rectangle keep their 6 m ceiling");
+            Check(Lighting_FixtureCount() <= LIGHT_MAX_FIXTURES - 4, "the fixtures fit the cap");
+            Lighting_Update(3.0f);
+            int outside = 0;
+            for (int cj = 0; cj <= g_floor.h; ++cj) for (int ci = 0; ci <= g_floor.w; ++ci) {
+                const int in = ci >= s->x0 && ci <= s->x1 + 1 && cj >= s->z0 && cj <= s->z1 + 1;
+                if (!in && Lighting_CornerAt(1, ci, cj) != 0.0f) ++outside;
+            }
+            Check(outside == 0, "the loft's light stops at the rectangle's edge");
+            printf("    (%d loft panels, %d ground panels under the deck)\n", up, groundIn);
+        }
+    }
+
     // ---- the stacked zone (round R4) ----------------------------------------------------------------------------------------
     printf("The stacked zone\n");
     {

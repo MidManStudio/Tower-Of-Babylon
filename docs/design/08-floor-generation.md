@@ -420,3 +420,11 @@ four-storey, 32 m flight and a warp portal at the top), four spawn rooms at the 
 the middle (terminal and power, opened and shut by hand, one way), and a generator that draws monsters as a stand-in for the power mission. What was built and
 what is left: `docs/dungeon.md`, "Round R5". Decided on 2026-12-12 and 13: the terminal unlocks the stairs and the elevator, the elevator needs power as well, the
 power is a separate mission (details later), the shafts are 32 m, there are always four spawn areas.
+
+### R5 follow-up (2026-12-18, built 2026-12-19): the mezzanine
+
+Decided with the owner on 2026-12-18: the tower stays **up** for now (still undecided); the bay (9 by 9), spawn room (9 by 5) and elevator (5 by 5) sizes work for now and all of them
+may change when the real game loop is set up after the multiplayer merge; the floor sizes are a range from the generator, not a function of the team count; and the small floors,
+where every zone holds a fixed place, get **a smaller mezzanine** instead of a whole-zone stack: a loft of 7 by 8 to 9 by 10 tiles, two levels, one hole, inside a zone that holds
+a bay, a spawn room or the elevator. What it is, how it is chosen and checked: `docs/floorgen.md`, "Round R5 follow-up: the mezzanine". `FG_GEN_VERSION` 7. Still open from section 17:
+the safe zone on small floors (it needs a whole free zone), what a mezzanine's deck holds, and whether the loft should be bigger.

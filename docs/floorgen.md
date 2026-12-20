@@ -383,7 +383,7 @@ R3 was first delivered unfinished on 2026-12-01 at the user's request (`docs/han
 What changed in the generator: the whole-floor odd grid (`FgGrid_Count`, `FgGrid_Axis`), the sockets `SOCKET_STAIRS`, `SOCKET_SPAWN`, `SOCKET_POWER` (kinds
 9 to 11, after the room kinds: `Socket_IsRoom`, `Socket_IsMission`), `FgSockets_Assign` (bays, spawn rooms, elevator, console, generator, then rooms),
 `FgPlace3x3`, `FgZone_FixedSite`, `StampSockets` for rings, the metrics (`Measure`: floods from the four spawn rooms, the console, the generator),
-`FgRecipe.stairCount/stairMask`, the stair mask in the floor hash, `FG_GEN_VERSION` 6. The door helpers (`FgDoor_Tiles`, `FgDoor_Lane`,
+`FgRecipe.stairCount/stairMask`, the stair mask in the floor hash, `FG_GEN_VERSION` 6 (7 with the mezzanine, below). The door helpers (`FgDoor_Tiles`, `FgDoor_Lane`,
 `FgSocket_HasRing`) live in `dungeon_types.h` so that `floor_elevator.h` needs nothing from the floorgen headers. `FloorGen_TestOpenSpawn` is a test-only switch
 (the network tests need open ground round the spawn room).
 
@@ -393,6 +393,22 @@ Tests changed: `stairs_headless` (rewritten: boxes, mirror, blocking, shots, a r
 (rewritten for the new layout), `floor_access_headless`, `floorgen_sockets`, `floorgen_zones`, `floorgen_templates`, `floorgen_cover`, `floorgen_levels` (stacks at 100
 and 128), `floorgen_hash` (re-pinned, new envelope), `floorgen_rng` (new vectors), `floor_game`, `floor_run` (new checks of the multi-portal collapse, the
 generator and the elevator), `game_sim`, `solo_cheats`, `enemies`, `health`, `lighting`, `renderer`, `swarm`, `projectiles`, `net_headless`.
+
+## Round R5 follow-up: the mezzanine of the small floors (built 2026-12-19)
+
+**Why.** R5 put a stair bay, a spawn room or the elevator in every zone of a floor of 45 or 64 tiles (3 by 3 zones), so `ChooseStack` (a zone with no socket) never found one there: the recipe asked for a stack 94 times in 600 floors and the small floors got none. The owner's floors vary in size over a range (not tied to the team count), so small floors are common, and he asked for **a smaller mezzanine** for them (2026-12-18).
+
+**What it is.** A stack whose rectangle is **inside a zone** instead of being the zone: 7 by 8 to 9 by 10 tiles, two levels, one hole of 5 by 6 with a margin of 1 tile (`MEZZ_MARGIN_TILES`; a whole-zone stack keeps 3). `Stack.margin` is 0 for a whole-zone stack and `MEZZ_MARGIN_TILES` for a mezzanine; everything that read the margin now asks `FgStack_Margin`. The upper level is a *loft*: the deck at 6 m is the 5.6 m ceiling of the ground under it, a hole is a hole in that ceiling, and the ring round the rectangle is solid from 6 m to 12 m (that is the loft's wall, drawn by the existing border code); outside the rectangle the ceiling stays at 6 m, so from the ground you see a deck's 0.4 m edge and a stair going up through the ceiling.
+
+**Choosing it** (`ChooseMezzanine`, called by `ChooseStack` when no whole-zone stack fits, with its own stream `FG_STREAM_LEVELS` index 2): zones that are normal, not the safe zone, and hold only stair bays, spawn rooms or the elevator (never the console, the generator, a mission site or a special room, whose rooms the atrium fill would not build); sizes tried from 9 by 10 down to 7 by 8 (both ways round); a position where every tile of the rectangle is open ground, no socket is under it and its ring stands on nothing built except a room's wall (never a stair bay); then the hole must have open ground for its 5 by 6 tiles and the three tiles before the first step, and its stair's 18 tiles must be outside the protect mask. The stair stands on one side of the hole (`Connector.side`), drawn after the hole is accepted, so the ground check accepts a hole if either side is clear and then puts the stair on a clear side (the draw count is the same either way). The first version of this check looked at side 0 only: the new `floorgen_levels_headless` check that no mezzanine stair stands on a lane, a portal ring or a socket found 75 floors where it did. The mask is built without the open discs before the doors for this (`BuildProtectMask(c, false)`): a stair may stand in a disc, never on a lane, a portal ring or a socket. With the discs kept, 12 floors in 100 asked for got a mezzanine at 45 tiles; without them **all** do (94 of 94 at 45 and at 64, no invalid floor, no fallback). On floors of 81 and up a whole zone is nearly always free, so they get the old stack.
+
+**Validation** (`FgStack_Error`): a stack with margin 0 must equal its zone as before; a mezzanine must lie inside its zone, be 7 by 8 or more and at most 36 a side, have two levels, and overlap no socket (its ring may rest on a room's wall tile). The floor hash now covers the rectangle and the margin.
+
+**Version.** `FG_GEN_VERSION` is **7**: the hash covers more bytes and the small floors that asked for a stack have one now, so every floor changed. The 56 goldens were re-pinned from the generator's dump, the three stream vectors of `floorgen_rng_headless` from an independent Python port (SplitMix64 and PCG32) that first reproduced the version 6 vectors exactly.
+
+**Checked.** `floorgen_levels_headless` (statistics over 45, 64, 100 and 128: every floor the recipe asks a stack for gets one, 98 in 100 at least; mezzanine rules; a real player climbs one walking and sprinting, walks about for a minute without leaving the rectangle, falls through the drop; ceilings 5.6, 12 and 6 m; the validator rejects a third level, an unknown margin, a rectangle outside its zone, a too small one, a hole outside its margin), `renderer_headless` (treads, underside, cut edge, the loft's walls, nothing of the far ground), `lighting_headless`, `enemies_headless` (a ghoul up and down its stair), `solo_cheats_headless` (NEXT STACKED on 45 tiles).
+
+**Not done / weak.** A mezzanine's deck is small (a ring of one tile round a 5 by 6 hole, 26 tiles at the smallest): it is a landing, not a place to fight; nothing is placed on it; the 9 by 10 one has room for a cover cluster at most. A mezzanine's safe zone does not exist (a safe zone still needs a free zone: floors of 100 and up). The look from the ground (a stair into the ceiling, a slab edge) has not been seen on the phone.
 
 ## Where R6 starts (what is still open)
 

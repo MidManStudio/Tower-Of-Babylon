@@ -405,6 +405,21 @@ int main(void)
         sim.seq = SEQ_NONE;
     }
 
+    printf("\nThe stacked zone on a small floor: a mezzanine (round R5 follow-up)\n");
+    {
+        BootSized(5, 45);
+        int n = 1;
+        for (int tries = 0; tries < 8 && sim.map->stack.levels < 2; ++tries) { n = GameSim_NextStackedFloor(&sim, n); GameSim_JumpToFloor(&sim, n, 45); }
+        Check(sim.map->stack.levels == 2 && sim.map->stack.margin == MEZZ_MARGIN_TILES && Floor_Width(sim.map) == 45, "NEXT STACKED on a floor of 45 tiles finds a floor with a mezzanine (it used to find nothing), and the jump builds it");
+        if (sim.map->stack.levels == 2) {
+            const Connector *c = &sim.map->stack.conn[0];
+            float px, pz;
+            const bool ok = GameSim_CheatToStair(&sim);
+            px = sim.player.position.x; pz = sim.player.position.z;
+            Check(ok && sim.player.position.y == 0.0f && Floor_StairU(c, px, pz) < -0.5f && !Floor_Solid(sim.map, 0, Floor_TileOfWorld(px), Floor_TileOfWorld(pz)), "GO TO DECK STAIR puts the player on open floor before the mezzanine's first step");
+        }
+    }
+
     printf("\nThe stacked zone: its cheats, and a fall from a deck (round R4)\n");
     {
         BootSized(5, 100);                            // round R5: a stacked zone needs a floor of 100 tiles or more

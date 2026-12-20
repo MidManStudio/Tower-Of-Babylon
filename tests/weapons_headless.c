@@ -21,6 +21,7 @@
 #include "config/game_config.h"
 #include "flashlight/flashlight.h"
 #include "dungeon/dungeon_generator.h"
+#include "dungeon/floor_access.h"
 #include "enemies/enemy_manager.h"
 #include "enemies/spider.h"
 #include "projectiles/projectiles.h"
@@ -570,7 +571,9 @@ int main(void)
     printf("Dropping pickups\n");
     GenerateFloorMap(&g_floor, 1, 2026u);
     Pickups_SpawnForFloor(&g_floor, 1, 0u);
-    const Vector3 standAt = { (float)ARRIVE_BELOW_X * TILE_SIZE, 0.0f, (float)ARRIVE_BELOW_Z * TILE_SIZE };
+    float spawnX = 0.0f, spawnZ = 0.0f, spawnYaw = 0.0f;                      // (the floor's own spawn room: a fixed tile is open ground on some floors and a wall on others)
+    Floor_SpawnPoint(&g_floor, 0, &spawnX, &spawnZ, &spawnYaw);
+    const Vector3 standAt = { spawnX, 0.0f, spawnZ };
     const int before = Pickups_Count();
     Check(Pickups_Drop(&g_floor, standAt, 1.0f, 0.0f, PICKUP_AMMO, 20), "a stack can be dropped in front of the player");
     Check(Pickups_Count() == before + 1, "and it becomes a pickup");

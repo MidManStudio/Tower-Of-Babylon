@@ -623,6 +623,58 @@ int main(void)
         DrawFloorMapFlashlight(NULL, viewer, false);
     }
 
+    printf("The mezzanine of a small floor (round R5 follow-up)\n");
+    {
+        int found = 0;
+        for (int n = 2; n < 3000 && !found; ++n) {
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            if (g_floor.stack.levels == 2 && g_floor.stack.margin == MEZZ_MARGIN_TILES) found = n;
+        }
+        Check(found != 0, "(a floor of 45 tiles with a mezzanine was found)");
+        if (found) {
+            Lighting_BuildForFloor(&g_floor, found);
+            Lighting_Update(3.0f);
+            const Stack *s = &g_floor.stack;
+            const Connector *c = &s->conn[0];
+            const float zx0 = ((float)s->x0 - 0.5f) * TILE_SIZE, zx1 = ((float)s->x1 + 0.5f) * TILE_SIZE, zz0 = ((float)s->z0 - 0.5f) * TILE_SIZE, zz1 = ((float)s->z1 + 0.5f) * TILE_SIZE;
+            const float hx0 = ((float)c->x0 - 0.5f) * TILE_SIZE, hx1 = ((float)c->x1 + 0.5f) * TILE_SIZE, hz0 = ((float)c->z0 - 0.5f) * TILE_SIZE, hz1 = ((float)c->z1 + 0.5f) * TILE_SIZE;
+            int x, z;
+            FgStack_EndTile(c, false, 1, &x, &z);
+            const Vector3 foot = { (float)x * TILE_SIZE, 1.8f, (float)z * TILE_SIZE };
+            static const float FX[4] = { 1, -1, 0, 0 }, FZ[4] = { 0, 0, 1, -1 };
+            Draw(foot, FX[c->dir], FZ[c->dir]);
+            int finite = 1, treads = 0, ceilings = 0, edges = 0;
+            for (int i = 0; i < g_nQuads; ++i) {
+                const Quad *q = &g_quads[i];
+                const Vector3 m = Centre(q);
+                for (int k = 0; k < 4; ++k) if (!isfinite(q->p[k].x) || !isfinite(q->p[k].y) || !isfinite(q->p[k].z)) finite = 0;
+                if (Horizontal(q) && m.y > 0.2f && m.y < 5.9f && m.x > hx0 - 0.1f && m.x < hx1 + 0.1f && m.z > hz0 - 0.1f && m.z < hz1 + 0.1f) ++treads;
+                if (Horizontal(q) && fabsf(m.y - (LEVEL_HEIGHT - DECK_THICK)) < 0.01f) ++ceilings;
+                if (!Horizontal(q) && fabsf(m.y - (LEVEL_HEIGHT - DECK_THICK * 0.5f)) < 0.01f && fabsf(q->p[0].y - q->p[2].y) > 0.3f) ++edges;
+            }
+            Check(finite, "from the foot of the mezzanine's stair every corner of every quad is a number");
+            Check(treads >= 20, "its stair's treads are drawn");
+            Check(ceilings > 10, "the underside of the deck is drawn at 5.6 m");
+            Check(edges >= 4, "and the deck's cut edge, 0.4 m of face under the walking surface, round the hole and the open ground beside the rectangle");
+            // On the deck: the top, the roof at 12 m, and the walls of the loft (the ring round the rectangle, from 6 m up to 12 m).
+            const Vector3 up = { foot.x, LEVEL_HEIGHT + 1.8f, foot.z };
+            g_nQuads = 0; DrawFloorMapView(&g_floor, up, (Vector3){ FX[c->dir], 0.0f, FZ[c->dir] }, 0.0f);
+            int tops = 0, roofs = 0, loftWalls = 0, outside = 0;
+            for (int i = 0; i < g_nQuads; ++i) {
+                const Quad *q = &g_quads[i];
+                const Vector3 m = Centre(q);
+                const int inZone = m.x > zx0 && m.x < zx1 && m.z > zz0 && m.z < zz1;
+                if (inZone && Horizontal(q) && fabsf(m.y - LEVEL_HEIGHT) < 0.01f) ++tops;
+                if (Horizontal(q) && fabsf(m.y - 2.0f * LEVEL_HEIGHT) < 0.01f) ++roofs;
+                if (!Horizontal(q) && m.y > LEVEL_HEIGHT + 0.5f && m.y < 2.0f * LEVEL_HEIGHT - 0.5f && fabsf(q->p[0].y - q->p[2].y) > 2.0f) ++loftWalls;
+                if (m.y < LEVEL_HEIGHT - 1.0f && (m.x < zx0 - 3.0f * TILE_SIZE || m.x > zx1 + 3.0f * TILE_SIZE || m.z < zz0 - 3.0f * TILE_SIZE || m.z > zz1 + 3.0f * TILE_SIZE)) ++outside;
+            }
+            Check(tops > 10 && roofs > 10, "from the deck its top and the roof at 12 m are drawn");
+            Check(loftWalls >= 4, "and the loft's walls above 6 m");
+            Check(outside == 0, "and nothing of the ground far outside the rectangle (on a deck the rest of the floor is out of sight)");
+        }
+    }
+
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

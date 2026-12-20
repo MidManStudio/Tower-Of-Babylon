@@ -312,7 +312,7 @@ static bool ArrivalTile(const FloorMap *f, int *x, int *z)
 
 #define FRONT_RADIUS_TILES 4
 
-static void BuildProtectMask(Ctx *c)
+static void BuildProtectMask(Ctx *c, bool discs)       // discs false: without the open discs before the doors (a mezzanine's stair may stand in them, not on a lane)
 {
     const int r2 = FRONT_RADIUS_TILES * FRONT_RADIUS_TILES;        // round R5: the open ground before a door; there are eight doors that matter (the zones are small), the lane before each is kept clear besides
     const FloorMap *f = c->f;
@@ -328,7 +328,7 @@ static void BuildProtectMask(Ctx *c)
     for (int z = 0; z < c->h; ++z)
         for (int x = 0; x < c->w; ++x) {
             bool p = IsReserved(c->f, x, z);
-            for (int k = 0; k < c->apN && !p; ++k) {
+            for (int k = 0; discs && k < c->apN && !p; ++k) {
                 const int dx = x - c->apX[k], dz = z - c->apZ[k];
                 if (dx * dx + dz * dz <= r2) p = true;
             }
@@ -639,9 +639,73 @@ static bool FillOne(Ctx *c, int zi, int want, int lounges, uint64_t seed64, uint
 // ---- the stacked zone (round R4) -----------------------------------------------------------------------------------------
 
 static int ZoneArea(const Zone *q) { return (q->x1 - q->x0 + 1) * (q->z1 - q->z0 + 1); }
+#define ZONE_SIDE_MAX_POS 400     // the candidate positions of a mezzanine in one zone
+
+// The small floors have no zone without a socket: every zone holds a stair bay, a spawn room or the elevator. Their stack is a mezzanine
+// (the owner's choice of 2026-12-18): a rectangle of 7 by 8 up to 9 by 10 tiles inside a zone whose sockets are only such fixed places,
+// on open ground clear of every one of them and their rings, with its one hole (margin 1) where the hole's tiles are open ground and the
+// stair's tiles are unprotected. Two levels. -1 when no zone has room.
+static const int MEZZ_SIZES[6][2] = { { 9, 10 }, { 10, 9 }, { 8, 9 }, { 9, 8 }, { 7, 8 }, { 8, 7 } };
+
+static int ChooseMezzanine(Ctx *c, uint64_t seed64, uint32_t attempt, int keep[2][2])
+{
+    FloorMap *f = c->f;
+    int cand[ZONES_MAX], n = 0;
+    for (int i = 0; i < f->zoneCount; ++i) {
+        if (f->zones[i].kind != ZONE_NORMAL || i == f->safeZone - 1) continue;
+        bool fixedOnly = true;
+        for (int k = 0; k < f->socketCount; ++k) {
+            const int kind = f->sockets[k].kind;
+            if (f->sockets[k].zone == i && kind != SOCKET_STAIRS && kind != SOCKET_SPAWN && kind != SOCKET_ELEVATOR) fixedOnly = false;
+        }
+        if (fixedOnly) cand[n++] = i;
+    }
+    FgPcg32 rng;
+    FgStream(&rng, seed64, FG_STREAM_LEVELS, 2, attempt);
+    for (int i = n - 1; i > 0; --i) { const int j = FgRng_Int(&rng, 0, i), t = cand[i]; cand[i] = cand[j]; cand[j] = t; }
+    static bool mezzProt[MAP_MAX][MAP_MAX], kept[MAP_MAX][MAP_MAX];       // the protect mask without the discs before the doors: the lanes, the portals and the sockets stay
+    memcpy(kept, c->prot, sizeof kept);
+    BuildProtectMask(c, false);
+    memcpy(mezzProt, c->prot, sizeof mezzProt);
+    memcpy(c->prot, kept, sizeof kept);
+    const FgGround ground = { f, (const bool (*)[MAP_MAX])mezzProt };
+    static Stack trial;
+    for (int sz = 0; sz < 6; ++sz) {                                        // the biggest that fits somewhere
+        const int w = MEZZ_SIZES[sz][0], h = MEZZ_SIZES[sz][1];
+        for (int ci = 0; ci < n; ++ci) {
+            const Zone *q = &f->zones[cand[ci]];
+            int px[ZONE_SIDE_MAX_POS], pz[ZONE_SIDE_MAX_POS], np = 0;
+            for (int z = q->z0; z + h - 1 <= q->z1; ++z)
+                for (int x = q->x0; x + w - 1 <= q->x1; ++x) {
+                    bool ok = true;
+                    for (int zz = z; ok && zz < z + h; ++zz) for (int xx = x; xx < x + w; ++xx) if (f->grid[zz][xx].type != TILE_FLOOR) { ok = false; break; }
+                    for (int zz = z - 1; ok && zz <= z + h; ++zz)               // the rectangle and its ring clear of every built place: the ring may stand on a
+                        for (int xx = x - 1; xx <= x + w; ++xx) {            // wall of a room (the loft's wall rests on it), on nothing else that is built
+                            const bool ring = xx < x || xx >= x + w || zz < z || zz >= z + h;
+                            for (int k = 0; ok && k < f->socketCount; ++k) {
+                                const Socket *o = &f->sockets[k];
+                                if (xx < o->x0 || xx > o->x1 || zz < o->z0 || zz > o->z1) continue;
+                                if (!ring || o->kind == SOCKET_STAIRS || f->grid[zz][xx].type != TILE_WALL) ok = false;
+                            }
+                        }
+                    if (ok && np < ZONE_SIDE_MAX_POS) { px[np] = x; pz[np] = z; ++np; }
+                }
+            for (int t = 0; t < np && t < 12; ++t) {                             // a few at random: the hole needs open ground for its stair
+                const int j = FgRng_Int(&rng, t, np - 1), tx = px[j], tz = pz[j];
+                px[j] = px[t]; pz[j] = pz[t]; px[t] = tx; pz[t] = tz;
+                if (FgStack_PlanRect(&trial, cand[ci], tx, tz, tx + w - 1, tz + h - 1, MEZZ_MARGIN_TILES, 2, 1, keep, OPEN_RADIUS_TILES, &rng, &ground) >= 2) {
+                    f->stack = trial;
+                    return cand[ci];
+                }
+            }
+        }
+    }
+    return -1;
+}
 
 // The zone that gets the extra levels, with its connectors planned in f->stack; -1 when this floor has none. Only a normal zone
-// with no socket qualifies (never a start room, the console, a mission site, a special room or the safe zone).
+// with no socket qualifies (never a start room, the console, a mission site, a special room or the safe zone); when there is none
+// a mezzanine is tried (above).
 static int ChooseStack(Ctx *c, uint64_t seed64, uint32_t attempt)
 {
     FloorMap *f = c->f;
@@ -665,7 +729,7 @@ static int ChooseStack(Ctx *c, uint64_t seed64, uint32_t attempt)
         const int got = FgStack_Plan(&trial, &f->zones[cand[i]], cand[i], c->recUse.stackLevels, c->recUse.stackHoles, keep, OPEN_RADIUS_TILES, &rng);
         if (got > bestLevels) { bestLevels = got; best = cand[i]; f->stack = trial; }
     }
-    return best;
+    return best >= 0 ? best : ChooseMezzanine(c, seed64, attempt, keep);
 }
 
 // Level 0 of the stacked zone, then its decks. The ground stairs stand as reserved walls while the layout is built, so that every
@@ -1554,7 +1618,7 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
 
     t = FgClockMicros();
     SyncBits(&c);
-    BuildProtectMask(&c);
+    BuildProtectMask(&c, true);
     StageEnd(f, GEN_STAGE_PROTECT, t);
 
     t = FgClockMicros();

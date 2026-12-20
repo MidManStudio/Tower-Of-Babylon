@@ -42,7 +42,17 @@ static int FindStack(int size, int levels, int conns, int from)
 {
     for (int n = from; n < from + 4000; ++n) {
         GenerateFloorMapSized(&g_f, n, TOWER, size, size);
-        if (g_f.stack.levels == levels && (conns == 0 || g_f.stack.connectorCount == conns)) return n;
+        if (g_f.stack.levels == levels && g_f.stack.margin == 0 && (conns == 0 || g_f.stack.connectorCount == conns)) return n;
+    }
+    return 0;
+}
+
+// The first floor (from `from`) of this size whose stack is a mezzanine.
+static int FindMezz(int size, int from)
+{
+    for (int n = from; n < from + 4000; ++n) {
+        GenerateFloorMapSized(&g_f, n, TOWER, size, size);
+        if (g_f.stack.levels == 2 && g_f.stack.margin == MEZZ_MARGIN_TILES) return n;
     }
     return 0;
 }
@@ -108,22 +118,22 @@ static void RecipeChecks(void)
 static void GeneratorChecks(void)
 {
     printf("The generator\n");
-    // Round R5: a stacked zone needs a zone with no stair bay, spawn room or elevator, which a floor of 45 or 64 tiles (3 by 3 zones) does not have: the
-    // statistics are taken on the floors of 100 and 128 tiles, and the floors of 64 tiles are only validated (none has a stack).
-    int sizes[3] = { 64, 100, 128 }, counts[3] = { 100, 400, 200 };
+    // Round R5: a whole-zone stack needs a zone with no stair bay, spawn room or elevator, which a floor of 45 or 64 tiles (3 by 3 zones) does not have;
+    // those floors get a mezzanine instead (the R5 follow-up), so every size is counted.
+    int sizes[4] = { 45, 64, 100, 128 }, counts[4] = { 300, 200, 400, 200 };
+    int mezz = 0, mezzBad = 0, mezzOn[4] = { 0 };
     int total = 0, stacked = 0, lv[LEVELS_MAX + 1] = { 0 }, invalid = 0, askedNot = 0, asked = 0, onOne = 0, onBoss = 0, hashBad = 0;
     int pillarBad = 0, stairBad = 0, holeBad = 0, coverBad = 0, withSocket = 0, noFirst = 0, strayStair = 0, atrium = 0;
-    for (int s = 0; s < 3; ++s)
+    for (int s = 0; s < 4; ++s)
         for (int n = 1; n <= counts[s]; ++n) {
             GenerateFloorMapSized(&g_f, n, TOWER, sizes[s], sizes[s]);
-            const bool big = sizes[s] >= 100;
-            if (big) ++total;
+            ++total;
             char why[160] = "";
             if (!ValidateFloorMap(&g_f, why, sizeof why)) { ++invalid; printf("      invalid: floor %d size %d: %s\n", n, sizes[s], why); }
             FgRecipe rec;
             GenerateRecipeFor(n, TOWER, &rec);
             const Stack *st = &g_f.stack;
-            if (rec.stackLevels && big) { ++asked; if (!st->levels) ++askedNot; }
+            if (rec.stackLevels) { ++asked; if (!st->levels) ++askedNot; }
             if (st->levels && (!rec.stackLevels || st->levels > rec.stackLevels)) ++noFirst;     // built when the recipe did not ask, or more than it asked
             if (!st->levels) {
                 for (int z = 0; z < g_f.h; ++z) for (int x = 0; x < g_f.w; ++x) if (g_f.grid[z][x].flags & CELL_STAIR) ++strayStair;
@@ -132,6 +142,44 @@ static void GeneratorChecks(void)
             ++stacked; ++lv[st->levels];
             if (n == 1) ++onOne;
             if (g_f.floorKind == FLOOR_KIND_BOSS) ++onBoss;
+            const int m = st->margin ? st->margin : HOLE_MARGIN_TILES;
+            if (st->margin) {                                         // a mezzanine: two levels, 7 by 8 to 9 by 10, inside its zone, on nothing that is built
+                ++mezz; ++mezzOn[s];
+                const int w = st->x1 - st->x0 + 1, h = st->z1 - st->z0 + 1, lo = w < h ? w : h, hi = w < h ? h : w;
+                const Zone *q = &g_f.zones[st->zone];
+                if (st->margin != MEZZ_MARGIN_TILES || st->levels != 2 || lo < 7 || hi < 8 || lo > 9 || hi > 10 || st->x0 < q->x0 || st->x1 > q->x1 || st->z0 < q->z0 || st->z1 > q->z1) ++mezzBad;
+                for (int k = 0; k < g_f.socketCount; ++k) {
+                    const Socket *o = &g_f.sockets[k];
+                    if (o->zone == st->zone && o->kind != SOCKET_STAIRS && o->kind != SOCKET_SPAWN && o->kind != SOCKET_ELEVATOR) ++mezzBad;     // only fixed places share its zone
+                    if (st->x0 <= o->x1 && o->x0 <= st->x1 && st->z0 <= o->z1 && o->z0 <= st->z1) ++mezzBad;                                      // and none under the rectangle
+                }
+                for (int z = st->z0; z <= st->z1; ++z) for (int x = st->x0; x <= st->x1; ++x) if (g_f.grid[z][x].flags & CELL_PORTAL) ++mezzBad;
+                // its stair stands on no lane, no portal ring and no socket; its hole is open ground; the tiles before its first step are open ground
+                for (int i = 0; i < st->connectorCount; ++i) {
+                    const Connector *cn = &st->conn[i];
+                    if (cn->from != 0) continue;
+                    int sx0, sz0, sx1, sz1;
+                    FgStack_StairTiles(cn, &sx0, &sz0, &sx1, &sz1);
+                    for (int zz = sz0; zz <= sz1; ++zz)
+                        for (int xx = sx0; xx <= sx1; ++xx) {
+                            for (int k = 0; k < g_f.socketCount; ++k) {
+                                const Socket *o = &g_f.sockets[k];
+                                if (xx >= o->x0 && xx <= o->x1 && zz >= o->z0 && zz <= o->z1) ++mezzBad;
+                                if (FgSocket_HasRing(o->kind)) {
+                                    int lx0, lz0, lx1, lz1;
+                                    FgDoor_Lane(o, &lx0, &lz0, &lx1, &lz1);
+                                    if (xx >= lx0 && xx <= lx1 && zz >= lz0 && zz <= lz1) ++mezzBad;
+                                }
+                            }
+                            for (int k = 0; k < g_f.portalCount; ++k) {
+                                const Portal *pt = &g_f.portals[k];
+                                if (xx >= pt->x0 - 2 && xx <= pt->x1 + 2 && zz >= pt->z0 - 2 && zz <= pt->z1 + 2) ++mezzBad;
+                            }
+                        }
+                    for (int zz = cn->z0; zz <= cn->z1; ++zz) for (int xx = cn->x0; xx <= cn->x1; ++xx) if (g_f.grid[zz][xx].type == TILE_WALL) ++mezzBad;
+                    for (int e = 0; e < STAIR_WIDE_TILES; ++e) { int fx, fz; FgStack_EndTile(cn, false, e, &fx, &fz); if (g_f.grid[fz][fx].type == TILE_WALL) ++mezzBad; }
+                }
+            } else
             for (int k = 0; k < g_f.socketCount; ++k) if (g_f.sockets[k].kind != 0 && g_f.sockets[k].zone == st->zone) ++withSocket;
             if (g_f.zones[st->zone].fill == ZONE_FILL_ATRIUM) ++atrium;
             // every pillar of the decks stands on a pillar of the ground, and the other way round
@@ -141,7 +189,7 @@ static void GeneratorChecks(void)
                     for (int k = 1; k < st->levels; ++k) {
                         const int cell = FgStack_CellAt(st, k, x, z);
                         if ((cell == DECK_PILLAR) != (ground && FgStack_Pillar(st, x, z))) ++pillarBad;
-                        if (cell >= DECK_LOW && (x < st->x0 + 3 || x > st->x1 - 3 || z < st->z0 + 3 || z > st->z1 - 3)) ++coverBad;
+                        if (cell >= DECK_LOW && (x < st->x0 + 3 || x > st->x1 - 3 || z < st->z0 + 3 || z > st->z1 - 3)) ++coverBad;       // (cover keeps the lane from the border on a mezzanine too)
                     }
                 }
             // the stair tiles: exactly the ground stairs', marked, open
@@ -154,7 +202,7 @@ static void GeneratorChecks(void)
             for (int i = 0; i < st->connectorCount; ++i) {
                 const Connector *c = &st->conn[i];
                 joined |= 1 << c->from;
-                if (c->x0 < st->x0 + 3 || c->x1 > st->x1 - 3 || c->z0 < st->z0 + 3 || c->z1 > st->z1 - 3) ++holeBad;
+                if (c->x0 < st->x0 + m || c->x1 > st->x1 - m || c->z0 < st->z0 + m || c->z1 > st->z1 - m) ++holeBad;
                 for (int j = i + 1; j < st->connectorCount; ++j) {
                     const Connector *d = &st->conn[j];
                     if (c->x0 <= d->x1 + 3 && d->x0 <= c->x1 + 3 && c->z0 <= d->z1 + 3 && d->z0 <= c->z1 + 3) ++holeBad;
@@ -177,20 +225,95 @@ static void GeneratorChecks(void)
             }
         }
     printf("    %d floors, %d with a stacked zone (2 levels: %d, 3: %d, 4: %d)\n", total, stacked, lv[2], lv[3], lv[4]);
-    Check(invalid == 0, "every floor, stacked or not, of 64, 100 and 128 tiles passes ValidateFloorMap");
+    Check(invalid == 0, "every floor, stacked or not, of 45, 64, 100 and 128 tiles passes ValidateFloorMap");
     Check(stacked * 100 >= total * 9 && stacked * 100 <= total * 22, "between 9 and 22 floors in 100 have one (the recipe says one in six, from floor 2)");
+    printf("    %d mezzanines (45: %d, 64: %d, 100: %d, 128: %d)\n", mezz, mezzOn[0], mezzOn[1], mezzOn[2], mezzOn[3]);
+    Check(mezz > 0 && mezzBad == 0, "a mezzanine is two levels of 7 by 8 to 9 by 10 tiles inside its zone, in a zone that holds only fixed places, and over none of them");
+    Check(mezzOn[0] > 0 && mezzOn[1] > 0 && mezzOn[2] + mezzOn[3] * 4 < mezzOn[0] + mezzOn[1], "the small floors (45, 64) are where the mezzanines are: on 100 and 128 a zone is nearly always free");
     Check(lv[2] > lv[3] && lv[3] >= 1, "two levels are the common case and three levels do happen");
-    printf("    the recipe asked for a stack %d times and %d got none (no zone free of rooms and big enough)\n", asked, askedNot);
-    Check(asked > 0 && askedNot * 100 <= asked * 15, "a floor the recipe asks a stack for gets one (at least 85 in 100: on a small floor every roomy zone may hold a room or be too small)");
+    printf("    the recipe asked for a stack %d times and %d got none\n", asked, askedNot);
+    Check(asked > 0 && askedNot * 100 <= asked * 2, "a floor the recipe asks a stack for gets one, of any size (a mezzanine where no zone is free): at least 98 in 100");
     Check(noFirst == 0 && strayStair == 0, "and a floor it did not ask for has none, no more levels than asked, and no stair tile");
     Check(onOne == 0 && onBoss == 0, "never on floor 1 and never on a boss floor");
-    Check(withSocket == 0, "never in a zone that holds a start room, a spawn room, a stair bay, the elevator, the generator, the console, a mission site, a special room or the safe zone");
+    Check(withSocket == 0, "a whole-zone stack is never in a zone that holds a start room, a spawn room, a stair bay, the elevator, the generator, the console, a mission site, a special room or the safe zone");
     Check(atrium == stacked, "the stacked zone is the atrium fill, and it is the only one");
     Check(pillarBad == 0, "every deck pillar stands on a pillar of the ground, and every lattice pillar of the ground has one on every deck");
     Check(coverBad == 0, "cover on a deck keeps 3 tiles from the zone's border");
     Check(stairBad == 0, "the ground stairs' tiles are marked CELL_STAIR, exactly those");
-    Check(holeBad == 0, "every hole is 3 tiles inside the zone and 3 from the next hole, and every pair of levels has a connector");
+    Check(holeBad == 0, "every hole is inside the stack by its margin (3 tiles, 1 on a mezzanine) and 3 from the next hole, and every pair of levels has a connector");
     Check(hashBad == 0, "the same floor made twice has the same hash, and a changed deck tile changes it");
+}
+
+// ---- the mezzanine of the small floors ---------------------------------------------------------------------------------------------
+static void MezzChecks(void)
+{
+    printf("\nThe mezzanine of the small floors (a real player on it)\n");
+    static const int sizes[2] = { 45, 64 };
+    for (int si = 0; si < 2; ++si) {
+        const int size = sizes[si];
+        const int n = FindMezz(size, 2);
+        char what[200];
+        snprintf(what, sizeof what, "(a floor of %d tiles with a mezzanine was found)", size);
+        Check(n != 0, what);
+        if (!n) continue;
+        GenerateFloorMapSized(&g_f, n, TOWER, size, size);
+        const FloorMap *f = &g_f;
+        const Stack *s = &f->stack;
+        const Connector *c = &s->conn[0];
+        const Vector3 foot = FootOf(c, 1);
+        float minY, maxY;
+        for (int sprint = 0; sprint < 2; ++sprint) {
+            PlayerController p = Place(foot, YAW[c->dir]);
+            minY = 0.0f; maxY = 0.0f;
+            Walk(&p, f, FWD, sprint, 12.0f, &minY, &maxY);
+            snprintf(what, sizeof what, "%d tiles: %s up the mezzanine's stair reaches level 1 (feet at %.2f) and stands on it inside the rectangle", size, sprint ? "sprinting" : "walking", p.position.y);
+            Check(fabsf(p.position.y - LEVEL_HEIGHT) < 0.02f && p.isGrounded && InZoneXZ(f, p.position) && Floor_LevelAt(f, p.position.x, p.position.z, p.position.y) == 1 && minY >= -0.001f, what);
+        }
+        {   // walking about on it for a minute never leaves the rectangle: the border is solid on level 1 even where the ground round it is open
+            PlayerController p = Place(foot, YAW[c->dir]);
+            Walk(&p, f, FWD, 0, 12.0f, NULL, NULL);
+            float low = 99.0f;
+            for (int k = 0; k < 10; ++k) { p.yaw += 0.8f; low = fminf(low, p.position.y); Walk(&p, f, FWD, 1, 6.0f, &low, NULL); }
+            const float lo = ((float)s->x0 - 0.5f) * TILE_SIZE, hi = ((float)s->x1 + 0.5f) * TILE_SIZE, lz = ((float)s->z0 - 0.5f) * TILE_SIZE, hz = ((float)s->z1 + 0.5f) * TILE_SIZE;
+            snprintf(what, sizeof what, "%d tiles: a minute of walking about on it never leaves the rectangle, and the player stays up (lowest feet %.2f)", size, low);
+            Check(InZoneXZ(f, p.position) && p.position.x > lo && p.position.x < hi && p.position.z > lz && p.position.z < hz && low > LEVEL_HEIGHT - 0.3f, what);
+        }
+        {   // through the drop to the ground, and the ceilings
+            const bool alongX = c->dir == DIR_EAST || c->dir == DIR_WEST;
+            const int off = c->side ? 0 : STAIR_WIDE_TILES;
+            const int dx = alongX ? c->x0 + 2 : c->x0 + off, dz = alongX ? c->z0 + off : c->z0 + 2;
+            PlayerController p = Place((Vector3){ TileW(dx), LEVEL_HEIGHT, TileW(dz) }, 0.0f);
+            p.isGrounded = false;
+            Walk(&p, f, (Vector2){ 0, 0 }, 0, 3.0f, NULL, NULL);
+            snprintf(what, sizeof what, "%d tiles: over the drop the player falls to the ground and stops on it", size);
+            Check(Floor_Deck(f, 1, dx, dz) == DECK_HOLE && p.isGrounded && fabsf(p.position.y) < 0.01f, what);
+            int ox = -1, oz = -1;                                      // an open deck tile
+            for (int z = s->z0; z <= s->z1 && ox < 0; ++z) for (int x = s->x0; x <= s->x1; ++x) if (FgStack_CellAt(s, 1, x, z) == DECK_OPEN) { ox = x; oz = z; break; }
+            const float under = ox >= 0 ? Floor_CeilY(f, TileW(ox), TileW(oz), 0.0f) : 0.0f;
+            const float aboveHole = Floor_CeilY(f, TileW(dx), TileW(dz), 0.0f);
+            const float outside = Floor_CeilY(f, TileW(s->x0 - 1), TileW(s->z0 + 2), 0.0f);
+            snprintf(what, sizeof what, "%d tiles: the ceiling is 5.6 m under the deck, 12 m over the drop, 6 m outside the rectangle (%.2f, %.2f, %.2f)", size, under, aboveHole, outside);
+            Check(ox >= 0 && fabsf(under - (LEVEL_HEIGHT - DECK_THICK)) < 0.01f && fabsf(aboveHole - 2.0f * LEVEL_HEIGHT) < 0.01f && fabsf(outside - WALL_HEIGHT) < 0.01f, what);
+        }
+        {   // a ground player walks straight under the deck's edge: the ring round the rectangle is open ground below
+            int openRing = 0, ring = 0;
+            for (int x = s->x0 - 1; x <= s->x1 + 1; ++x) for (int z = s->z0 - 1; z <= s->z1 + 1; ++z)
+                if (!Floor_InStack(f, x, z)) { ++ring; if (!Floor_Solid(f, 0, x, z)) ++openRing; }
+            snprintf(what, sizeof what, "%d tiles: the ring round the rectangle is partly open ground (%d of %d tiles): the loft hangs in an open room", size, openRing, ring);
+            Check(openRing > 0, what);
+        }
+    }
+    {   // the validator: what a mezzanine may not be
+        const int n = FindMezz(45, 2);
+        GenerateFloorMapSized(&g_f, n, TOWER, 45, 45);
+        char why[160];
+        Check(ValidateFloorMap(&g_f, why, sizeof why), "(the mezzanine floor under test is valid)");
+        g_t = g_f; g_t.stack.levels = 3; Check(!ValidateFloorMap(&g_t, why, sizeof why) && strstr(why, "more than two levels"), "a mezzanine with three levels is rejected, for that reason");
+        g_t = g_f; g_t.stack.margin = 2; Check(!ValidateFloorMap(&g_t, why, sizeof why) && strstr(why, "unknown margin"), "an unknown margin is rejected, for that reason");
+        g_t = g_f; g_t.stack.x0 = (uint8_t)(g_f.zones[g_f.stack.zone].x0 - 1); Check(!ValidateFloorMap(&g_t, why, sizeof why) && strstr(why, "reaches out of its zone"), "a mezzanine reaching out of its zone is rejected, for that reason");
+        g_t = g_f; g_t.stack.x1 = (uint8_t)(g_t.stack.x0 + 3); Check(!ValidateFloorMap(&g_t, why, sizeof why) && strstr(why, "too small"), "one too small is rejected, for that reason");
+        g_t = g_f; g_t.stack.conn[0].x0 = (uint8_t)(g_t.stack.x0); Check(!ValidateFloorMap(&g_t, why, sizeof why), "a hole outside its margin is rejected");
+    }
 }
 
 // ---- the validation ---------------------------------------------------------------------------------------------------------------
@@ -439,23 +562,28 @@ static void PlayerChecks(void)
 static void WorldChecks(void)
 {
     printf("\nRays, sight lines and creatures\n");
-    const int n = FindStack(100, 2, 1, 2);
+    // a floor with two levels and one connector that also has an open deck tile away from the hole, in a row whose west border is wall (not a portal)
+    int n = 0, ox = 0, oz = 0, found = 0;
+    for (int from = 2; from < 3000 && !found; from = n + 1) {
+        n = FindStack(100, 2, 1, from);
+        if (!n) break;
+        GenerateFloorMapSized(&g_f, n, TOWER, 100, 100);
+        const FloorMap *f = &g_f;
+        const Stack *s = &f->stack;
+        for (int z = s->z0 + 3; z <= s->z1 - 3 && !found; ++z) {
+            int clearWest = Floor_Solid(f, 0, s->x0 - 1, z);                       // from the zone's west wall to here, nothing on the deck in the way of the ray
+            for (int x = s->x0; x <= s->x1 && clearWest; ++x) if (FgStack_CellAt(s, 1, x, z) != DECK_OPEN) { clearWest = x <= s->x0 + 2; }
+            for (int x = s->x0 + 3; x <= s->x1 - 3 && !found; ++x) {
+                for (int xx = s->x0; xx <= x; ++xx) if (FgStack_CellAt(s, 1, xx, z) != DECK_OPEN) { clearWest = 0; break; }
+                if (clearWest && Floor_Solid(f, 0, s->x0 - 1, z) && FgStack_CellAt(s, 1, x, z) == DECK_OPEN && FgStack_CellAt(s, 1, x + 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x - 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x, z + 1) == DECK_OPEN && FgStack_CellAt(s, 1, x, z - 1) == DECK_OPEN) { ox = x; oz = z; found = 1; }
+            }
+        }
+    }
     if (!n) { Check(0, "(a floor was found)"); return; }
     GenerateFloorMapSized(&g_f, n, TOWER, 100, 100);
     const FloorMap *f = &g_f;
     const Stack *s = &f->stack;
     const Connector *c = &s->conn[0];
-
-    // an open deck tile away from the hole, in a row whose west border is wall (not a portal), and the hole's middle
-    int ox = 0, oz = 0, found = 0;
-    for (int z = s->z0 + 3; z <= s->z1 - 3 && !found; ++z) {
-        int clearWest = Floor_Solid(f, 0, s->x0 - 1, z);                       // from the zone's west wall to here, nothing on the deck in the way of the ray
-        for (int x = s->x0; x <= s->x1 && clearWest; ++x) if (FgStack_CellAt(s, 1, x, z) != DECK_OPEN) { clearWest = x <= s->x0 + 2; }
-        for (int x = s->x0 + 3; x <= s->x1 - 3 && !found; ++x) {
-            for (int xx = s->x0; xx <= x; ++xx) if (FgStack_CellAt(s, 1, xx, z) != DECK_OPEN) { clearWest = 0; break; }
-            if (clearWest && Floor_Solid(f, 0, s->x0 - 1, z) && FgStack_CellAt(s, 1, x, z) == DECK_OPEN && FgStack_CellAt(s, 1, x + 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x - 1, z) == DECK_OPEN && FgStack_CellAt(s, 1, x, z + 1) == DECK_OPEN && FgStack_CellAt(s, 1, x, z - 1) == DECK_OPEN) { ox = x; oz = z; found = 1; }
-        }
-    }
     Check(found, "(an open deck tile was found)");
     const int dropX = c->dir == DIR_EAST || c->dir == DIR_WEST ? c->x0 + 2 : c->x0 + (c->side ? 0 : STAIR_WIDE_TILES);
     const int dropZ = c->dir == DIR_EAST || c->dir == DIR_WEST ? c->z0 + (c->side ? 0 : STAIR_WIDE_TILES) : c->z0 + 2;
@@ -522,6 +650,7 @@ int main(void)
     ValidationChecks();
     PlayerChecks();
     WorldChecks();
+    MezzChecks();
     printf("\n%s (%d failures)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures);
     return g_failures ? 1 : 0;
 }

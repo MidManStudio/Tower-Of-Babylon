@@ -83,6 +83,7 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
     h = FgHashByte(h, s->levels);
     if (s->levels >= 2) {
         h = FgHashByte(h, s->zone); h = FgHashByte(h, s->connectorCount);
+        h = FgHashByte(h, s->x0); h = FgHashByte(h, s->z0); h = FgHashByte(h, s->x1); h = FgHashByte(h, s->z1); h = FgHashByte(h, s->margin);   // a mezzanine is a rectangle inside its zone
         for (int i = 0; i < s->connectorCount; ++i) {
             const Connector *q = &s->conn[i];
             h = FgHashByte(h, q->x0); h = FgHashByte(h, q->z0); h = FgHashByte(h, q->x1); h = FgHashByte(h, q->z1);

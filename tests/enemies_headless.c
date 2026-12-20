@@ -441,6 +441,48 @@ int main(void)
         #undef REACHES
     }
 
+    printf("the mezzanine of a small floor (round R5 follow-up): a ghoul climbs and descends its stair\n");
+    {
+        int found = 0;
+        for (int n = 2; n < 3000 && !found; ++n) {
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            if (g_floor.stack.levels == 2 && g_floor.stack.margin == MEZZ_MARGIN_TILES) found = n;
+        }
+        Check(found != 0, "(a floor of 45 tiles with a mezzanine was found)");
+        if (found) {
+            const Connector *c = &g_floor.stack.conn[0];
+            float fx, fz, hx, hz;
+            Floor_StairPoint(c, -4.0f, &fx, &fz);                           // on the floor, 4 m before the first step
+            Floor_StairPoint(c, FLOOR_STAIR_LEN + 1.5f, &hx, &hz);          // on the deck, 1.5 m past the last step
+            Check(!EnemyWalk_BlockedAt(&g_floor, fx, fz, 0.5f, 0.0f, 1.8f) && !EnemyWalk_BlockedAt(&g_floor, hx, hz, 0.5f, LEVEL_HEIGHT, 1.8f), "(both ends are open ground on their own level)");
+            const float dt = 1.0f / 30.0f;
+            InitEnemiesSystem();
+            int slot = Enemies_SpawnAt((Vector3){ fx, 0.0f, fz }, 1, true);
+            Vector3 player = { hx, LEVEL_HEIGHT, hz };
+            Enemies_SetPlayerNoise(80.0f);
+            float topY = 0.0f; int ledge = 0;
+            for (int i = 0; i < 30 * 40; ++i) {
+                UpdateEnemiesSystem(dt, player, &g_floor);
+                const Enemy *e = Enemies_At(slot);
+                if (e->position.y > topY) topY = e->position.y;
+                if (e->position.y - Floor_DeckGround(&g_floor, e->position.x, e->position.z, e->position.y) > ENEMY_LEDGE + 0.01f) ++ledge;
+            }
+            const Enemy *e = Enemies_At(slot);
+            Check(topY > LEVEL_HEIGHT - 0.05f && fabsf(e->position.y - LEVEL_HEIGHT) < 0.05f && ledge == 0, "a ghoul on the floor goes up the mezzanine's stair to a player on the deck and stands on the deck, never over a drop it would not step off");
+            InitEnemiesSystem();
+            slot = Enemies_SpawnAt((Vector3){ hx, LEVEL_HEIGHT, hz }, 1, true);
+            player = (Vector3){ fx, 0.0f, fz };
+            ledge = 0;
+            for (int i = 0; i < 30 * 40; ++i) {
+                UpdateEnemiesSystem(dt, player, &g_floor);
+                const Enemy *g = Enemies_At(slot);
+                if (g->position.y - Floor_DeckGround(&g_floor, g->position.x, g->position.z, g->position.y) > ENEMY_LEDGE + 0.01f) ++ledge;
+            }
+            e = Enemies_At(slot);
+            Check(fabsf(e->position.y) < 0.05f && hypotf(e->position.x - player.x, e->position.z - player.z) < 3.0f && ledge == 0, "a ghoul on the deck comes down the stair to a player on the floor, not off the edge");
+        }
+    }
+
     printf("the stacked zone (round R4): a ghoul climbs and descends the connector stairs\n");
     {
         int found = 0;

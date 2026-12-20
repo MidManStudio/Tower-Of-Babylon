@@ -225,7 +225,7 @@ and the floor-1-only start rooms.
   are retired), no elevator, no generator.
 - **Quality targets**: the gindema program is unchanged, so `pathLength` is now the longest walk over the four spawn rooms of spawn room, console, then the
   farthest flight or generator then elevator. Measured: every floor passes on the first attempt, the route target no longer filters.
-- `FG_GEN_VERSION` is 6: every floor changed; the 56 goldens and the RNG vectors are re-pinned (the vectors from an independent Python port that first
+- `FG_GEN_VERSION` is 6 (7 since the mezzanine, `floorgen.md`): every floor changed; the 56 goldens and the RNG vectors are re-pinned (the vectors from an independent Python port that first
   reproduced the old ones).
 
 ### The stairs as instance code (a first step of the merge)
@@ -245,7 +245,7 @@ exact height is still the lower storey's, the connector is the next's).
 
 - The corner stair areas have no corridors of their own yet (the doorway and the landings are all there is); sizes of the bays and rooms are my
   reading of the picture, not confirmed.
-- No stacked zone and no safe zone on floors of 45 and 64 tiles.
+- No whole-zone stacked zone and no safe zone on floors of 45 and 64 tiles; the small floors get a mezzanine instead (the R5 follow-up, `floorgen.md`: a 7 by 8 to 9 by 10 loft inside a zone that holds a bay, a spawn room or the elevator).
 - Online: floors, stairs, enemies' walking rules and the drawing are shared (the same `FloorMap`), but the server does not run the clock, the portals, the
   generator or the elevator yet: that is the parity step 3 (`docs/parity.md`).
 - The elevator's button and the generator's hold are the single player's (`GameSim`); nothing is replicated.

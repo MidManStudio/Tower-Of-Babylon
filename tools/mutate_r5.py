@@ -22,6 +22,7 @@ GEN   = ["floorgen_skeleton", "floorgen_sockets", "stairs", "floor_access", "flo
 STAIR = ["stairs", "floor_access", "floorgen_skeleton"]
 RUN   = ["floor_run", "floor_game", "game_sim"]
 ACCESS = ["floor_access", "floor_game", "game_sim", "stairs"]
+MEZZ = ["floorgen_levels", "floorgen_hash"]
 
 # (area, file, old, new, tests). `old` must occur exactly once in the file.
 M = [
@@ -105,6 +106,22 @@ M = [
  ("arrival", "src/floor/floor_run.c", "{ if (r->elev == ELEV_LOCKED) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS; }", "{ (void)r; }", RUN),
  ("arrival", "src/floor/floor_game.c", "if (viaElevator) FloorRun_ArriveByElevator(&g_run);", "if (0) FloorRun_ArriveByElevator(&g_run);", RUN),
  ("equiv-arrival", "src/sim/game_sim.c", "Floor_ElevatorDoorSet(map, true);        // the car's door is open on arrival", "", ["game_sim"]),
+ # ---- the follow-up: the mezzanine of the small floors
+ ("mezz", "src/floorgen/fg_levels.h", "return s->margin ? s->margin : HOLE_MARGIN_TILES;", "return HOLE_MARGIN_TILES;", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "kind != SOCKET_STAIRS && kind != SOCKET_SPAWN && kind != SOCKET_ELEVATOR) fixedOnly = false;", "kind == 99) fixedOnly = false;", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "{ { 9, 10 }, { 10, 9 }, { 8, 9 }, { 9, 8 }, { 7, 8 }, { 8, 7 } }", "{ { 12, 13 }, { 13, 12 }, { 8, 9 }, { 9, 8 }, { 7, 8 }, { 8, 7 } }", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "if (!ring || o->kind == SOCKET_STAIRS || f->grid[zz][xx].type != TILE_WALL) ok = false;", "if (0) ok = false;", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "if (!ring || o->kind == SOCKET_STAIRS || f->grid[zz][xx].type != TILE_WALL) ok = false;", "if (!ring || f->grid[zz][xx].type != TILE_WALL) ok = false;", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "return best >= 0 ? best : ChooseMezzanine(c, seed64, attempt, keep);", "return best;", MEZZ),
+ ("mezz", "src/dungeon/dungeon_generator.c", "    BuildProtectMask(c, false);\n", "    BuildProtectMask(c, true);\n", MEZZ),
+ ("mezz", "src/floorgen/fg_levels.h", "for (int x = x0; x <= x1; ++x) if (g->prot[z][x]) return false;", "for (int x = x0; x <= x1; ++x) if (0) return false;", MEZZ),
+ ("equiv-mezz", "src/floorgen/fg_levels.h", "for (int x = c->x0; x <= c->x1; ++x) if (f->grid[z][x].type != TILE_FLOOR) return false;", "for (int x = c->x0; x <= c->x1; ++x) if (0) return false;", MEZZ),
+ ("equiv-mezz", "src/floorgen/fg_levels.h", "if (x < 0 || z < 0 || x >= f->w || z >= f->h || f->grid[z][x].type != TILE_FLOOR) return false;", "if (0) return false;", MEZZ),
+ ("mezz", "src/floorgen/fg_levels.h", "if (s->levels != 2) return \"a mezzanine has more than two levels\";", "", MEZZ),
+ ("mezz", "src/floorgen/fg_levels.h", "if (s->margin != 0 && s->margin != MEZZ_MARGIN_TILES) return \"a stack has an unknown margin\";", "", MEZZ),
+ ("mezz", "src/floorgen/fg_levels.h", "if (s->x0 < q->x0 || s->z0 < q->z0 || s->x1 > q->x1 || s->z1 > q->z1) return \"a mezzanine reaches out of its zone\";", "", MEZZ),
+ ("mezz", "src/floorgen/fg_hash.h", "h = FgHashByte(h, s->x1); h = FgHashByte(h, s->z1); h = FgHashByte(h, s->margin);", "h = FgHashByte(h, s->x1); h = FgHashByte(h, s->z1);", MEZZ),
+ ("equiv-mezz", "src/dungeon/dungeon_generator.c", "for (int t = 0; t < np && t < 12; ++t) {", "for (int t = 0; t < np && t < 1; ++t) {", MEZZ),
 ]
 
 

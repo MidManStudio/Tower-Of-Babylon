@@ -215,6 +215,7 @@ typedef struct { uint8_t kind, socket, x, z; } Marker;                     // so
 #define STAIR_STEPS       24
 #define HOLE_WIDE_TILES   5      // the stair and a 2 tile open drop beside it
 #define HOLE_MARGIN_TILES 3      // a hole is at least this far from the zone's border
+#define MEZZ_MARGIN_TILES 1      // the same for a mezzanine, the small stack of the floors whose zones all hold a fixed place (Stack.margin)
 
 enum { DECK_OPEN = 0, DECK_HOLE = 1, DECK_PILLAR = 2, DECK_LOW = 3, DECK_MID = 4 };
 
@@ -224,8 +225,9 @@ typedef struct { uint8_t x0, z0, x1, z1, dir, side, from; } Connector;
 
 typedef struct {
     uint8_t   levels;                 // 0: this floor has no stacked zone (a floor built by hand); else 2..LEVELS_MAX
-    uint8_t   zone, x0, z0, x1, z1;   // which zone, and its interior
+    uint8_t   zone, x0, z0, x1, z1;   // which zone, and the stack's interior (the zone's whole interior, or for a mezzanine a rectangle inside it)
     uint8_t   connectorCount;
+    uint8_t   margin;                 // 0: a whole zone, holes HOLE_MARGIN_TILES from its border; MEZZ_MARGIN_TILES: a mezzanine, a rectangle inside a zone that holds a fixed place
     Connector conn[CONNECTORS_MAX];
     uint8_t   deck[LEVELS_MAX - 1][STACK_SIDE_MAX * STACK_SIDE_MAX];   // level k is deck[k - 1][(z - z0) * STACK_SIDE_MAX + (x - x0)], DECK_*
 } Stack;
