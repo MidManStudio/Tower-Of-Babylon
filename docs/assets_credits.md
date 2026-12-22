@@ -12,3 +12,5 @@ Everything in `assets/` that the studio did not make itself is listed here, with
 **To do:** add the page address of each download and copy its licence wording here. If a licence asks for credit, it goes in the game's credits screen too.
 
 **Not unpacked yet:** `SBS - Horror Texture Pack 128x128` (a `.rar`, uploaded 2026-12-18; texturing waits). Its licence is to be read when it is opened.
+
+**Props (round R6):** the first prop set (`assets/props/props.json`, baked to `src/dungeon/prop_data.h`) is made of generated primitives only: no outside model, nothing to credit. A `.glb` part of a prop needs its line in the table above first.

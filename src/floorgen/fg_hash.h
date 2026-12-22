@@ -69,6 +69,7 @@ static inline uint32_t FgFloorHash(const FloorMap *f)
     }
     // Round R5: which corner bays hold a flight.
     h = FgHashByte(h, f->stairMask);
+    h = FgHashByte(h, f->theme);                          // round R6: the theme; the props are cosmetic and are not hashed
     // Round R3: what kind of floor it is, its safe zone, the markers, and the data (recipe and room templates) it was built from.
     h = FgHashByte(h, (uint32_t)f->floorKind);
     h = FgHashByte(h, (uint32_t)f->safeZone);

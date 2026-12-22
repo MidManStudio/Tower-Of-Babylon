@@ -10,6 +10,8 @@
 #include "rlgl.h"
 #include "dungeon_raycast.h"
 #include "floor_access.h"
+#include "theme.h"
+#include "prop_data.h"
 #include "../lighting/lighting.h"
 
 #define DRAW_RADIUS_TILES 18
@@ -28,16 +30,20 @@
 
 // Surface colours before light. Light multiplies them by a warm tint, so these are what a surface looks
 // like in full light. Tune the look of the whole tower here.
-static const Color COL_WALL_SHELL     = { 176, 160, 112, 255 };
-static const Color COL_WALL_PARTITION = { 170, 150, 108, 255 };
-static const Color COL_WALL_PILLAR    = { 188, 168, 122, 255 };
-static const Color COL_WALL_COVER     = { 150, 143, 124, 255 };   // a cubicle panel or a lounge wall: a little greyer than the partitions
-static const Color FLOOR_CARPET   = { 122, 104, 66, 255 };
+// The palette of the floor being drawn (round R6): entry 0 of theme.h is exactly the colours this file had before themes. The two alcove colours are the
+// old 45 by 45 floor's and are not themed.
+static const ThemePalette *g_pal = &THEMES[0];
+static inline Color Pal(int slot) { return (Color){ g_pal->rgb[slot][0], g_pal->rgb[slot][1], g_pal->rgb[slot][2], 255 }; }
+#define COL_WALL_SHELL     Pal(THEME_COL_SHELL)
+#define COL_WALL_PARTITION Pal(THEME_COL_PARTITION)
+#define COL_WALL_PILLAR    Pal(THEME_COL_PILLAR)
+#define COL_WALL_COVER     Pal(THEME_COL_COVER)      // a cubicle panel, a planter, a fungal growth, a machine
+#define FLOOR_CARPET       Pal(THEME_COL_CARPET)
 static const Color FLOOR_UP_ALCOVE   = { 96, 128, 98, 255 };
 static const Color FLOOR_DOWN_ALCOVE = { 96, 104, 140, 255 };
-static const Color CEILING_TILE   = { 150, 146, 128, 255 };
-static const Color COL_DECK_EDGE  = { 118, 108, 86, 255 };    // the cut edge of a deck round a hole
-static const Color COL_STAIR      = { 142, 134, 112, 255 };
+#define CEILING_TILE       Pal(THEME_COL_CEILING)
+#define COL_DECK_EDGE      Pal(THEME_COL_DECK_EDGE)  // the cut edge of a deck round a hole
+#define COL_STAIR          Pal(THEME_COL_STAIR)
 
 #define WALL_FOOT_LIGHT   0.72f   // light at the foot of a wall compared with the top, where the lamps are
 #define AO_PER_SOLID      0.10f   // floor and ceiling corners darken by this for each wall tile touching them
@@ -491,11 +497,67 @@ static void DrawConnector(const Connector *cn, float yOffset)
     }
 }
 
+// ---- props (round R6) ------------------------------------------------------------------------------------------------------
+// A prop is a few dozen triangles in the palette's prop slots, drawn through the same lit-vertex path as the walls: each corner takes the light of the
+// ground tile it stands on (bilinear between the tile's four corners), the flashlight's glow and the distance fade. They do not collide.
+#define PROP_DRAW_M    22.0f     // metres: beyond this a prop is not drawn
+#define PROP_DRAW_MAX  64        // at most this many props in one frame
+
+static void DrawProp(const FloorMap *f, const Prop *pr, float yOffset)
+{
+    const PropDef *def = &PROP_DEFS[pr->kind < PROP_DEF_COUNT ? pr->kind : 0];
+    const float cx = ((float)pr->x + ((float)pr->ox - 128.0f) / 256.0f) * TILE_SIZE, cz = ((float)pr->z + ((float)pr->oz - 128.0f) / 256.0f) * TILE_SIZE;
+    const float ang = (float)pr->yaw * (6.2831853f / 256.0f), cs = cosf(ang), sn = sinf(ang);
+    const float fx = ((float)pr->ox) / 256.0f, fz = ((float)pr->oz) / 256.0f;             // where in the tile: 0 to 1
+    const float l00 = Lighting_CornerAt(0, pr->x, pr->z), l10 = Lighting_CornerAt(0, pr->x + 1, pr->z);
+    const float l01 = Lighting_CornerAt(0, pr->x, pr->z + 1), l11 = Lighting_CornerAt(0, pr->x + 1, pr->z + 1);
+    const float tile = (l00 * (1.0f - fx) + l10 * fx) * (1.0f - fz) + (l01 * (1.0f - fx) + l11 * fx) * fz;
+    const Vector3 centre = { cx, yOffset + (float)def->heightCm * 0.005f, cz };
+    for (int t = 0; t < def->triN; ++t) {
+        const PropTri *tri = &def->tri[t];
+        Vector3 p[4];
+        for (int k = 0; k < 3; ++k) {
+            const float lx = (float)tri->v[k][0] * 0.01f, ly = (float)tri->v[k][1] * 0.01f, lz = (float)tri->v[k][2] * 0.01f;
+            p[k] = (Vector3){ cx + lx * cs + lz * sn, yOffset + ly, cz - lx * sn + lz * cs };
+        }
+        p[3] = p[2];
+        const Vector3 e1 = { p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z }, e2 = { p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z };
+        Vector3 n = { e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x };
+        const float nl = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+        if (nl < 1e-9f) continue;
+        const Vector3 mid = { (p[0].x + p[1].x + p[2].x) / 3.0f, (p[0].y + p[1].y + p[2].y) / 3.0f, (p[0].z + p[1].z + p[2].z) / 3.0f };
+        const Vector3 outward = { mid.x - centre.x, mid.y - centre.y, mid.z - centre.z };       // the props are convex enough: the face looks away from the middle
+        if (n.x * outward.x + n.y * outward.y + n.z * outward.z < 0.0f) { n.x = -n.x; n.y = -n.y; n.z = -n.z; }
+        float shade = 0.72f + 0.28f * (n.y / nl);
+        if (shade < 0.45f) shade = 0.45f;
+        const Color albedo = Pal(THEME_COL_PROP_A + (tri->slot > 2 ? 2 : tri->slot));
+        Color c[4];
+        for (int k = 0; k < 4; ++k) c[k] = Surface(albedo, shade, tile + Glow(p[k].x, p[k].y, p[k].z), 1.0f, p[k].x, p[k].z);
+        if (Dark(c, p)) continue;
+        EmitQuad(p, c, outward);
+    }
+}
+
+static void DrawProps(const FloorMap *f, Vector3 viewer, float yOffset)
+{
+    int drawn = 0;
+    for (int i = 0; i < f->propCount && drawn < PROP_DRAW_MAX; ++i) {
+        const Prop *pr = &f->props[i];
+        const float cx = (float)pr->x * TILE_SIZE, cz = (float)pr->z * TILE_SIZE;
+        const float dx = cx - viewer.x, dz = cz - viewer.z;
+        if (dx * dx + dz * dz > PROP_DRAW_M * PROP_DRAW_M) continue;
+        if (!InView(cx, yOffset + 0.5f, cz, 1.2f)) continue;
+        DrawProp(f, pr, yOffset);
+        ++drawn;
+    }
+}
+
 static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
 {
     const int vx = (int)(viewer.x / TILE_SIZE + 0.5f);
     const int vz = (int)(viewer.z / TILE_SIZE + 0.5f);
     const float maxDist = (float)DRAW_RADIUS_TILES * TILE_SIZE;
+    g_pal = Theme_Get(floor->theme);
     g_fadeViewer = viewer;
     g_fadeEnd = maxDist - 1.5f;   // a surface dropped at maxDist is already fully black at its nearest vertex
     const float ceilY = yOffset + Floor_RoofY(floor);
@@ -551,6 +613,8 @@ static void DrawView(const FloorMap *floor, Vector3 viewer, float yOffset)
             }
         }
     }
+
+    if (viewLevel == 0) DrawProps(floor, viewer, yOffset);                 // props stand on the ground; from a deck they are not drawn
 
     for (int i = 0; i < floor->stack.connectorCount; ++i) {
         const Connector *cn = &floor->stack.conn[i];

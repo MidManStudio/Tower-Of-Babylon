@@ -249,6 +249,7 @@ static const Gap KNOWN_GAPS[] = {
     // the session of this build has no creature there, and its own creatures (gvex_world, Flecs) are a different system with different numbers again.
     { "stand beside a creature", O_X, "the creature's blows push the player (WP4)" },
     { "stand beside a creature", O_HP, "single play's creature hits for 10 a blow (WP4)" },
+    { "stand beside a creature", O_LEAN, "follows from the push: the player ends 3 m from where the session's stands, and whether the corner lean finds an opening there depends on the floor (it showed when the generator changed to version 8) (WP4)" },
     { NULL, 0, NULL }
 };
 static bool IsKnownGap(const char *script, int obs)

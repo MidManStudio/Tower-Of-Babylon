@@ -63,4 +63,7 @@ else echo "SKIP  tests/glb_info_test.py (python3 is not installed)"; fi
 if command -v python3 >/dev/null 2>&1; then
   if PYTHONDONTWRITEBYTECODE=1 python3 tests/glb_bake_test.py >/dev/null 2>&1; then echo "PASS  tests/glb_bake_test.py (tools/glb_bake.py on a box the way FBX2glTF leaves it and on the files it refuses)"; else echo "FAIL  tests/glb_bake_test.py"; fail=1; fi
 else echo "SKIP  tests/glb_bake_test.py (python3 is not installed)"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if PYTHONDONTWRITEBYTECODE=1 python3 tests/prop_bake_test.py >/dev/null 2>&1; then echo "PASS  tests/prop_bake_test.py (tools/prop_bake.py: the primitives, a spec, a .glb part, every refusal, and that src/dungeon/prop_data.h is what the spec bakes to)"; else echo "FAIL  tests/prop_bake_test.py (run it to see which check)"; fail=1; fi
+else echo "SKIP  tests/prop_bake_test.py (python3 is not installed)"; fi
 exit $fail

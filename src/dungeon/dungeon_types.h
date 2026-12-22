@@ -155,7 +155,17 @@ typedef enum {
 
 enum { ZONE_NORMAL = 0, ZONE_STRIP = 1 };                         // ZONE_STRIP: the middle of the east strip, between the alcoves
 // What a zone is filled with: the hall is the old partitions and pillars (round R2 added the farm and the lounge, round R3 the rest).
-enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6, ZONE_FILL_ATRIUM = 7 };
+enum { ZONE_FILL_HALL = 0, ZONE_FILL_CUBICLES = 1, ZONE_FILL_LOUNGE = 2, ZONE_FILL_OFFICES = 3, ZONE_FILL_STORAGE = 4, ZONE_FILL_SAFE = 5, ZONE_FILL_ARENA = 6, ZONE_FILL_ATRIUM = 7,
+       ZONE_FILL_GARDEN = 8, ZONE_FILL_SPORE = 9, ZONE_FILL_MACHINE = 10 };   // round R6: a theme's own fill (planter beds, fungal blobs, machine blocks)
+#define ZONE_FILL_LAST ZONE_FILL_MACHINE
+
+// Round R6: a floor has a theme, chosen by its recipe. The palettes, light moods, fill shares and prop pools are the rows of theme.h.
+enum { THEME_CORPORATE = 0, THEME_FLORAL = 1, THEME_FUNGAL = 2, THEME_MECHANICAL = 3, THEME_COUNT = 4 };
+
+// A prop (round R6): a cosmetic model on the ground, drawn and never read by the simulation, never part of the floor hash. Position in tiles plus an
+// offset of up to half a tile either way (ox and oz, 128 is the middle of the tile), yaw in 256ths of a turn, kind an index into PROP_DEFS (prop_data.h).
+typedef struct { uint8_t x, z, ox, oz, yaw, kind; } Prop;
+#define PROPS_MAX 640
 // SOCKET_SAFE is the whole safe zone (its slot is the index of the shop room stamped in it, or 255); the mission and special sockets are
 // the footprints of rooms stamped from the templates (their slot is the template's index).
 enum { SOCKET_START = 1, SOCKET_CONSOLE = 2, SOCKET_ELEVATOR = 3, SOCKET_SAFE = 4, SOCKET_MISSION_S = 5, SOCKET_MISSION_M = 6, SOCKET_MISSION_L = 7, SOCKET_SPECIAL = 8,
@@ -281,6 +291,9 @@ typedef struct {
     uint32_t dataHash;                  // FgData_Hash of the recipe and the room templates the generator used
     Stack    stack;                     // the stacked zone (round R4); levels 0 when there is none
     uint8_t  stairMask;                 // round R5: bit c set when the stair bay of corner c (CORNER_*) holds a flight; 2 to 4 bits on a generated floor, 0 on one built by hand
+    uint8_t  theme;                     // round R6: THEME_*, 0 (corporate) on a floor built by hand
+    int      propCount;                 // round R6: cosmetic props, not part of the hash
+    Prop     props[PROPS_MAX];
 
     // Generation report
     int   attempts;
@@ -288,7 +301,7 @@ typedef struct {
     int   partitions;
     int   pillars;
     int   coverTiles;                   // cover walls on the floor, and how many zones are cubicle farms and lounges (round R2)
-    int   cubicleZones, loungeZones, officeZones, storageZones;
+    int   cubicleZones, loungeZones, officeZones, storageZones, themeZones;     // themeZones: the zones that got the theme's own fill (round R6)
     int   pathLength;                   // steps from arrival-below to the up pad
     int   openTiles;                    // tiles that are not walls, on the whole grid. The layout targets compare this
     float walkableFraction;             // openTiles over the hall area, for display. The layout never reads it

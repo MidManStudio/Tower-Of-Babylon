@@ -25,6 +25,7 @@ typedef enum {
     SCO_NEXT_STACK,                                      // 15: the FLOOR page's other button: pick the next floor that has a stacked zone
     SCO_TO_BAY, SCO_TO_PORTAL, SCO_TO_ELEVATOR,          // 16 to 18: the PLACES page (round R5): the foot of the next staircase, the top of it, the elevator
     SCO_TO_GENERATOR, SCO_POWER_ON, SCO_TO_SPAWN,        // 19 to 21: the generator, the power on at once, the next spawn room (north, east, south, west)
+    SCO_NEXT_THEME,                                      // 22: the FLOOR page (round R6): pick the next floor of the next theme (floral, fungal, mechanical, corporate)
     SCO_COUNT
 } SoloCheatOp;
 #define SCO_PAGE_OPS 13                                  // ops 1 to 13 are the buttons of the CHEATS page
@@ -43,6 +44,8 @@ typedef struct {
     bool     recBoss, recSafe;
     int      recRooms;
     int      recLevels;                                  // the levels the recipe asks for (0: no stacked zone)
+    int      recTheme;                                   // the theme the recipe gives the floor picked (THEME_*)
+    int      lastTheme;                                  // the theme the THEME button picked last
 } SoloCheatView;
 
 void   SoloCheat_Reset(int floor, int size);             // closed, on the CHEATS page, with this floor and size picked (clamped)
@@ -69,6 +72,7 @@ UiRect SoloCheat_Preset(int row, int k);                 // the preset buttons o
 int    SoloCheat_PresetValue(int row, int k);
 UiRect SoloCheat_Go(void);                               // the GO button
 UiRect SoloCheat_NextStack(void);                        // the NEXT STACKED button
+UiRect SoloCheat_Theme(void);                            // the THEME button (round R6)
 UiRect SoloCheat_Info(void);                             // where the recipe's line is written
 UiRect SoloCheat_Now(void);                              // where "now: floor and size" is written
 

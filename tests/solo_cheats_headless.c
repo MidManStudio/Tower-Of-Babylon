@@ -132,11 +132,11 @@ int main(void)
             if (page == 0) { for (int i = 1; i <= SCO_PAGE_OPS; ++i) rects[n++] = SoloCheat_Row(i); }
             else {
                 for (int row = 0; row < 2; ++row) { for (int k = 0; k < 5; ++k) rects[n++] = SoloCheat_StepBtn(row, k); for (int k = 0; k < SOLO_PRESETS; ++k) rects[n++] = SoloCheat_Preset(row, k); }
-                rects[n++] = SoloCheat_Go(); rects[n++] = SoloCheat_NextStack(); rects[n++] = SoloCheat_Info(); rects[n++] = SoloCheat_Now();
+                rects[n++] = SoloCheat_Go(); rects[n++] = SoloCheat_NextStack(); rects[n++] = SoloCheat_Theme(); rects[n++] = SoloCheat_Info(); rects[n++] = SoloCheat_Now();
             }
             for (int i = 0; i < n; ++i) {
                 if (rects[i].x < p.x || rects[i].y < p.y || rects[i].x + rects[i].w > p.x + p.w || rects[i].y + rects[i].h > p.y + p.h) inside = 0;
-                if (i < 3 + (page == 0 ? SCO_PAGE_OPS : 0) + (page == 1 ? 10 + 2 * SOLO_PRESETS + 2 : 0) && (rects[i].w < 36.0f || rects[i].h < 24.0f)) ++small;       // everything a finger taps
+                if (i < 3 + (page == 0 ? SCO_PAGE_OPS : 0) + (page == 1 ? 10 + 2 * SOLO_PRESETS + 3 : 0) && (rects[i].w < 36.0f || rects[i].h < 24.0f)) ++small;       // everything a finger taps
                 for (int j = i + 1; j < n; ++j) if (UiRect_Overlaps(rects[i], rects[j])) { ++overlap; printf("      overlap on page %d: %d and %d\n", page, i, j); }
             }
         }
@@ -178,7 +178,7 @@ int main(void)
         Check(SoloCheat_Page() == SCP_FLOOR, "the FLOOR tab shows the other page");
         Check(TapRect(go, &op) && op == SCO_GO && SoloCheat_Floor() == 1 && SoloCheat_Size() == 64, "GO gives its op and changes nothing picked");
         int noOp = 1;
-        for (int i = 1; i <= SCO_PAGE_OPS; ++i) { op = SCO_NONE; TapRect(SoloCheat_Row(i), &op); if (op != SCO_NONE && op != SCO_GO) noOp = 0; }      // (the last row of the other page lies under GO)
+        for (int i = 1; i <= SCO_PAGE_OPS; ++i) { op = SCO_NONE; TapRect(SoloCheat_Row(i), &op); if (op != SCO_NONE && op != SCO_GO && op != SCO_NEXT_THEME && op != SCO_NEXT_STACK) noOp = 0; }      // (the last rows of the other page lie under GO and the two buttons beside NOW)
         Check(noOp, "the buttons of the other page give none of their ops here (a tap there is a step, a preset, GO or nothing)");
 
         SoloCheat_Select(1, 64);
@@ -405,6 +405,31 @@ int main(void)
         sim.seq = SEQ_FADING;
         Check(!GameSim_CheatToConsole(&sim), "neither works while a floor is changing");
         sim.seq = SEQ_NONE;
+    }
+
+    printf("\nThemes: the THEME button and the next floor of a theme (round R6)\n");
+    {
+        BootSized(5, 45);
+        SoloCheatOp op = SCO_NONE;
+        SoloCheat_Reset(5, 45);
+        Tap(SoloCheat_Button().x + 2, SoloCheat_Button().y + 2, &op);
+        TapRect(SoloCheat_Tab(SCP_FLOOR), &op);
+        Check(TapRect(SoloCheat_Theme(), &op) && op == SCO_NEXT_THEME, "the THEME button of the FLOOR page gives SCO_NEXT_THEME");
+        Check(strcmp(SoloCheat_Label(SCO_NEXT_THEME), "THEME") == 0, "and is labelled THEME");
+        int ok = 1, found[THEME_COUNT] = { 0 };
+        for (int th = 0; th < THEME_COUNT; ++th) {
+            int n = 1;
+            for (int k = 0; k < 6; ++k) {
+                const int next = GameSim_NextThemedFloor(&sim, n, th);
+                FgRecipe rec;
+                GenerateRecipeFor(next, sim.window.towerSeed, &rec);
+                if (rec.theme != th || next == n) ok = 0; else ++found[th];
+                n = next;
+            }
+        }
+        Check(ok && found[1] == 6 && found[2] == 6 && found[3] == 6 && found[0] == 6, "NEXT THEME finds, for each of the four themes, six different floors in a row whose recipe has that theme");
+        GameSim_JumpToFloor(&sim, GameSim_NextThemedFloor(&sim, 1, THEME_FUNGAL), 64);
+        Check(sim.map->theme == THEME_FUNGAL && sim.map->floorKind != FLOOR_KIND_BOSS, "a jump to a fungal floor builds a fungal floor");
     }
 
     printf("\nThe stacked zone on a small floor: a mezzanine (round R5 follow-up)\n");

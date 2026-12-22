@@ -4,6 +4,7 @@
 // ============================================================================
 #include "lighting.h"
 #include "../dungeon/floor_access.h"
+#include "../dungeon/theme.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -115,6 +116,9 @@ static void AddInfluence(Fixture *fx)
     }
 }
 
+static float g_tint[3] = { 1.0f, 1.0f, 1.0f };   // the theme's light colour (round R6); 1 for corporate
+static float g_darkBias = 0.0f;                  // the theme's push toward dark; 0 for corporate
+
 static LightMode PickMode(float dark, float own)
 {
     // dark: the patch's mood, 0 bright to 1 dead. own: this fixture's own roll, 0 to 1.
@@ -148,13 +152,18 @@ static LightMode ModeFor(int tx, int tz, uint32_t id)
     float patch = 0.5f + (Patch((float)tx, (float)tz, 0x51u) - 0.5f) * 2.1f;
     patch = patch < 0.0f ? 0.0f : (patch > 1.0f ? 1.0f : patch);
     const float dark = 0.88f * patch + 0.12f * Hash01(g_seed, id, 3u);
-    return PickMode(dark, Hash01(g_seed, id, 5u));
+    return PickMode(dark + g_darkBias, Hash01(g_seed, id, 5u));
 }
 
 void Lighting_BuildForFloor(const FloorMap *f, int floorNumber)
 {
     g_nFix = 0;
     g_poolN = 0;
+    {                                                  // round R6: the theme's lights
+        const ThemePalette *th = Theme_Get(f->theme);
+        for (int i = 0; i < 3; ++i) g_tint[i] = (float)th->tintPm[i] / 1000.0f;
+        g_darkBias = (float)th->darkBiasPm / 1000.0f;
+    }
     g_w = f->w;
     g_h = f->h;
     for (int z = 0; z < g_h; ++z) for (int x = 0; x < g_w; ++x) g_panelAt[z][x] = -1;
@@ -423,9 +432,9 @@ float Lighting_AtPoint(Vector3 p)
 void Lighting_Tint(float light, float *r, float *g, float *b)
 {
     // Ambient is a very dim blue grey; lit surfaces take a warm fluorescent colour.
-    *r = 0.045f + light * 1.00f;
-    *g = 0.050f + light * 0.90f;
-    *b = 0.070f + light * 0.64f;
+    *r = (0.045f + light * 1.00f) * g_tint[0];
+    *g = (0.050f + light * 0.90f) * g_tint[1];
+    *b = (0.070f + light * 0.64f) * g_tint[2];
 }
 
 int Lighting_FixtureCount(void) { return g_nFix; }

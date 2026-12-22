@@ -207,6 +207,15 @@ static Vector3 PortalTop(const FloorMap *m)
     return at;
 }
 
+// The open ground in front of the first staircase's door (where the player waits out the last seconds of a clock: inside the circle the collapse
+// leaves standing, and not in reach of the portal).
+static Vector3 ApproachPoint(const FloorMap *m)
+{
+    Vector3 at = { 0.0f, 0.0f, 0.0f };
+    for (int c = 0; c < CORNERS; ++c) if (Floor_StairActive(m, c)) { int x, z; Bay_Approach(m->w, m->h, c, &x, &z); at.x = (float)x * TILE_SIZE; at.z = (float)z * TILE_SIZE; break; }
+    return at;
+}
+
 int main(void)
 {
     printf("game_sim_headless: the simulation with no window\n");
@@ -845,7 +854,10 @@ int main(void)
             Check(sim.window.currentFloor == 1 && T.snd[SIMSND_DOOR] == 0 && sim.seq == SEQ_NONE && lit == 0, "a portal that has not opened takes nobody through, and none of them shows as open");
             GoTo(ConsolePos());
         }
-        for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
+        for (int i = 0; i < 32 * 30; ++i) {
+            if (i == 25 * 30) GoTo(ApproachPoint(sim.map));      // the farthest corner of a big floor is outside the circle the collapse leaves in its first moments
+            God(); Stp(None());
+        }
         unsigned ticks = T.sndArgs[SIMSND_COUNT_TICK];
         int allTen = 1;
         for (int s = 1; s <= 10; ++s) if (!(ticks & (1u << s))) allTen = 0;

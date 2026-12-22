@@ -23,6 +23,7 @@ STAIR = ["stairs", "floor_access", "floorgen_skeleton"]
 RUN   = ["floor_run", "floor_game", "game_sim"]
 ACCESS = ["floor_access", "floor_game", "game_sim", "stairs"]
 MEZZ = ["floorgen_levels", "floorgen_hash"]
+THEME = ["floorgen_themes", "theme"]
 
 # (area, file, old, new, tests). `old` must occur exactly once in the file.
 M = [
@@ -122,6 +123,27 @@ M = [
  ("mezz", "src/floorgen/fg_levels.h", "if (s->x0 < q->x0 || s->z0 < q->z0 || s->x1 > q->x1 || s->z1 > q->z1) return \"a mezzanine reaches out of its zone\";", "", MEZZ),
  ("mezz", "src/floorgen/fg_hash.h", "h = FgHashByte(h, s->x1); h = FgHashByte(h, s->z1); h = FgHashByte(h, s->margin);", "h = FgHashByte(h, s->x1); h = FgHashByte(h, s->z1);", MEZZ),
  ("equiv-mezz", "src/dungeon/dungeon_generator.c", "for (int t = 0; t < np && t < 12; ++t) {", "for (int t = 0; t < np && t < 1; ++t) {", MEZZ),
+ # ---- round R6: themes and dressing
+ ("theme", "src/floorgen/fg_recipe.h", "#define FG_THEME_FIRST       2", "#define FG_THEME_FIRST       1", THEME),
+ ("theme", "src/floorgen/fg_recipe.h", "if (out->kind != FLOOR_KIND_BOSS && floorNum >= FG_THEME_FIRST)", "if (floorNum >= FG_THEME_FIRST)", THEME),
+ ("theme", "src/floorgen/fg_recipe.h", "#define FG_THEME_FLORAL_PM   150", "#define FG_THEME_FLORAL_PM   300", THEME),
+ ("theme", "src/floorgen/fg_hash.h", "    h = FgHashByte(h, f->theme);", "", THEME + ["floorgen_hash"]),
+ ("theme", "src/dungeon/dungeon_generator.c", "else if (th->ownFill != ZONE_FILL_HALL && roll < (edge += th->fillPct[4])) want = th->ownFill;", "", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "else ShapeRect(rng, s, 2, FgRng_Int(rng, 4, 6), COVER_LOW);", "else ShapeRect(rng, s, 2, FgRng_Int(rng, 4, 6), COVER_MID);", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "s->cell[s->n].cls = core ? COVER_MID : COVER_LOW;", "s->cell[s->n].cls = COVER_LOW;", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "if (cell->type != TILE_FLOOR || cell->flags != 0) continue;", "if (cell->type != TILE_FLOOR) continue;", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "            if (NearBuilt(f, x, z, 2)) continue;\n", "", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "f->grid[z - 1][x].type != TILE_WALL) continue;\n            if (NearBuilt", "f->grid[z - 1][x].type != TILE_WALL && 0) continue;\n            if (NearBuilt", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "    if (f->floorKind == FLOOR_KIND_BOSS) return;                              // an arena stays bare\n", "", THEME),
+ ("theme", "src/dungeon/dungeon_generator.c", "if ((PROP_DEFS[i].themeMask >> f->theme) & 1u) {", "if (1) {", THEME),
+ ("theme", "src/dungeon/dungeon_renderer.c", "        if (dx * dx + dz * dz > PROP_DRAW_M * PROP_DRAW_M) continue;\n", "", ["renderer"]),
+ ("theme", "src/dungeon/dungeon_renderer.c", "#define PROP_DRAW_MAX  64 ", "#define PROP_DRAW_MAX  640", ["renderer"]),
+ ("theme", "src/dungeon/dungeon_renderer.c", "    g_pal = Theme_Get(floor->theme);\n", "    g_pal = &THEMES[0];\n", ["renderer"]),
+ ("theme", "src/lighting/lighting.c", "g_darkBias = (float)th->darkBiasPm / 1000.0f;", "g_darkBias = 0.0f;", ["lighting"]),
+ ("theme", "src/lighting/lighting.c", "*g = (0.050f + light * 0.90f) * g_tint[1];", "*g = (0.050f + light * 0.90f);", ["lighting"]),
+ ("theme", "src/dungeon/theme.h", "{ { 176, 160, 112 }, { 170, 150, 108 }, { 188, 168, 122 },", "{ { 176, 160, 113 }, { 170, 150, 108 }, { 188, 168, 122 },", ["theme"]),
+ ("theme", "src/dungeon/theme.h", "{ 20, 25, 15, 10, 0 }, ZONE_FILL_HALL, 25 }", "{ 20, 25, 15, 11, 0 }, ZONE_FILL_HALL, 25 }", ["theme"]),
+ ("theme", "src/sim/game_sim.c", "if (rec.theme == theme) return n;", "if (rec.theme != theme) return n;", ["solo_cheats"]),
 ]
 
 

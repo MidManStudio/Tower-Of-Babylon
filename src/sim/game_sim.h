@@ -108,6 +108,7 @@ bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id);    // in the hand, loaded
 bool GameSim_CheatToConsole(GameSim *s);                  // stand at the floor's console; false when the floor has none
 void GameSim_CheatToDoor(GameSim *s);                     // the older name: the top landing of the first staircase, in front of its portal (GameSim_CheatToPortal(s, 0))                     // stand at the door that goes up, in reach of it (USE opens it once the clock has run)
 bool GameSim_CheatToStair(GameSim *s);                    // stand at the foot of the stacked zone's first stair, facing up it; false when the floor has none
+int  GameSim_NextThemedFloor(const GameSim *s, int after, int theme);   // the first floor above `after` (then from 1) whose recipe gives it this theme (round R6)
 int  GameSim_NextStackedFloor(const GameSim *s, int after);   // the first floor above `after` (then from 1) whose recipe asks for a stacked zone
 void GameSim_EquipSlot(GameSim *s, int slot);
 

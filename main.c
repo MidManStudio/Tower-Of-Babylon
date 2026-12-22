@@ -140,6 +140,8 @@ static void ApplySimEvents(void)
 }
 
 // The single-play cheat panel's buttons (docs/cheats.md, "Single play"): what each one does is the sim's (GameSim_Cheat*, GameSim_JumpToFloor).
+static int g_themeStep = 0, g_lastTheme = THEME_CORPORATE;      // the THEME button of the cheat panel: floral, fungal, mechanical, corporate, round again
+
 static void DoSoloCheat(SoloCheatOp op)
 {
     switch (op) {
@@ -163,6 +165,8 @@ static void DoSoloCheat(SoloCheatOp op)
         case SCO_POWER_ON:     GameSim_CheatPowerOn(&g_sim); break;
         case SCO_TO_SPAWN:     { static int room = 0; GameSim_CheatToSpawn(&g_sim, room); room = (room + 1) & 3; } break;
         case SCO_NEXT_STACK: SoloCheat_Select(GameSim_NextStackedFloor(&g_sim, SoloCheat_Floor()), SoloCheat_Size()); break;
+        case SCO_NEXT_THEME: { static const int ORDER[4] = { THEME_FLORAL, THEME_FUNGAL, THEME_MECHANICAL, THEME_CORPORATE }; g_lastTheme = ORDER[g_themeStep]; g_themeStep = (g_themeStep + 1) & 3;
+                               SoloCheat_Select(GameSim_NextThemedFloor(&g_sim, SoloCheat_Floor(), g_lastTheme), SoloCheat_Size()); } break;
         case SCO_GO:         GameSim_JumpToFloor(&g_sim, SoloCheat_Floor(), SoloCheat_Size()); SoloCheat_Close(); break;     // the lights are rebuilt by the SIMEV_FLOOR it queues
         default: break;
     }
@@ -886,12 +890,13 @@ static void Frame(void)
                 if (g_sim.cheat & SIMCHEAT_AMMO) cv.onMask |= 1u << SCO_AMMO;
                 if (g_sim.cheat & SIMCHEAT_STAMINA) cv.onMask |= 1u << SCO_STAMINA;
                 if (g_sim.cheat & SIMCHEAT_FAST) cv.onMask |= 1u << SCO_FAST;
-                cv.nowFloor = g_sim.window.currentFloor; cv.nowSize = g_sim.window.tiles;
+                cv.nowFloor = g_sim.window.currentFloor; cv.nowSize = g_sim.window.tiles; cv.lastTheme = g_lastTheme;
                 if (SoloCheat_IsOpen() && SoloCheat_Page() == SCP_FLOOR) {                  // what the recipe says of the floor picked (an integer roll of the floor's number and the tower)
                     FgRecipe rec;
                     GenerateRecipeFor(SoloCheat_Floor(), g_sim.window.towerSeed, &rec);
                     cv.recBoss = rec.kind == FLOOR_KIND_BOSS; cv.recSafe = rec.safe; cv.recRooms = rec.missionS + rec.missionM + rec.missionL + rec.special;
                     cv.recLevels = rec.stackLevels;
+                    cv.recTheme = rec.theme;
                 }
                 SoloCheat_Draw(&cv);
             }

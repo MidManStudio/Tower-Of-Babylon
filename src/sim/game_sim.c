@@ -833,4 +833,15 @@ int GameSim_NextStackedFloor(const GameSim *s, int after)
     return after;
 }
 
+int GameSim_NextThemedFloor(const GameSim *s, int after, int theme)
+{
+    for (int i = 1; i <= SIM_FLOOR_SEARCH; ++i) {
+        const int n = 1 + (after - 1 + i) % SIM_FLOOR_SEARCH;
+        FgRecipe rec;
+        GenerateRecipeFor(n, s->window.towerSeed, &rec);
+        if (rec.theme == theme) return n;
+    }
+    return after;
+}
+
 bool GameSim_PopEvent(GameSim *s, SimEvent *out) { return SimEvents_Pop(&s->events, out); }

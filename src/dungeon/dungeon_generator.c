@@ -18,6 +18,8 @@
 #include "../floorgen/fg_probe.h"
 #include "../floorgen/fg_skeleton.h"
 #include "../floorgen/fg_data_baked.h"
+#include "theme.h"
+#include "prop_data.h"
 #include "../floorgen/fg_rng.h"
 #include "../platform/platform.h"
 
@@ -424,6 +426,118 @@ static int FillLounge(Ctx *c, const Zone *q, FgPcg32 *rng, int want)
 
 static int LoungeWant(const Zone *q) { const int n = 1 + (q->x1 - q->x0 + 1) * (q->z1 - q->z0 + 1) / 60; return n > 8 ? 8 : n; }
 
+// ---- a theme's own fill (round R6): planter beds, fungal blobs, machine blocks ----------------------------------------------------------------
+// Each is a list of cover tiles of one low or mid class, placed like a lounge's clusters (open ground, outside the protect mask, FG_LANE_TILES from any wall).
+#define THEME_SHAPE_CELLS 24
+typedef struct { int w, h, n; struct { int8_t dx, dz; uint8_t cls; } cell[THEME_SHAPE_CELLS]; } ThemeShape;
+
+static void ShapeRect(FgPcg32 *rng, ThemeShape *s, int w, int h, uint8_t cls)
+{
+    if (FgRng_Chance(rng, 500)) { const int t = w; w = h; h = t; }              // either way round
+    s->w = w; s->h = h; s->n = 0;
+    for (int dz = 0; dz < h; ++dz) for (int dx = 0; dx < w && s->n < THEME_SHAPE_CELLS; ++dx) { s->cell[s->n].dx = (int8_t)dx; s->cell[s->n].dz = (int8_t)dz; s->cell[s->n].cls = cls; ++s->n; }
+}
+
+// A planter bed (floral): a low bed 2 wide and 4 to 6 long, now and then a single pot.
+static void ShapeBed(FgPcg32 *rng, ThemeShape *s)
+{
+    if (FgRng_Chance(rng, 150)) ShapeRect(rng, s, 1, 1, COVER_LOW);
+    else ShapeRect(rng, s, 2, FgRng_Int(rng, 4, 6), COVER_LOW);
+}
+
+// A machine (mechanical): a block 2 to 3 by 2 to 3 of mid cover, a taller 2 by 4 or 5, or a low run of pipes 1 by 5 to 8.
+static void ShapeMachine(FgPcg32 *rng, ThemeShape *s)
+{
+    const int pick = FgRng_Int(rng, 0, 99);
+    if (pick < 45) ShapeRect(rng, s, FgRng_Int(rng, 2, 3), FgRng_Int(rng, 2, 3), COVER_MID);
+    else if (pick < 70) ShapeRect(rng, s, 2, FgRng_Int(rng, 4, 5), COVER_MID);
+    else ShapeRect(rng, s, 1, FgRng_Int(rng, 5, 8), COVER_LOW);
+}
+
+// A fungal growth (spore): a blob grown by cellular automaton on a 9 by 9 grid whose rows are bit masks: random cells, then two smoothing passes (a cell
+// lives when five or more of the nine cells round it, itself included, do), then the biggest connected piece, at most THEME_SHAPE_CELLS tiles. The core is
+// mid cover, the rim low. Returns false when the growth is too small to be worth a tile.
+#define BLOB_SIDE 9
+static int BlobCount(const uint16_t row[BLOB_SIDE], int x, int z)
+{
+    int n = 0;
+    for (int dz = -1; dz <= 1; ++dz)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int xx = x + dx, zz = z + dz;
+            if (xx >= 0 && zz >= 0 && xx < BLOB_SIDE && zz < BLOB_SIDE && ((row[zz] >> xx) & 1u)) ++n;
+        }
+    return n;
+}
+
+static bool ShapeBlob(FgPcg32 *rng, ThemeShape *s)
+{
+    uint16_t row[BLOB_SIDE], next[BLOB_SIDE];
+    for (int z = 0; z < BLOB_SIDE; ++z) {
+        row[z] = 0;
+        for (int x = 0; x < BLOB_SIDE; ++x) if (FgRng_Chance(rng, 560)) row[z] = (uint16_t)(row[z] | (1u << x));
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int z = 0; z < BLOB_SIDE; ++z) {
+            next[z] = 0;
+            for (int x = 0; x < BLOB_SIDE; ++x) if (BlobCount(row, x, z) >= 5) next[z] = (uint16_t)(next[z] | (1u << x));
+        }
+        memcpy(row, next, sizeof row);
+    }
+    int best = 0, bestAt = -1;                                               // the biggest 4-connected piece, found by flood fill
+    int label[BLOB_SIDE][BLOB_SIDE], labels = 0;
+    memset(label, 0, sizeof label);
+    for (int z = 0; z < BLOB_SIDE; ++z)
+        for (int x = 0; x < BLOB_SIDE; ++x) {
+            if (!((row[z] >> x) & 1u) || label[z][x]) continue;
+            int stack[BLOB_SIDE * BLOB_SIDE], sp = 0, count = 0;
+            stack[sp++] = z * BLOB_SIDE + x; label[z][x] = ++labels;
+            while (sp > 0) {
+                const int at = stack[--sp], ax = at % BLOB_SIDE, az = at / BLOB_SIDE;
+                ++count;
+                static const int DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = ax + DX[d], nz = az + DZ[d];
+                    if (nx < 0 || nz < 0 || nx >= BLOB_SIDE || nz >= BLOB_SIDE || !((row[nz] >> nx) & 1u) || label[nz][nx]) continue;
+                    label[nz][nx] = labels; stack[sp++] = nz * BLOB_SIDE + nx;
+                }
+            }
+            if (count > best) { best = count; bestAt = labels; }
+        }
+    if (best < 4) return false;
+    int x0 = BLOB_SIDE, z0 = BLOB_SIDE, x1 = -1, z1 = -1;
+    for (int z = 0; z < BLOB_SIDE; ++z) for (int x = 0; x < BLOB_SIDE; ++x) if (label[z][x] == bestAt) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    s->w = x1 - x0 + 1; s->h = z1 - z0 + 1; s->n = 0;
+    for (int z = z0; z <= z1; ++z)
+        for (int x = x0; x <= x1 && s->n < THEME_SHAPE_CELLS; ++x) {
+            if (label[z][x] != bestAt) continue;
+            const bool core = x > 0 && z > 0 && x < BLOB_SIDE - 1 && z < BLOB_SIDE - 1 && label[z][x - 1] == bestAt && label[z][x + 1] == bestAt && label[z - 1][x] == bestAt && label[z + 1][x] == bestAt;
+            s->cell[s->n].dx = (int8_t)(x - x0); s->cell[s->n].dz = (int8_t)(z - z0); s->cell[s->n].cls = core ? COVER_MID : COVER_LOW; ++s->n;
+        }
+    return s->n >= 4;
+}
+
+static int FillThemed(Ctx *c, const Zone *q, FgPcg32 *rng, int want, int kind)
+{
+    const int w = q->x1 - q->x0 + 1, h = q->z1 - q->z0 + 1;
+    int placed = 0;
+    for (int tries = 0; tries < 70 + 20 * want && placed < want; ++tries) {
+        ThemeShape sh;
+        if (kind == ZONE_FILL_GARDEN) ShapeBed(rng, &sh);
+        else if (kind == ZONE_FILL_MACHINE) ShapeMachine(rng, &sh);
+        else if (!ShapeBlob(rng, &sh)) continue;
+        if (sh.w > w || sh.h > h) continue;
+        const int px = q->x0 + FgRng_Int(rng, 0, w - sh.w), pz = q->z0 + FgRng_Int(rng, 0, h - sh.h);
+        bool ok = true;
+        for (int i = 0; i < sh.n && ok; ++i) ok = CoverTileOk(c, px + sh.cell[i].dx, pz + sh.cell[i].dz);
+        if (!ok) continue;
+        for (int i = 0; i < sh.n; ++i) SetCover(c, px + sh.cell[i].dx, pz + sh.cell[i].dz, sh.cell[i].cls);
+        ++placed;
+    }
+    return placed;
+}
+
+static bool IsThemeFill(int fill) { return fill == ZONE_FILL_GARDEN || fill == ZONE_FILL_SPORE || fill == ZONE_FILL_MACHINE; }
+
 static int FillCubicles(Ctx *c, const Zone *q, FgPcg32 *rng)
 {
     FgCubicle p;
@@ -609,7 +723,8 @@ static bool PlanFits(int want, const Zone *q)
         case ZONE_FILL_CUBICLES: return FgCubicle_Plan(q->x0, q->z0, w, h, &pc);
         case ZONE_FILL_OFFICES:  return FgOffices_Plan(q->x0, q->z0, w, h, false, &po);
         case ZONE_FILL_STORAGE:  return FgStorage_Plan(q->x0, q->z0, w, h, &ps);
-        case ZONE_FILL_LOUNGE:   return w >= LOUNGE_MIN_INTERIOR && h >= LOUNGE_MIN_INTERIOR;
+        case ZONE_FILL_LOUNGE:
+        case ZONE_FILL_GARDEN: case ZONE_FILL_SPORE: case ZONE_FILL_MACHINE: return w >= LOUNGE_MIN_INTERIOR && h >= LOUNGE_MIN_INTERIOR;
         default:                 return true;
     }
 }
@@ -628,6 +743,7 @@ static bool FillOne(Ctx *c, int zi, int want, int lounges, uint64_t seed64, uint
             case ZONE_FILL_CUBICLES: placed = FillCubicles(c, q, &rng); break;
             case ZONE_FILL_OFFICES:  placed = FillOffices(c, q, &rng); break;
             case ZONE_FILL_STORAGE:  placed = FillStorage(c, q); break;
+            case ZONE_FILL_GARDEN: case ZONE_FILL_SPORE: case ZONE_FILL_MACHINE: placed = FillThemed(c, q, &rng, lounges, want); break;
             default:                 placed = FillLounge(c, q, &rng, lounges); break;
         }
         if (placed > 0 && ZoneStillConnected(c, zi)) { f->coverTiles += g_coverOnlyN; g_coverPlacedN = g_coverOnlyN = 0; return true; }
@@ -782,7 +898,7 @@ static int FinishStairs(Ctx *c)
 static void FillZones(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
 {
     FloorMap *f = c->f;
-    f->coverTiles = 0; f->cubicleZones = f->loungeZones = f->officeZones = f->storageZones = 0; f->markerCount = 0;
+    f->coverTiles = 0; f->cubicleZones = f->loungeZones = f->officeZones = f->storageZones = f->themeZones = 0; f->markerCount = 0;
     g_coverPlacedN = g_coverOnlyN = 0;
     for (int i = 0; i < f->zoneCount; ++i) f->zones[i].fill = ZONE_FILL_HALL;
     if (fallback) return;
@@ -831,17 +947,20 @@ static void FillZones(Ctx *c, uint64_t seed64, uint32_t attempt, bool fallback)
         FgStream(&rng, seed64, FG_STREAM_COVER, (uint32_t)i << 4, attempt);
         const int roll = FgRng_Int(&rng, 0, 99);
         int want = ZONE_FILL_HALL, edge = 0;
-        if      (roll < (edge += FILL_CUBICLE_PCT)) want = ZONE_FILL_CUBICLES;
-        else if (roll < (edge += FILL_LOUNGE_PCT))  want = ZONE_FILL_LOUNGE;
-        else if (roll < (edge += FILL_OFFICE_PCT))  want = ZONE_FILL_OFFICES;
-        else if (roll < (edge += FILL_STORAGE_PCT)) want = ZONE_FILL_STORAGE;
-        if (want != ZONE_FILL_HALL && want != ZONE_FILL_LOUNGE && (roomSock >= 0 || !PlanFits(want, q))) want = ZONE_FILL_LOUNGE;   // a room leaves no space for a farm
-        if (want == ZONE_FILL_LOUNGE && !PlanFits(want, q)) want = ZONE_FILL_HALL;
+        const ThemePalette *th = Theme_Get(f->theme);            // the shares of the theme (corporate: the numbers this file has always had)
+        if      (roll < (edge += th->fillPct[0])) want = ZONE_FILL_CUBICLES;
+        else if (roll < (edge += th->fillPct[1])) want = ZONE_FILL_LOUNGE;
+        else if (roll < (edge += th->fillPct[2])) want = ZONE_FILL_OFFICES;
+        else if (roll < (edge += th->fillPct[3])) want = ZONE_FILL_STORAGE;
+        else if (th->ownFill != ZONE_FILL_HALL && roll < (edge += th->fillPct[4])) want = th->ownFill;
+        if (want != ZONE_FILL_HALL && want != ZONE_FILL_LOUNGE && !IsThemeFill(want) && (roomSock >= 0 || !PlanFits(want, q))) want = ZONE_FILL_LOUNGE;   // a room leaves no space for a farm
+        if ((want == ZONE_FILL_LOUNGE || IsThemeFill(want)) && !PlanFits(want, q)) want = ZONE_FILL_HALL;
         if (want != ZONE_FILL_HALL && FillOne(c, i, want, LoungeWant(q), seed64, attempt)) {
             q->fill = (uint8_t)want;
             if (want == ZONE_FILL_CUBICLES) ++f->cubicleZones;
             else if (want == ZONE_FILL_LOUNGE) ++f->loungeZones;
             else if (want == ZONE_FILL_OFFICES) ++f->officeZones;
+            else if (IsThemeFill(want)) ++f->themeZones;
             else ++f->storageZones;
         }
         if (q->fill != ZONE_FILL_HALL || roomSock >= 0) MarkProt(c, q->x0, q->z0, q->x1, q->z1);   // the later passes leave it alone
@@ -1458,7 +1577,7 @@ static const char *CoverError(const FloorMap *f)
             if (c->cover && (c->flags & CELL_SOCKET) && !InRoom(f, x, z)) return "a cover wall on a socket tile that is not in a room";
         }
     for (int i = 0; i < f->zoneCount; ++i) {
-        if (f->zones[i].fill > ZONE_FILL_ATRIUM) return "a zone with an unknown fill";
+        if (f->zones[i].fill > ZONE_FILL_LAST) return "a zone with an unknown fill";
         if (f->zones[i].fill != ZONE_FILL_HALL && f->zones[i].kind != ZONE_NORMAL) return "a fill on a zone that is not a normal one";
     }
     return NULL;
@@ -1582,6 +1701,51 @@ static void StageEnd(FloorMap *f, GenStage s, uint32_t t0) { f->stageMicros[s] +
 
 // One attempt. Every random choice comes from a stream of its own (the zone's halls, partitions and pillars), keyed by the floor's
 // seed and the attempt number, so the stages do not disturb each other.
+// ---- dressing: stage 7 (round R6) ----------------------------------------------------------------------------------------------------------
+// Props are cosmetic: drawn, never read by the simulation, never part of the floor hash. They stand on open ground against a wall or a cover wall, at least
+// two tiles from a doorway or a built place, never on the ground under a stair or in a stacked zone, thicker the more the theme asks (ThemePalette.propPm),
+// the kind drawn from the theme's pool by weight (PROP_DEFS, prop_data.h). Uses the stream FG_STREAM_DRESS already set on c->rng.
+static bool NearBuilt(const FloorMap *f, int x, int z, int r)
+{
+    for (int k = 0; k < f->socketCount; ++k) {
+        const Socket *s = &f->sockets[k];
+        if (x >= s->x0 - r && x <= s->x1 + r && z >= s->z0 - r && z <= s->z1 + r) return true;
+    }
+    for (int k = 0; k < f->portalCount; ++k) {
+        const Portal *p = &f->portals[k];
+        if (x >= p->x0 - r && x <= p->x1 + r && z >= p->z0 - r && z <= p->z1 + r) return true;
+    }
+    return false;
+}
+
+static void Dress(Ctx *c)
+{
+    FloorMap *f = c->f;
+    f->propCount = 0;
+    if (f->floorKind == FLOOR_KIND_BOSS) return;                              // an arena stays bare
+    int pool[PROP_DEF_COUNT], n = 0, total = 0;
+    for (int i = 0; i < PROP_DEF_COUNT; ++i) if ((PROP_DEFS[i].themeMask >> f->theme) & 1u) { pool[n++] = i; total += PROP_DEFS[i].weight; }
+    if (n == 0) return;
+    const int pm = Theme_Get(f->theme)->propPm;
+    for (int z = 1; z < f->h - 1; ++z)
+        for (int x = 1; x < f->w - 1; ++x) {
+            if (f->propCount >= PROPS_MAX) return;
+            const MapCell *cell = &f->grid[z][x];
+            if (cell->type != TILE_FLOOR || cell->flags != 0) continue;       // open ground, nothing reserved, no portal, no socket, no stair, no door
+            if (f->stack.levels >= 2 && x >= f->stack.x0 - 1 && x <= f->stack.x1 + 1 && z >= f->stack.z0 - 1 && z <= f->stack.z1 + 1) continue;
+            if (f->grid[z][x + 1].type != TILE_WALL && f->grid[z][x - 1].type != TILE_WALL && f->grid[z + 1][x].type != TILE_WALL && f->grid[z - 1][x].type != TILE_WALL) continue;
+            if (NearBuilt(f, x, z, 2)) continue;
+            if (FgRng_Int(&c->rng, 0, 999) >= pm) continue;
+            int pick = FgRng_Int(&c->rng, 0, total - 1), k = 0;
+            while (pick >= PROP_DEFS[pool[k]].weight) { pick -= PROP_DEFS[pool[k]].weight; ++k; }
+            Prop *p = &f->props[f->propCount++];
+            p->x = (uint8_t)x; p->z = (uint8_t)z;
+            p->ox = (uint8_t)FgRng_Int(&c->rng, 64, 191); p->oz = (uint8_t)FgRng_Int(&c->rng, 64, 191);
+            p->yaw = (uint8_t)FgRng_Int(&c->rng, 0, 255);
+            p->kind = (uint8_t)pool[k];
+        }
+}
+
 static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool fallback, int teams, Metrics *m)
 {
     static Ctx c;
@@ -1598,6 +1762,8 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     c.recUse = c.rec;
     if (fallback) { c.recUse.safe = false; c.recUse.missionS = c.recUse.missionM = c.recUse.missionL = c.recUse.special = 0; }   // the fallback has no rooms
     f->floorKind = c.rec.kind;
+    f->theme = (uint8_t)c.rec.theme;
+    f->propCount = 0;
     f->dataHash = GenerateDataHash();
     uint32_t t = FgClockMicros();
 
@@ -1654,6 +1820,9 @@ static void BuildAttempt(FloorMap *f, uint32_t floorSeed, uint32_t attempt, bool
     f->openTiles = m->openTiles;
     f->walkableFraction = (float)m->openTiles / (float)c.hallArea;   // FLOAT-OK: display only, never read by the layout
     StageEnd(f, GEN_STAGE_MEASURE, t);
+
+    FgStream(&c.rng, seed64, FG_STREAM_DRESS, 0, attempt);
+    Dress(&c);
 }
 
 // A test hook (round R5): with it on, every floor made afterwards has the ground round its first spawn room opened (21 by 21 tiles, the border kept),

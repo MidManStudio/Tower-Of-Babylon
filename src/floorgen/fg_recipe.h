@@ -26,11 +26,18 @@ typedef struct {
     int  stackLevels, stackHoles;                   // the levels of its stacked zone (0: none) and the holes wanted in each deck (round R4)
     int  stairCount;                                // round R5: how many of the four corner bays hold a flight, 2 to 4 (mostly 2)
     uint8_t stairMask;                              // which: bit c is corner c (CORNER_*)
+    int  theme;                                     // round R6: THEME_*; corporate on floor 1 and on a boss floor
 } FgRecipe;
 
 // How often a floor has more than two staircases, per mille: three about one floor in twenty, four about one in a hundred ("extremely rare").
 #define FG_STAIRS_THREE_PM 50
 #define FG_STAIRS_FOUR_PM  10
+
+// Round R6: from floor FG_THEME_FIRST on, a floor is floral, fungal or mechanical this many times per mille each (about 15 in 100 each, 55 in 100 stay corporate).
+#define FG_THEME_FIRST       2
+#define FG_THEME_FLORAL_PM   150
+#define FG_THEME_FUNGAL_PM   150
+#define FG_THEME_MECH_PM     150
 
 static inline void FgRecipe_Make(const FgRecipeData *d, int floorNum, uint64_t seed64, FgRecipe *out)
 {
@@ -40,7 +47,7 @@ static inline void FgRecipe_Make(const FgRecipeData *d, int floorNum, uint64_t s
     out->safe = false;
     out->missionS = out->missionM = out->missionL = out->special = 0;
     out->stackLevels = out->stackHoles = 0;
-    out->stairCount = 2; out->stairMask = 0;
+    out->stairCount = 2; out->stairMask = 0; out->theme = 0;
     // The rolls are always made, in this order, so that a change to one number does not move the others.
     const bool safeRoll = FgRng_Int(&rng, 0, d->safeOneIn - 1) == 0;
     const int rs = FgRng_Int(&rng, 0, d->smallMax), rm = FgRng_Int(&rng, 0, d->mediumMax), rl = FgRng_Int(&rng, 0, d->largeMax), rx = FgRng_Int(&rng, 0, d->specialMax);
@@ -57,6 +64,10 @@ static inline void FgRecipe_Make(const FgRecipeData *d, int floorNum, uint64_t s
         }
         for (int i = 0; i < out->stairCount; ++i) out->stairMask = (uint8_t)(out->stairMask | (1u << order[i]));
     }
+    // Round R6, drawn after every older roll so that none of them moves.
+    const int tr = FgRng_Int(&rng, 0, 999);
+    if (out->kind != FLOOR_KIND_BOSS && floorNum >= FG_THEME_FIRST)
+        out->theme = tr < FG_THEME_FLORAL_PM ? THEME_FLORAL : (tr < FG_THEME_FLORAL_PM + FG_THEME_FUNGAL_PM ? THEME_FUNGAL : (tr < FG_THEME_FLORAL_PM + FG_THEME_FUNGAL_PM + FG_THEME_MECH_PM ? THEME_MECHANICAL : THEME_CORPORATE));
     if (out->kind == FLOOR_KIND_BOSS) return;                       // a boss floor is an arena and start rooms, nothing else
     if (floorNum >= d->stackFirst && sr == 0) {
         out->stackLevels = lr < d->levels4PerMille ? 4 : (lr < d->levels4PerMille + d->levels3PerMille ? 3 : 2);

@@ -20,6 +20,7 @@
 #include "dungeon/dungeon_generator.h"
 #include "dungeon/dungeon_raycast.h"
 #include "dungeon/floor_access.h"
+#include "dungeon/theme.h"
 #include "lighting/lighting.h"
 
 void rlBegin(int mode) { (void)mode; }
@@ -226,6 +227,54 @@ int main(void)
     const double ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC / 2000.0;
     printf("    Lighting_Update: %.3f ms per call on this machine\n", ms);
     Check(ms < 1.0, "updating the whole floor's light takes under a millisecond here");
+
+    // ---- the theme's lights (round R6) ---------------------------------------------------------------------------------------
+    printf("The theme's lights\n");
+    {
+        GenerateFloorMapSized(&g_floor, 1, 12345678u, 100, 100);
+        g_floor.theme = THEME_CORPORATE;
+        Lighting_BuildForFloor(&g_floor, 1);
+        int same = 1;
+        for (int i = 0; i <= 20; ++i) {
+            const float light = (float)i / 20.0f;
+            float r, g, b;
+            Lighting_Tint(light, &r, &g, &b);
+            if (r != 0.045f + light * 1.00f || g != 0.050f + light * 0.90f || b != 0.070f + light * 0.64f) same = 0;       // the formula this function had before themes
+        }
+        Check(same, "a corporate floor's light colour is exactly the old formula, bit for bit, at 21 light levels");
+        float cr, cg, cb, fr, fg, fb, ur, ug, ub, mr, mg, mb;
+        Lighting_Tint(0.8f, &cr, &cg, &cb);
+        g_floor.theme = THEME_FLORAL;   Lighting_BuildForFloor(&g_floor, 1); Lighting_Tint(0.8f, &fr, &fg, &fb);
+        g_floor.theme = THEME_FUNGAL;   Lighting_BuildForFloor(&g_floor, 1); Lighting_Tint(0.8f, &ur, &ug, &ub);
+        g_floor.theme = THEME_MECHANICAL; Lighting_BuildForFloor(&g_floor, 1); Lighting_Tint(0.8f, &mr, &mg, &mb);
+        Check(fg / fr > cg / cr + 0.05f && ub / ug > cb / cg + 0.05f && mb / mr > cb / cr + 0.05f, "a floral floor's light leans green, a fungal one's violet, a mechanical one's cold, against the corporate one");
+        {   // each channel is the old formula times the theme's tint over 1000, for every theme
+            int exact = 1;
+            for (int t = 0; t < THEME_COUNT; ++t) {
+                g_floor.theme = (uint8_t)t; Lighting_BuildForFloor(&g_floor, 1);
+                float r, g, b;
+                Lighting_Tint(0.8f, &r, &g, &b);
+                const float er = (0.045f + 0.8f * 1.00f) * (float)THEMES[t].tintPm[0] / 1000.0f, eg = (0.050f + 0.8f * 0.90f) * (float)THEMES[t].tintPm[1] / 1000.0f, eb = (0.070f + 0.8f * 0.64f) * (float)THEMES[t].tintPm[2] / 1000.0f;
+                if (fabsf(r - er) > 1e-5f || fabsf(g - eg) > 1e-5f || fabsf(b - eb) > 1e-5f) exact = 0;
+            }
+            Check(exact, "each channel of every theme's light is the old formula times its tint over 1000, all three channels");
+        }
+        g_floor.theme = THEME_CORPORATE; Lighting_BuildForFloor(&g_floor, 1); Lighting_Tint(0.8f, &cr, &cg, &cb);
+        Check(cr == 0.045f + 0.8f * 1.00f, "and the next corporate floor is back to the old colour (the tint belongs to the floor built last)");
+
+        int dead[THEME_COUNT] = { 0 }, total[THEME_COUNT] = { 0 };
+        for (int n = 1; n <= 30; ++n) {
+            for (int t = 0; t < THEME_COUNT; ++t) {
+                GenerateFloorMapSized(&g_floor, n, 12345678u, 100, 100);
+                g_floor.theme = (uint8_t)t;
+                Lighting_BuildForFloor(&g_floor, n);
+                for (int i = 0; i < Lighting_FixtureCount(); ++i) { ++total[t]; if (Lighting_Fixture(i)->mode == LIGHT_DEAD) ++dead[t]; }
+            }
+        }
+        char msg[200];
+        snprintf(msg, sizeof msg, "over 30 floors the share of dead lights grows with the theme's push toward dark: corporate %d, floral %d, mechanical %d, fungal %d per 1000", dead[0] * 1000 / total[0], dead[1] * 1000 / total[1], dead[3] * 1000 / total[3], dead[2] * 1000 / total[2]);
+        Check((long long)dead[2] * total[0] > (long long)dead[0] * total[2] * 108 / 100 && (long long)dead[3] * total[0] >= (long long)dead[0] * total[3] && (long long)dead[1] * total[0] <= (long long)dead[0] * total[1] * 11 / 10 + total[0] / 100, msg);
+    }
 
     // ---- the mezzanine of a small floor (round R5 follow-up) ----------------------------------------------------------------
     printf("The mezzanine\n");

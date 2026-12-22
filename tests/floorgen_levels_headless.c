@@ -420,14 +420,20 @@ static void PlayerChecks(void)
         Walk(&p, f, FWD, 0, 12.0f, NULL, NULL);
         deck = p;
         float minDeck = 99.0f;
-        for (int k = 0; k < 8; ++k) {
-            p.yaw += 0.8f;
-            minDeck = fminf(minDeck, p.position.y);
-            Walk(&p, f, FWD, 1, 6.0f, &minDeck, NULL);
-        }
         const float lo = ((float)s->x0 - 0.5f) * TILE_SIZE, hi = ((float)s->x1 + 0.5f) * TILE_SIZE;
         const float lz = ((float)s->z0 - 0.5f) * TILE_SIZE, hz = ((float)s->z1 + 0.5f) * TILE_SIZE;
-        Check(InZoneXZ(f, p.position) && p.position.x > lo && p.position.x < hi && p.position.z > lz && p.position.z < hz, "walking about on the deck for a minute never leaves the zone (the border is solid on level 1)");
+        int outside = 0;
+        for (int k = 0; k < 8; ++k) {                       // a minute of walking about, half a second at a time; a hole may take the player down, and then it is the ground
+            p.yaw += 0.8f;
+            for (int sl = 0; sl < 12; ++sl) {
+                minDeck = fminf(minDeck, p.position.y);
+                Walk(&p, f, FWD, 1, 0.5f, &minDeck, NULL);
+                if (p.position.y < LEVEL_HEIGHT - 0.1f) break;
+                if (!(InZoneXZ(f, p.position) && p.position.x > lo && p.position.x < hi && p.position.z > lz && p.position.z < hz)) ++outside;
+            }
+            if (p.position.y < LEVEL_HEIGHT - 0.1f) break;
+        }
+        Check(outside == 0, "walking about on the deck for a minute never leaves the zone while it is on the deck (the border is solid on level 1; a hole may take it down)");
     }
     {   // fall through the hole's open drop (the two tiles beside the stair)
         const int off = c->side ? 0 : STAIR_WIDE_TILES;           // the drop is on the other side of the stair

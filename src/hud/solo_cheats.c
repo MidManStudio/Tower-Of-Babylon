@@ -42,6 +42,7 @@ const char *SoloCheat_Label(int op)
         case SCO_TO_DOOR:    return "GO TO UP DOOR";
         case SCO_TO_STAIR:   return "GO TO DECK STAIR";
         case SCO_NEXT_STACK: return "NEXT STACKED";
+        case SCO_NEXT_THEME: return "THEME";
         case SCO_TO_BAY:       return "GO TO STAIR FOOT";
         case SCO_TO_PORTAL:    return "GO TO PORTAL";
         case SCO_TO_ELEVATOR:  return "GO TO ELEVATOR";
@@ -121,8 +122,9 @@ UiRect SoloCheat_Preset(int row, int k)
 
 UiRect SoloCheat_Go(void)   { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 10.0f, p.y + 208.0f, p.w - 20.0f, 36.0f }; }
 UiRect SoloCheat_Info(void) { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 10.0f, p.y + 170.0f, p.w - 20.0f, 34.0f }; }
-UiRect SoloCheat_Now(void)  { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 10.0f, p.y + 250.0f, 150.0f, 16.0f }; }
-UiRect SoloCheat_NextStack(void) { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 170.0f, p.y + 245.0f, p.w - 180.0f, 24.0f }; }
+UiRect SoloCheat_Now(void)  { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 10.0f, p.y + 250.0f, 84.0f, 16.0f }; }
+UiRect SoloCheat_Theme(void)     { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 98.0f, p.y + 245.0f, 112.0f, 24.0f }; }
+UiRect SoloCheat_NextStack(void) { const UiRect p = SoloCheat_Panel(); return (UiRect){ p.x + 214.0f, p.y + 245.0f, p.w - 224.0f, 24.0f }; }
 
 bool SoloCheat_Tap(float x, float y, SoloCheatOp *op)
 {
@@ -152,6 +154,7 @@ bool SoloCheat_Tap(float x, float y, SoloCheatOp *op)
         }
         if (UiRect_Contains(SoloCheat_Go(), x, y)) { if (op) *op = SCO_GO; return true; }
         if (UiRect_Contains(SoloCheat_NextStack(), x, y)) { if (op) *op = SCO_NEXT_STACK; return true; }
+        if (UiRect_Contains(SoloCheat_Theme(), x, y)) { if (op) *op = SCO_NEXT_THEME; return true; }
     }
     return UiRect_Contains(SoloCheat_Panel(), x, y);                                // the rest of the panel: taken, nothing done
 }

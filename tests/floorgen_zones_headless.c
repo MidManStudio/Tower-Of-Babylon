@@ -222,7 +222,7 @@ int main(void)
                     GenerateFloorMapSized(&g_f, fl, 0xA000u + seed * 7919u, SIZES[si], SIZES[si]);
                     const FloorMap *f = &g_f;
                     ++floors;
-                    int cnt[7] = { 0 };
+                    int cnt[ZONE_FILL_LAST + 1] = { 0 };
                     Reach(f);
                     // the console and the generator, and a tile round each, and the elevator's car and the lane before its door, are open ground whatever fills their zone
                     for (int k = 0; k < f->socketCount; ++k) {
@@ -241,9 +241,9 @@ int main(void)
                         const Zone *q = &f->zones[i];
                         ++cnt[q->fill];
                         if (q->kind != ZONE_NORMAL && q->fill != ZONE_FILL_HALL) ++fillBad;
-                        if (q->fill == ZONE_FILL_HALL || q->fill == ZONE_FILL_LOUNGE || q->fill == ZONE_FILL_CUBICLES || q->fill == ZONE_FILL_SAFE || q->fill == ZONE_FILL_ARENA) {
+                        if (q->fill == ZONE_FILL_HALL || q->fill == ZONE_FILL_LOUNGE || q->fill == ZONE_FILL_CUBICLES || q->fill == ZONE_FILL_SAFE || q->fill == ZONE_FILL_ARENA || q->fill >= ZONE_FILL_GARDEN) {
                             for (int k = 0; k < f->socketCount; ++k)
-                                if (f->sockets[k].zone == i && Socket_IsMission(f->sockets[k].kind) && q->fill != ZONE_FILL_LOUNGE && q->fill != ZONE_FILL_HALL) ++roomBad;
+                                if (f->sockets[k].zone == i && Socket_IsMission(f->sockets[k].kind) && q->fill != ZONE_FILL_LOUNGE && q->fill != ZONE_FILL_HALL && q->fill != ZONE_FILL_GARDEN && q->fill != ZONE_FILL_SPORE && q->fill != ZONE_FILL_MACHINE) ++roomBad;
                             continue;
                         }
                         const int zw = q->x1 - q->x0 + 1, zh = q->z1 - q->z0 + 1;
@@ -310,7 +310,7 @@ int main(void)
         Check(reportBad == 0, "the report's counts of office blocks and storage halls (and of farms and lounges, when no zone is special) are the zones that have that fill");
         Check(socketBlocked == 0, "no fill puts a wall on the console or the elevator or the tile round them");
         Check(fillBad == 0, "only a normal zone has a fill other than the hall");
-        Check(roomBad == 0, "a zone with a room in it is a lounge or a hall, never a farm, an office block or a storage hall");
+        Check(roomBad == 0, "a zone with a room in it is a lounge, a hall or a theme's own cover fill, never a farm, an office block or a storage hall");
         Check(offices > 150 && stores > 50 && farms > 100 && lounges > 500, "every type turns up, many times (offices and storage need a big zone: they are rarer than the lounge)");
         Check(officeFlipSeen[0] > 20 && officeFlipSeen[1] > 20, "and an office block comes both ways up");
     }

@@ -19,6 +19,8 @@
 #include "dungeon/dungeon_raycast.h"
 #include "dungeon/floor_access.h"
 #include "dungeon/dungeon_renderer.h"
+#include "dungeon/theme.h"
+#include "dungeon/prop_data.h"
 #include "config/game_config.h"
 #include "flashlight/flashlight.h"
 #include "lighting/lighting.h"
@@ -73,7 +75,7 @@ static void Draw(Vector3 viewer, float fx, float fz) { g_nQuads = 0; DrawFloorMa
 
 int main(void)
 {
-    GenerateFloorMap(&g_floor, 1, 2026u);
+    GenerateFloorMap(&g_floor, 1, 2026u); g_floor.propCount = 0;
     Lighting_BuildForFloor(&g_floor, 1);
     Lighting_Update(10.0f);
     const Vector3 viewer = { g_floor.startX, 1.8f, g_floor.startZ };
@@ -378,7 +380,7 @@ int main(void)
 
     DrawFloorMapKeepDark(false);
     printf("Another floor, another place\n");
-    GenerateFloorMap(&g_floor, 7, 99u);
+    GenerateFloorMap(&g_floor, 7, 99u); g_floor.propCount = 0;
     Lighting_BuildForFloor(&g_floor, 7);
     Lighting_Update(3.0f);
     Draw((Vector3){ g_floor.startX, 1.8f, g_floor.startZ }, -1.0f, 0.0f);
@@ -389,7 +391,7 @@ int main(void)
     {
         int found = 0;
         for (int n = 2; n < 3000 && !found; ++n) {        // a zone with deck tiles far from its one hole
-            GenerateFloorMapSized(&g_floor, n, 12345678u, 128, 128);       // round R5: a stacked zone needs a floor of 100 tiles or more
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 128, 128); g_floor.propCount = 0;       // round R5: a stacked zone needs a floor of 100 tiles or more
             const Stack *t = &g_floor.stack;
             if (t->levels == 2 && t->connectorCount == 1 && ((t->x1 - t->x0 >= 22 && t->conn[0].x0 - t->x0 >= 10) || (t->z1 - t->z0 >= 22 && t->conn[0].z0 - t->z0 >= 10))) found = n;
         }
@@ -468,7 +470,7 @@ int main(void)
         // RENDER_VIEW="floor x z fx fz time" picks the view (default: floor 1 from the arrival, looking south)
         int floorNo = 1; float vx = viewer.x, vz = viewer.z, vfx = 0.0f, vfz = 1.0f, vt = 10.0f;
         if (getenv("RENDER_VIEW")) sscanf(getenv("RENDER_VIEW"), "%d %f %f %f %f %f", &floorNo, &vx, &vz, &vfx, &vfz, &vt);
-        GenerateFloorMap(&g_floor, floorNo, floorNo == 1 ? 2026u : 99u);
+        GenerateFloorMap(&g_floor, floorNo, floorNo == 1 ? 2026u : 99u); g_floor.propCount = 0;
         Lighting_BuildForFloor(&g_floor, floorNo);
         Lighting_Update(vt);
         const Vector3 dumpViewer = { vx, 1.8f, vz };
@@ -627,7 +629,7 @@ int main(void)
     {
         int found = 0;
         for (int n = 2; n < 3000 && !found; ++n) {
-            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45);
+            GenerateFloorMapSized(&g_floor, n, 12345678u, 45, 45); g_floor.propCount = 0;
             if (g_floor.stack.levels == 2 && g_floor.stack.margin == MEZZ_MARGIN_TILES) found = n;
         }
         Check(found != 0, "(a floor of 45 tiles with a mezzanine was found)");
@@ -673,6 +675,94 @@ int main(void)
             Check(loftWalls >= 4, "and the loft's walls above 6 m");
             Check(outside == 0, "and nothing of the ground far outside the rectangle (on a deck the rest of the floor is out of sight)");
         }
+    }
+
+    printf("The themes: palettes and props (round R6)\n");
+    {
+        GenerateFloorMapSized(&g_floor, 2, 12345678u, 64, 64);
+        g_floor.propCount = 0;
+        Lighting_BuildForFloor(&g_floor, 2);
+        Lighting_Update(3.0f);
+        const Vector3 view = { 63.0f, 1.8f, 63.0f };
+        // the same view of the same floor, once per theme: the quads are the same, the colours are not
+        static Quad ref[4096]; int nRef = 0, drawn[THEME_COUNT] = { 0 }, redder = 0;
+        long sum[THEME_COUNT][3] = { { 0 } };
+        for (int t = 0; t < THEME_COUNT; ++t) {
+            g_floor.theme = (uint8_t)t;
+            Draw(view, 1.0f, 0.0f);
+            drawn[t] = g_nQuads;
+            if (t == 0) { nRef = g_nQuads < 4096 ? g_nQuads : 4096; memcpy(ref, g_quads, (size_t)nRef * sizeof(Quad)); }
+            for (int i = 0; i < g_nQuads; ++i) { sum[t][0] += g_quads[i].col[0].r; sum[t][1] += g_quads[i].col[0].g; sum[t][2] += g_quads[i].col[0].b; }
+        }
+        int lo = drawn[0], hi = drawn[0];
+        for (int t = 1; t < THEME_COUNT; ++t) { if (drawn[t] < lo) lo = drawn[t]; if (drawn[t] > hi) hi = drawn[t]; }
+        Check(drawn[0] > 100 && (hi - lo) * 100 <= hi * 4, "a theme changes colours only: the same view has the same number of quads in every theme (within 4 in 100: a surface the dark turns black is skipped)");
+        // average chromaticity of the view per theme (the view is dim, so the shares of red, green and blue, not their sizes): they are told apart
+        float chroma[THEME_COUNT][3];
+        for (int t = 0; t < THEME_COUNT; ++t) {
+            const float tot = (float)(sum[t][0] + sum[t][1] + sum[t][2]);
+            for (int c = 0; c < 3; ++c) chroma[t][c] = (float)sum[t][c] / tot;
+        }
+        int apart = 1;
+        float least = 9.0f;
+        for (int a2 = 0; a2 < THEME_COUNT; ++a2) for (int b2 = a2 + 1; b2 < THEME_COUNT; ++b2) {
+            const float d = fabsf(chroma[a2][0] - chroma[b2][0]) + fabsf(chroma[a2][1] - chroma[b2][1]) + fabsf(chroma[a2][2] - chroma[b2][2]);
+            if (d < least) least = d;
+            if (d < 0.02f) apart = 0;
+        }
+        (void)redder;
+        char msg[200];
+        snprintf(msg, sizeof msg, "the average colour of the same view, as shares of red, green and blue, differs between any two themes by 0.02 or more (the least is %.3f)", least);
+        Check(apart, msg);
+
+        // props: a floor with props draws more, in range only, on the ground, finite
+        GenerateFloorMapSized(&g_floor, 5, 12345678u, 64, 64);
+        g_floor.theme = THEME_FLORAL;
+        g_floor.propCount = 0;
+        Lighting_BuildForFloor(&g_floor, 5);
+        Lighting_Update(3.0f);
+        int tx = 20, tz = 20;                                              // a lit open tile far from the edge
+        float best = -1.0f;
+        for (int z = 12; z < 52; ++z) for (int x = 12; x < 52; ++x) {
+            if (g_floor.grid[z][x].type != TILE_FLOOR) continue;
+            const float l = fminf(fminf(Lighting_CornerAt(0, x, z), Lighting_CornerAt(0, x + 1, z)), fminf(Lighting_CornerAt(0, x, z + 1), Lighting_CornerAt(0, x + 1, z + 1)));
+            if (l > best) { best = l; tx = x; tz = z; }
+        }
+        Prop pr = { (uint8_t)tx, (uint8_t)tz, 128, 128, 0, PROP_PLANTER };
+        g_floor.props[0] = pr;
+        g_floor.propCount = 1;
+        const Vector3 near = { (float)tx * TILE_SIZE - 4.0f, 1.8f, (float)tz * TILE_SIZE }, far = { (float)tx * TILE_SIZE - 40.0f, 1.8f, (float)tz * TILE_SIZE };
+        int ground = 1, finite = 1;
+        g_floor.propCount = 0; Draw(near, 1.0f, 0.0f); const int without = g_nQuads;
+        g_floor.propCount = 1; Draw(near, 1.0f, 0.0f); const int with = g_nQuads;
+        { char m2[200]; snprintf(m2, sizeof m2, "a prop in range adds a quad for each of its triangles (%d added of the model's %d; light %.2f)", with - without, PROP_DEFS[PROP_PLANTER].triN, best); Check(with - without >= PROP_DEFS[PROP_PLANTER].triN * 9 / 10 && with - without <= PROP_DEFS[PROP_PLANTER].triN, m2); }
+        int onProp = 0;
+        for (int i = 0; i < g_nQuads; ++i) {
+            const Vector3 m = Centre(&g_quads[i]);
+            for (int k = 0; k < 4; ++k) if (!isfinite(g_quads[i].p[k].x) || !isfinite(g_quads[i].p[k].y) || !isfinite(g_quads[i].p[k].z)) finite = 0;
+            if (fabsf(m.x - (float)tx * TILE_SIZE) < 1.0f && fabsf(m.z - (float)tz * TILE_SIZE) < 1.0f && m.y > 0.0f && m.y < 1.3f) ++onProp;
+            if (fabsf(m.x - (float)tx * TILE_SIZE) < 1.0f && fabsf(m.z - (float)tz * TILE_SIZE) < 1.0f && m.y < -0.001f) ground = 0;
+        }
+        Check(finite && ground && onProp >= 8, "its quads are finite, none is under the ground, and they stand where the prop does");
+        {   // 24 m away is past the prop range (22 m) and still inside what the walls and the floor are drawn to
+            const Vector3 mid = { (float)tx * TILE_SIZE - 24.0f, 1.8f, (float)tz * TILE_SIZE };
+            g_floor.propCount = 0; Draw(mid, 1.0f, 0.0f); const int w0 = g_nQuads;
+            g_floor.propCount = 1; Draw(mid, 1.0f, 0.0f);
+            Check(g_nQuads == w0, "a prop 24 m away is not drawn (the prop range is 22 m)");
+        }
+        g_floor.propCount = 0; Draw(far, 1.0f, 0.0f); const int farWithout = g_nQuads;
+        g_floor.propCount = 1; Draw(far, 1.0f, 0.0f);
+        Check(g_nQuads == farWithout, "a prop 40 m away is not drawn");
+        g_floor.propCount = 1; Draw((Vector3){ (float)tx * TILE_SIZE + 14.0f, 1.8f, (float)tz * TILE_SIZE }, 1.0f, 0.0f);
+        const int behind = g_nQuads;
+        g_floor.propCount = 0; Draw((Vector3){ (float)tx * TILE_SIZE + 14.0f, 1.8f, (float)tz * TILE_SIZE }, 1.0f, 0.0f);
+        Check(behind == g_nQuads, "a prop behind the viewer is not drawn");
+        g_floor.propCount = 0;
+        for (int i = 0; i < 400; ++i) { g_floor.props[i] = (Prop){ (uint8_t)(tx - 2 + i % 5), (uint8_t)(tz - 2 + (i / 5) % 5), 128, 128, (uint8_t)i, PROP_BARREL }; }
+        g_floor.propCount = 400;
+        Draw(near, 1.0f, 0.0f); const int crowd = g_nQuads;
+        g_floor.propCount = 0; Draw(near, 1.0f, 0.0f);
+        Check(crowd - g_nQuads <= 64 * (int)PROP_DEFS[PROP_BARREL].triN, "400 props in sight cost at most 64 props' worth of quads in a frame");
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

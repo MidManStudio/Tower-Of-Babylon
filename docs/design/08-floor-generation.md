@@ -428,3 +428,10 @@ may change when the real game loop is set up after the multiplayer merge; the fl
 where every zone holds a fixed place, get **a smaller mezzanine** instead of a whole-zone stack: a loft of 7 by 8 to 9 by 10 tiles, two levels, one hole, inside a zone that holds
 a bay, a spawn room or the elevator. What it is, how it is chosen and checked: `docs/floorgen.md`, "Round R5 follow-up: the mezzanine". `FG_GEN_VERSION` 7. Still open from section 17:
 the safe zone on small floors (it needs a whole free zone), what a mezzanine's deck holds, and whether the loft should be bigger.
+
+### R6 built (2026-12-20)
+
+Themes and dressing are built as planned except what `docs/themes.md` lists under "Not done": a theme is a row of `theme.h` (palette, light tint and mood, fill shares, prop
+density), a floor's theme comes from its recipe (corporate on floor 1 and boss floors, 55 / 15 / 15 / 15 in 100 otherwise), the three themes have a fill of their own
+(planter beds, fungal blobs grown by cellular automaton, machine blocks), and a dressing stage puts cosmetic props from a baked set (`tools/prop_bake.py`,
+`assets/props/props.json`, no third-party model yet) against the walls. `FG_GEN_VERSION` 8.
