@@ -13,8 +13,9 @@ One row per mode, in the order the lobby's MODE button steps through them (the f
 | `downed` | 1 = a player at 0 health is DOWNED (crawls, bleeds out, a teammate can revive them: `vitals.md`); 0 = they are out at once |
 | `respawn_secs` | 0 = a player who is out stays out (the audience); above 0 they come back after this long |
 | `protect_secs` | a player who has just come back cannot be hurt for this long, or until they attack (`spawn.md`); 0 = none. Joining gives none |
+| `hosted` | 1 = the lobby's MODE button offers it to the host of a session; 0 = a mode the game runs itself. The first mode must be hosted (a game starts with it) |
 
-Shipped: **TEAM** (`teams = 1`, downed, no respawn) and **FREE FOR ALL** (`teams = 0`, out at once, back after 5 s). With `teams = 1` there is no player-against-player at all, so TEAM is exactly the co-op game it was. **For a team game with enemies set `teams = 2` (or 3, 4) in the TEAM row**: two phones are then dealt to different teams, a third joins the smaller team, and a teammate is never hurt but is healed. The file is checked by the baker (fields, types, plain ids, no repeated id) and by the C loader (counts and ranges: 1 to 4 modes, teams 0 to 4, downed 0 or 1, respawn 0 to 120 s), which refuses a bad file and keeps what was loaded.
+Shipped: **TEAM** (`teams = 1`, downed, no respawn), **FREE FOR ALL** (`teams = 0`, out at once, back after 5 s) and **SOLO** (`teams = 1`, out at once, back after 2.6 s, `hosted = 0`: it is single play, which runs it itself; its health and death are the session's, `merge_scope.md` WP3: when the run starts again after the death it is on floor one with a new bag). With `teams = 1` there is no player-against-player at all, so TEAM is exactly the co-op game it was. **For a team game with enemies set `teams = 2` (or 3, 4) in the TEAM row**: two phones are then dealt to different teams, a third joins the smaller team, and a teammate is never hurt but is healed. The file is checked by the baker (fields, types, plain ids, no repeated id) and by the C loader (counts and ranges: 1 to 4 modes, teams 0 to 4, downed 0 or 1, respawn 0 to 120 s), which refuses a bad file and keeps what was loaded.
 
 ### `net_modes.h` and `net_modes.c`
 
@@ -40,7 +41,7 @@ Shipped: **TEAM** (`teams = 1`, downed, no respawn) and **FREE FOR ALL** (`teams
 
 ## The lobby and the server program
 
-HOME has a **MODE** button beside HOST (`LB_MODE`, 112 x 70 at 680, 230; HOST is 208 wide): a tap (or ENTER with it focused) steps to the next mode and round; it asks nothing of the game; it is on wherever HOST can ever be (not in a browser). `main.c` hosts with `NetSession_HostMode(..., g_lobby.mode, ...)` (`NetSession_Host` is the first mode); `NetHostConfig.mode` reaches `NetServer_SetMode`. The server program takes `--mode team|ffa`.
+HOME has a **MODE** button beside HOST (`LB_MODE`, 112 x 70 at 680, 230; HOST is 208 wide): a tap (or ENTER with it focused) steps to the next mode a host can open (`hosted = 1`) and round; it asks nothing of the game; it is on wherever HOST can ever be (not in a browser). `main.c` hosts with `NetSession_HostMode(..., g_lobby.mode, ...)` (`NetSession_Host` is the first mode); `NetHostConfig.mode` reaches `NetServer_SetMode`. The server program takes `--mode team|ffa`.
 
 ## Tests
 

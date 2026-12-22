@@ -60,11 +60,16 @@ static PlayerController Place(float x, float z, float yaw)
     return p;
 }
 
+// The health a stim shot has given back, as its host works it out: the controller counts the stim down and the host (single play's GameSim, a session's server)
+// heals the vitals by stimHealRate times what ran out in the step (docs/vitals.md). The controller has no health of its own.
+static float g_healed;
 static void Run(PlayerController *p, Vector2 stick, bool sprint, float secs)
 {
     for (float t = 0.0f; t < secs - 1e-4f; t += DT) {
         p->wantSprint = sprint;
+        const float before = p->stimLeft;
         UpdatePlayerController(p, stick, (Vector2){ 0, 0 }, DT, &g_floor);
+        if (p->stimLeft < before) g_healed += p->stimHealRate * (before - p->stimLeft);
     }
 }
 
@@ -292,7 +297,7 @@ int main(void)
         l.stamina = STAMINA_JUMP_COST * 0.5f;
         Check(PlayerTryJump(&l) && l.velocityY < PLAYER_JUMP_SPEED * 0.75f && l.stamina == STAMINA_JUMP_COST * 0.5f, "so does one with less stamina than a jump costs, and it costs nothing more");
         PlayerController dead = Place(20.0f, 4.0f, 0.0f);
-        dead.health.isAlive = false;
+        dead.alive = false;
         Check(!PlayerTryJump(&dead), "the dead do not jump");
         // Air control: no sudden turns in the air.
         PlayerController a = Place(20.0f, 4.0f, 0.0f);
@@ -435,7 +440,7 @@ int main(void)
         Check(!a.isGrounded && !PlayerTrySlide(&a), "nor in the air");
         PlayerController d = Place(20.0f, 4.0f, 0.0f);
         Run(&d, FWD, true, 0.7f);
-        d.health.isAlive = false;
+        d.alive = false;
         Check(!PlayerTrySlide(&d), "nor a dead one");
         PlayerController tired = Place(20.0f, 4.0f, 0.0f);
         Run(&tired, FWD, true, 0.7f);
@@ -570,7 +575,7 @@ int main(void)
 
         PlayerController dead = Place(20.0f, 40.0f, 0.0f);
         dead.adsFov = 45.0f; dead.wantAim = true;
-        dead.health.isAlive = false;
+        dead.alive = false;
         Run(&dead, (Vector2){ 0, 0 }, false, 0.5f);
         Check(dead.aimBlend == 0.0f, "a dead player does not aim");
     }
@@ -704,7 +709,7 @@ int main(void)
         Check(gone.leanBlend == 0.0f && gone.leanDir == 0 && gone.camera.up.y == 1.0f, "a teleport (a new floor) starts upright");
         PlayerController dead = Place(21.8f, 38.8f, YAW_E);
         dead.leanAllowed = true;
-        dead.health.isAlive = false;
+        dead.alive = false;
         Run(&dead, (Vector2){ 0, 0 }, false, 0.5f);
         Check(dead.leanBlend == 0.0f, "a dead player does not lean");
         PlayerController gunAway = Place(21.8f, 38.8f, YAW_E);
@@ -844,7 +849,7 @@ int main(void)
         Run(&turned, (Vector2){ 1.0f, 0.0f }, false, 1.2f);
         Check(PlayerStrafe01(&turned) > 0.9f, "the sign is about the player's own right and left, whichever way the player faces");
         PlayerController d = r;
-        d.health.isAlive = false;
+        d.alive = false;
         Check(PlayerStrafe01(&d) == 0.0f, "dead: 0");
         PlayerController air = r;
         air.isGrounded = false;
@@ -908,7 +913,7 @@ int main(void)
         Check(!PlayerDiveAvailable(&tired) || !PlayerTryDive(&tired, (Vector2){ 1.0f, 0.0f }), "and an exhausted player cannot dive");
         PlayerController dead = Place(40.0f, 40.0f, 0.0f);
         Run(&dead, (Vector2){ 1.0f, 0.0f }, true, 0.7f);
-        dead.health.isAlive = false;
+        dead.alive = false;
         Check(!PlayerDiveAvailable(&dead) && !PlayerTryDive(&dead, (Vector2){ 1.0f, 0.0f }), "a dead player does not dive");
 
         PlayerController again = Place(40.0f, 40.0f, 0.0f);
@@ -994,7 +999,7 @@ int main(void)
         Check(!PlayerTryDive(&tired, FWD), "and an exhausted player cannot dive");
         PlayerController dead = Place(40.0f, 20.0f, 0.0f);
         Run(&dead, FWD, true, 0.8f); PlayerTryJump(&dead); Run(&dead, FWD, false, 0.15f);
-        dead.health.isAlive = false;
+        dead.alive = false;
         Check(!PlayerDiveAvailable(&dead) && !PlayerTryDive(&dead, FWD), "a dead player does not dive");
 
         // In the dive: committed, no sprint, no slide, no jump, a dropped camera, loud, and it can be aimed.
@@ -1010,8 +1015,8 @@ int main(void)
         Check(d.aimBlend > 0.3f, "and aiming down the sights works during it (the gun's numbers slow nothing: the dive is committed)");
         Check((d.camera.position.y - d.position.y) < standEye - PLAYER_DIVE_DROP * 0.5f && d.diveBlend > 0.5f, "the camera drops (the eye is well below where it is standing, measured from the feet)");
         Check(PlayerNoise(&d) >= PLAYER_DIVE_NOISE, "and it is heard from PLAYER_DIVE_NOISE metres");
-        if (PLAYER_DIVE_GRACE_SECS <= 0.0f) Check(DamagePlayer(&d, 1.0f, (Vector3){ 0, 0, 0 }), "a dive does not make the player harder to hurt (Call of Duty gives no such window; PLAYER_DIVE_GRACE_SECS is 0)");
-        else Check(!DamagePlayer(&d, 1.0f, (Vector3){ 0, 0, 0 }), "a dive protects for PLAYER_DIVE_GRACE_SECS");
+        if (PLAYER_DIVE_GRACE_SECS <= 0.0f) Check(PlayerBlow(&d, (Vector3){ 0, 0, 0 }), "a dive does not make the player harder to hurt (Call of Duty gives no such window; PLAYER_DIVE_GRACE_SECS is 0)");
+        else Check(!PlayerBlow(&d, (Vector3){ 0, 0, 0 }), "a dive protects for PLAYER_DIVE_GRACE_SECS");
 
         // The roll.
         PlayerController r = Place(40.0f, 20.0f, 0.0f);
@@ -1120,20 +1125,20 @@ int main(void)
         const float STIM_SECS = 4.0f, STIM_RATE = 70.0f, STIM_HEAL = 15.0f;
         // Standing still, empty and exhausted: the bar is full by the time it ends, the exhaustion is over in about a second, a little health is back.
         PlayerController a = Place(40.0f, 20.0f, 0.0f);
-        a.stamina = 0.0f; a.exhausted = true; a.staminaDelay = STAMINA_REGEN_DELAY; a.health.hp = 50.0f;
+        a.stamina = 0.0f; a.exhausted = true; a.staminaDelay = STAMINA_REGEN_DELAY; g_healed = 0.0f;
         Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL) && a.stimLeft == STIM_SECS, "a stim shot starts");
         Check(!PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "a second one is refused while the first is working");
         Run(&a, (Vector2){ 0, 0 }, false, 1.2f);
         Check(!a.exhausted && a.stamina > STAMINA_EXHAUST_RECOVER, "within about a second the exhaustion is over (stamina is past the recovery mark)");
         Run(&a, (Vector2){ 0, 0 }, false, STIM_SECS - 1.2f + 0.05f);
         Check(a.stimLeft == 0.0f && a.stamina >= PLAYER_STAMINA_MAX - 0.01f, "when it ends the bar is full, and it never went past the top");
-        Check(fabsf(a.health.hp - (50.0f + STIM_HEAL)) < 0.2f, "and STIM_HEAL health has come back, no more");
+        Check(fabsf(g_healed - STIM_HEAL) < 0.2f, "and STIM_HEAL health has run out to the host to give back, no more");
         Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "once it is over another can be used");
         PlayerStopStim(&a);
         Check(a.stimLeft == 0.0f && a.stimTotal == 0.0f && a.stimStaminaRate == 0.0f && a.stimHealRate == 0.0f, "stopping it (a session's player who goes down) clears the seconds and the rates");
-        const float stBefore = a.stamina, hpBefore = a.health.hp;
+        const float stBefore = a.stamina, hpBefore = g_healed;
         Run(&a, (Vector2){ 0, 0 }, false, 1.0f);
-        Check(a.stamina - stBefore < 40.0f && fabsf(a.health.hp - hpBefore) < 0.01f, "and nothing is filled or healed after it (only the normal regeneration)");
+        Check(a.stamina - stBefore < 40.0f && fabsf(g_healed - hpBefore) < 0.01f, "and nothing is filled or healed after it (only the normal regeneration)");
         Check(PlayerTryStim(&a, STIM_SECS, STIM_RATE, STIM_HEAL), "a stopped one frees the next");
 
         // Sprinting nearly empty: the stim fills it faster than the sprint drains it, and the sprint is never interrupted.
@@ -1160,7 +1165,7 @@ int main(void)
 
         // Dead players do not take it; a teleport (a new floor) does not carry it over.
         PlayerController dd = Place(40.0f, 20.0f, 0.0f);
-        dd.health.isAlive = false;
+        dd.alive = false;
         Check(!PlayerTryStim(&dd, STIM_SECS, STIM_RATE, STIM_HEAL) && dd.stimLeft == 0.0f, "a dead player cannot use one");
 
         // The controller takes whatever numbers it is given (they are an item's row of items.mdix, not the controller's own).
@@ -1168,27 +1173,27 @@ int main(void)
         Check(!PlayerTryStim(&z, 0.0f, 100.0f, 10.0f) && z.stimLeft == 0.0f && !PlayerTryStim(&z, -1.0f, 100.0f, 10.0f), "a stim that lasts no time is refused, so it is not used up for nothing");
         PlayerController o = Place(40.0f, 20.0f, 0.0f);
         PlayerController ctl2 = o;
-        o.stamina = 0.0f; ctl2.stamina = 0.0f; o.health.hp = 40.0f; ctl2.health.hp = 40.0f;
+        o.stamina = 0.0f; ctl2.stamina = 0.0f; g_healed = 0.0f;
         Check(PlayerTryStim(&o, 2.0f, 30.0f, 10.0f) && o.stimLeft == 2.0f && o.stimTotal == 2.0f, "another row's numbers start, and its time is the total the HUD divides by");
         Run(&o, (Vector2){ 0, 0 }, false, 1.0f);
         Run(&ctl2, (Vector2){ 0, 0 }, false, 1.0f);
         Check(fabsf((o.stamina - ctl2.stamina) - 30.0f) < 1.5f, "stamina gets exactly its own rate a second on top of what regenerates");
-        Check(fabsf(o.health.hp - 45.0f) < 0.3f, "and half its health after half its time");
+        Check(fabsf(g_healed - 5.0f) < 0.3f, "and half its health after half its time");
         Run(&o, (Vector2){ 0, 0 }, false, 1.5f);
-        Check(o.stimLeft == 0.0f && fabsf(o.health.hp - 50.0f) < 0.3f, "after its time it has given exactly its heal");
+        Check(o.stimLeft == 0.0f && fabsf(g_healed - 10.0f) < 0.3f, "after its time it has given exactly its heal");
         // Negative numbers (the loader refuses them, but the controller is not to trust that) give nothing and take nothing.
         PlayerController ng = Place(40.0f, 20.0f, 0.0f), ngc = ng;
-        ng.stamina = ngc.stamina = 60.0f; ng.health.hp = ngc.health.hp = 40.0f;
+        ng.stamina = ngc.stamina = 60.0f; g_healed = 0.0f;
         PlayerTryStim(&ng, 2.0f, -50.0f, -10.0f);
         Run(&ng, (Vector2){ 0, 0 }, false, 1.0f);
         Run(&ngc, (Vector2){ 0, 0 }, false, 1.0f);
         Check(fabsf(ng.stamina - ngc.stamina) < 0.01f, "a negative stamina rate takes none away");
-        Check(fabsf(ng.health.hp - 40.0f) < 0.01f, "a negative heal takes no health away");
+        Check(fabsf(g_healed) < 0.01f, "a negative heal takes no health away");
         PlayerController nh = Place(40.0f, 20.0f, 0.0f);
-        nh.health.hp = 40.0f;
+        g_healed = 0.0f;
         PlayerTryStim(&nh, 2.0f, 30.0f, 0.0f);
         Run(&nh, (Vector2){ 0, 0 }, false, 2.5f);
-        Check(fabsf(nh.health.hp - 40.0f) < 0.01f, "a stim with no heal gives none");
+        Check(fabsf(g_healed) < 0.01f, "a stim with no heal gives none");
     }
 
     printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s");

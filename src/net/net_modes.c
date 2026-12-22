@@ -21,11 +21,12 @@ void NetModes_Set(const NetMode *rows, int n)
 
 void NetModes_Defaults(void)
 {
-    static const NetMode d[2] = {
-        { .id = "team", .name = "TEAM",         .teams = 1, .downed = true,  .respawnSecs = 0.0f, .protectSecs = 0.0f },
-        { .id = "ffa",  .name = "FREE FOR ALL", .teams = 0, .downed = false, .respawnSecs = 5.0f, .protectSecs = 3.0f },
+    static const NetMode d[3] = {
+        { .id = "team", .name = "TEAM",         .teams = 1, .downed = true,  .respawnSecs = 0.0f, .protectSecs = 0.0f, .hosted = true  },
+        { .id = "ffa",  .name = "FREE FOR ALL", .teams = 0, .downed = false, .respawnSecs = 5.0f, .protectSecs = 3.0f, .hosted = true  },
+        { .id = "solo", .name = "SOLO",         .teams = 1, .downed = false, .respawnSecs = 2.6f, .protectSecs = 0.0f, .hosted = false },
     };
-    NetModes_Set(d, 2);
+    NetModes_Set(d, 3);
 }
 
 int NetModes_Count(void) { if (g_n == 0) NetModes_Defaults(); return g_n; }
@@ -42,6 +43,17 @@ int NetModes_Find(const char *id)
     const int n = NetModes_Count();
     for (int i = 0; i < n; ++i) if (strcmp(g_modes[i].id, id) == 0) return i;
     return -1;
+}
+
+int NetModes_NextHosted(int from)
+{
+    const int n = NetModes_Count();
+    if (from < 0 || from >= n) from = 0;
+    for (int k = 1; k <= n; ++k) {
+        const int i = (from + k) % n;
+        if (g_modes[i].hosted) return i;
+    }
+    return from;
 }
 
 int NetMode_Assign(const NetMode *m, const uint8_t teamOf[], const bool present[], int slot)

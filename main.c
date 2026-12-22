@@ -419,7 +419,7 @@ static void NetWalkFrame(void)
     Input_Update(&ictx, &in);
     NetPlay_SetSights(&g_netPlay, me->adsFov, me->aimBlend);   // the view turns less per pixel while zoomed in
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
-    const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
+    const bool standing = me->alive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
     if (!standing) g_netBagOpen = false;
     if (in.healSwap) {                                    // the swap icon beside the heal button
         Inventory bag;
@@ -476,7 +476,7 @@ static void NetWalkFrame(void)
         const float fl = sqrtf((cam.target.x - cam.position.x) * (cam.target.x - cam.position.x) + (cam.target.z - cam.position.z) * (cam.target.z - cam.position.z));
         const float fx = fl > 0.0001f ? (cam.target.x - cam.position.x) / fl : 0.0f, fz = fl > 0.0001f ? (cam.target.z - cam.position.z) / fl : 1.0f;
         Audio_Update(dt, cam.position, fx, fz, in.gesture);
-        AudioEvents_Movement(dt, PlayerSpeed(me), me->isGrounded, me->velocityY, me->sprinting, me->sliding, me->exhausted, me->health.isAlive);
+        AudioEvents_Movement(dt, PlayerSpeed(me), me->isGrounded, me->velocityY, me->sprinting, me->sliding, me->exhausted, me->alive);
     }
     Lighting_UpdateAround((float)GetTime(), cam.position.x, cam.position.z);
     {   // the flashlight: the server's on and charge, the beam's own swing and flicker; the click of the switch and of a battery going in
@@ -648,7 +648,7 @@ static void Frame(void)
     InputContext ictx = { 0 };
     ictx.dt = dt;                                     // the joystick style of fire pad aims at a rate, so it needs the frame's time
     ictx.aimMode = TC_DEFAULT_AIM_MODE;               // how the fire pad aims (a setting, once there is a settings screen)
-    ictx.locked = g_sim.seq != SEQ_NONE || !g_sim.player.health.isAlive;
+    ictx.locked = g_sim.seq != SEQ_NONE || !g_sim.player.alive;
     ictx.walkOnly = g_sim.invOpen;
     ictx.useAvailable = useAvailable;
     WeaponWheel wheel;                                                            // the weapon button: a tap swaps, a hold opens the wheel (the fists and the weapons held: ui/weapon_wheel.h, the entries a session fills the same way)
@@ -658,12 +658,12 @@ static void Frame(void)
     for (int i = 0; i < WHEEL_MAX; ++i) ictx.wheelWeapon[i] = wheel.weapon[i];
     ictx.lightAvailable = Inventory_Has(&g_sim.inv, ITEM_FLASHLIGHT);
     ictx.slideAvailable = GameSim_SlideButtonShown(&g_sim);
-    ictx.reloadAvailable = Arsenal_CanReload(&g_sim.arsenal) && g_sim.player.health.isAlive;
+    ictx.reloadAvailable = Arsenal_CanReload(&g_sim.arsenal) && g_sim.player.alive;
     ictx.diveAvailable = GameSim_DiveButtonShown(&g_sim) && !g_sim.invOpen;       // in the air after a sprinting jump
     QuickUseView quick;                                                           // the heal button: always there, uses the medkit or the stim shot that is selected (inventory/quick_use.h, the same answer a session's HUD will get)
     const int medkits = Inventory_Count(&g_sim.inv, ITEM_MEDKIT), stims = Inventory_Count(&g_sim.inv, ITEM_STIM);
-    QuickUse_Fill(&g_quickUse, &quick, g_sim.player.health.isAlive && g_sim.seq == SEQ_NONE && !g_sim.invOpen, medkits, stims,
-                  g_sim.player.health.hp >= g_sim.player.health.maxHp, g_sim.player.stimLeft > 0.0f);
+    QuickUse_Fill(&g_quickUse, &quick, g_sim.player.alive && g_sim.seq == SEQ_NONE && !g_sim.invOpen, medkits, stims,
+                  g_sim.vit.extra >= VitalsConfig_Get()->maxExtra, g_sim.player.stimLeft > 0.0f);     // (a medkit is extra health: nothing to use one on when that is full)
     ictx.healUsable = quick.usable;
     ictx.healItem = (int)quick.item;
     ictx.healSwapAvailable = quick.canSwap;
@@ -687,7 +687,7 @@ static void Frame(void)
     const float lookRaw = sqrtf(lookDelta.x * lookDelta.x + lookDelta.y * lookDelta.y);
     if (lookRaw > MAX_LOOK_PX) lookDelta = Vector2Scale(lookDelta, MAX_LOOK_PX / lookRaw);
     FrameGraph_Push(rawDt * 1000.0f, lookRaw);
-    if (g_sim.seq == SEQ_NONE && g_sim.player.health.isAlive) PlayerApplyLook(&g_sim.player, lookDelta);
+    if (g_sim.seq == SEQ_NONE && g_sim.player.alive) PlayerApplyLook(&g_sim.player, lookDelta);
     PlayerSyncCamera(&g_sim.player);                        // the camera's direction follows; its position is as the last step left it
 
     const double tInput = GetTime();
@@ -714,12 +714,12 @@ static void Frame(void)
         GameSim_FlatForward(&g_sim, &lfx, &lfz);
         Audio_Update(dt, g_sim.player.camera.position, lfx, lfz, in.gesture);             // a browser opens the sound card only after a touch or a key
         AudioEvents_Movement(dt, sqrtf(g_sim.player.moveVel.x * g_sim.player.moveVel.x + g_sim.player.moveVel.z * g_sim.player.moveVel.z), g_sim.player.isGrounded, g_sim.player.velocityY,
-                             g_sim.player.sprinting, g_sim.player.sliding, g_sim.player.exhausted, g_sim.player.health.isAlive);
-        AudioEvents_Health(g_sim.player.health.hp / g_sim.player.health.maxHp, g_sim.player.health.isAlive);
-        AudioEvents_Ambience(g_sim.player.health.isAlive);
+                             g_sim.player.sprinting, g_sim.player.sliding, g_sim.player.exhausted, g_sim.player.alive);
+        AudioEvents_Health(g_sim.vit.hp / VitalsConfig_Get()->maxHealth, g_sim.player.alive);
+        AudioEvents_Ambience(g_sim.player.alive);
         Vector3 awakeAt = { 0 };
         float awakeDist = 0.0f;
-        const bool awake = g_sim.player.health.isAlive && Enemies_NearestAwake(g_sim.player.position, 40.0f, &awakeAt, &awakeDist);
+        const bool awake = g_sim.player.alive && Enemies_NearestAwake(g_sim.player.position, 40.0f, &awakeAt, &awakeDist);
         AudioEvents_Enemies(dt, awake, awakeAt, awakeDist);
     }
 
@@ -792,7 +792,7 @@ static void Frame(void)
             SubNote(SUB_ENTS, tEnts0, GetTime());
             // The hands and what they hold, over everything else in the 3D view.
             const double tHands0 = GetTime();
-            if (g_sim.player.health.isAlive) {
+            if (g_sim.player.alive) {
                 const float walk01 = PlayerSpeed(&g_sim.player) / PLAYER_WALK_SPEED > 1.5f ? 1.5f : PlayerSpeed(&g_sim.player) / PLAYER_WALK_SPEED;
                 // Aimed and moving left or right, the gun tilts a little toward the move (eased over a tenth of a second).
                 static float strafeSway = 0.0f;
@@ -804,7 +804,7 @@ static void Frame(void)
         EndMode3D();
         const double tScene = GetTime();
 
-        ScreenFx_DrawHealthEffects(screenWidth, screenHeight, g_sim.player.health.hp / g_sim.player.health.maxHp,
+        ScreenFx_DrawHealthEffects(screenWidth, screenHeight, g_sim.vit.hp / VitalsConfig_Get()->maxHealth,
                                    g_sim.player.hitFlash, (float)GetTime());
         if (healFlash > 0.0f) DrawRectangle(0, 0, screenWidth, screenHeight, Fade((Color){ 60, 220, 100, 255 }, 0.22f * healFlash));
         ScreenFx_DrawCrosshairAimed(screenWidth, screenHeight, PlayerAimEase(aimView));
@@ -813,7 +813,7 @@ static void Frame(void)
         if (fade > 0.0f) DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, fade > 1.0f ? 1.0f : fade));
         if (g_sim.fadeOut > 0.0f) DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, g_sim.fadeOut > 1.0f ? 1.0f : g_sim.fadeOut));
 
-        if (!g_sim.player.health.isAlive) {
+        if (!g_sim.player.alive) {
             const float a = g_sim.deathT / DEATH_FADE_SECS;
             DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, a > 1.0f ? 1.0f : a));
             if (a > 0.5f) {
@@ -825,8 +825,8 @@ static void Frame(void)
         // Everything drawn over the view that is not a screen effect: the touch controls, the STATS button and popup, the prompt, the toast.
         {
             HudView hv = { 0 };
-            hv.alive = g_sim.player.health.isAlive; hv.sprinting = g_sim.player.sprinting; hv.sliding = g_sim.player.sliding; hv.exhausted = g_sim.player.exhausted;
-            hv.hp = g_sim.player.health.hp; hv.maxHp = g_sim.player.health.maxHp;
+            hv.alive = g_sim.player.alive; hv.sprinting = g_sim.player.sprinting; hv.sliding = g_sim.player.sliding; hv.exhausted = g_sim.player.exhausted;
+            hv.hp = g_sim.vit.hp; hv.maxHp = VitalsConfig_Get()->maxHealth;
             hv.stamina01 = g_sim.player.stamina / PLAYER_STAMINA_MAX;
             hv.stim01 = g_sim.player.stimTotal > 0.0f ? g_sim.player.stimLeft / g_sim.player.stimTotal : 0.0f;
             hv.exhaustRecover01 = STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX;
@@ -843,7 +843,7 @@ static void Frame(void)
             for (int i = 0; i < WHEEL_MAX; ++i) hv.wheelWeapon[i] = wheel.weapon[i];
             hv.healShown = true; hv.healItem = (int)quick.item; hv.healCount = quick.count; hv.healSwapShown = quick.canSwap; hv.healUseful = quick.useful; hv.healBusy = quick.busy;
             hv.tooTiredToDive = g_sim.player.exhausted || g_sim.player.stamina < STAMINA_DIVE_COST;
-            hv.reloadShown = g_sim.player.health.isAlive && !g_sim.invOpen && (Arsenal_CanReload(&g_sim.arsenal) || g_sim.arsenal.reloading);
+            hv.reloadShown = g_sim.player.alive && !g_sim.invOpen && (Arsenal_CanReload(&g_sim.arsenal) || g_sim.arsenal.reloading);
             hv.weaponWears = held->kind == WEAPON_KIND_MELEE && held->durability > 0;
             hv.weaponCondition = Arsenal_Condition(&g_sim.arsenal, g_sim.arsenal.current);
             hv.durabilityLeft = hv.weaponWears ? held->durability - g_sim.arsenal.wear[g_sim.arsenal.current] : 0;
@@ -879,6 +879,7 @@ static void Frame(void)
             hv.stairCountdown = FloorGame_CountdownLeft(); hv.collapseLeft01 = FloorGame_CollapseLeft01();
             hv.debug = (HudDebug){ g_depthBits, g_msaaSamples, { subMs[SUB_LIGHT], subMs[SUB_WORLD], subMs[SUB_ENTS], subMs[SUB_HANDS] } };
             Hud_Draw(&hv);
+            if (g_sim.player.alive && g_sim.vit.extra > 0.0f) HudExtra_Draw(g_sim.vit.extra / VitalsConfig_Get()->maxExtra);       // the extra health, a bar above the stamina bar while there is some (docs/vitals.md)
             if (TOWER_CHEATS && !g_sim.invOpen) {
                 SoloCheatView cv = { 0 };
                 if (g_sim.cheat & SIMCHEAT_GOD) cv.onMask |= 1u << SCO_GOD;

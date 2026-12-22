@@ -71,41 +71,45 @@ int main(void)
         if (ok) { kx = (float)x * TILE_SIZE; kz = (float)z * TILE_SIZE; z = 99; break; }
     }
 
-    printf("Damage\n");
+    // The controller has no health of its own (docs/vitals.md): a blow is the grace, the effects and the push, and the host takes the damage off the
+    // vitals when it lands (single play's GameSim and a session's server both do; tests/vitals_headless.c holds the numbers).
+    printf("Blows\n");
     PlayerController p = Place(70.0f, 10.0f, 0.0f);
-    Check(p.health.isAlive && p.health.hp == PLAYER_MAX_HP, "starts alive at full health");
-    Check(DamagePlayer(&p, 25.0f, (Vector3){ 66.0f, 0.0f, 10.0f }), "a blow lands");
-    Check(p.health.hp == 75.0f, "and takes 25 off");
+    Check(p.alive && p.hitGrace == 0.0f, "starts up, with no grace");
+    Check(PlayerBlow(&p, (Vector3){ 66.0f, 0.0f, 10.0f }), "a blow lands");
+    Check(p.hitGrace == PLAYER_HIT_GRACE_SECS, "and starts the grace period");
     Check(p.hitFlash == 1.0f && p.shake == 1.0f, "the flash and the camera shake start at full");
-    Check(!DamagePlayer(&p, 25.0f, (Vector3){ 66.0f, 0.0f, 10.0f }) && p.health.hp == 75.0f, "a second blow right away does nothing (grace period)");
+    Check(!PlayerBlow(&p, (Vector3){ 66.0f, 0.0f, 10.0f }), "a second blow right away does nothing (grace period)");
     Run(&p, PLAYER_HIT_GRACE_SECS + 0.1f);
-    Check(DamagePlayer(&p, 25.0f, (Vector3){ 66.0f, 0.0f, 10.0f }) && p.health.hp == 50.0f, "after the grace period the next blow lands");
+    Check(p.hitGrace == 0.0f, "the grace has run out, and does not go below zero");
+    Check(PlayerBlow(&p, (Vector3){ 66.0f, 0.0f, 10.0f }), "after the grace period the next blow lands");
     Run(&p, 1.5f);
     Check(p.hitFlash == 0.0f && p.shake == 0.0f, "flash and shake have faded out");
 
     printf("Knockback\n");
     p = Place(kx, kz, 0.0f);
-    DamagePlayer(&p, 10.0f, (Vector3){ kx - 4.0f, 0.0f, kz });     // blow from the west
+    PlayerBlow(&p, (Vector3){ kx - 4.0f, 0.0f, kz });     // blow from the west
     Run(&p, 1.0f);
     Check(p.position.x - kx > 0.8f && p.position.x - kx < 2.0f, "knocked 1 to 2 m, away from the source");
     Check(fabsf(p.position.z - kz) < 0.01f, "straight along the line from the source");
     Check(fabsf(p.knock.x) < 0.06f && fabsf(p.knock.z) < 0.06f, "and the push has died away");
     p = Place(kx, kz, 1.0f);
-    DamagePlayer(&p, 10.0f, (Vector3){ kx, 0.0f, kz });     // from exactly the same spot
+    PlayerBlow(&p, (Vector3){ kx, 0.0f, kz });     // from exactly the same spot
     Run(&p, 0.5f);
     Check(hypotf(p.position.x - kx, p.position.z - kz) > 0.5f, "a blow from the player's own position still pushes, backwards");
     p = Place(74.0f, 76.0f, 0.0f);                                // the south east bay, 1 m from its west wall
-    DamagePlayer(&p, 10.0f, (Vector3){ 80.0f, 0.0f, 76.0f });     // blow from the east: pushed into the wall
+    PlayerBlow(&p, (Vector3){ 80.0f, 0.0f, 76.0f });     // blow from the east: pushed into the wall
     Run(&p, 1.0f);
     Check(p.position.x >= 73.44f, "a knockback into a wall stops 0.45 m short of it");
 
-    printf("Death and reset\n");
+    printf("Out and reset\n");
     p = Place(70.0f, 10.0f, 0.0f);
-    for (int i = 0; i < 5; ++i) { DamagePlayer(&p, 30.0f, (Vector3){ 66.0f, 0.0f, 10.0f }); Run(&p, PLAYER_HIT_GRACE_SECS + 0.05f); }
-    Check(!p.health.isAlive && p.health.hp == 0.0f, "health stops at zero and the player is dead");
-    Check(!DamagePlayer(&p, 10.0f, (Vector3){ 66.0f, 0.0f, 10.0f }), "the dead cannot be hurt further");
-    ResetPlayerHealth(&p);
-    Check(p.health.isAlive && p.health.hp == PLAYER_MAX_HP && p.hitFlash == 0.0f && p.knock.x == 0.0f, "reset gives full health and clears the effects");
+    p.alive = false;                                              // the host sets it when the vitals say the player is out
+    Check(!PlayerBlow(&p, (Vector3){ 66.0f, 0.0f, 10.0f }) && p.hitGrace == 0.0f && p.hitFlash == 0.0f, "a player who is not up is not hit: no grace, no flash");
+    p.alive = true;
+    PlayerBlow(&p, (Vector3){ 66.0f, 0.0f, 10.0f });
+    ResetPlayerHit(&p);
+    Check(p.alive && p.hitGrace == 0.0f && p.hitFlash == 0.0f && p.shake == 0.0f && p.knock.x == 0.0f, "reset: up, no grace, the effects cleared, nothing pushing");
 
     printf("Vignette curve\n");
     Check(ScreenFx_VignetteStrength(1.0f) == 0.0f && ScreenFx_VignetteStrength(0.75f) == 0.0f, "none at 75% health or above");

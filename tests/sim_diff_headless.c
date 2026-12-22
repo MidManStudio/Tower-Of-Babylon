@@ -164,7 +164,7 @@ static void RunSingle(const Script *sc)
     InitEnemiesSystem();
     GameSim_Begin(&g_sim);
     Loadout(&g_sim);
-    if (sc->prep == PREP_HURT) g_sim.player.health.hp = 40.0f;
+    if (sc->prep == PREP_HURT) g_sim.vit.hp = 40.0f;
     if (sc->prep == PREP_CREATURE) {
         for (int e = 0; e < MAX_FLOOR_ENEMIES; ++e) {
             const Enemy *en = Enemies_At(e);
@@ -177,7 +177,7 @@ static void RunSingle(const Script *sc)
             break;
         }
     } else GameSim_CheatKillAll(&g_sim);
-    g_start.player = g_sim.player; g_start.arsenal = g_sim.arsenal; g_start.inv = g_sim.inv; g_start.torch = g_sim.torch; g_start.hp = g_sim.player.health.hp;
+    g_start.player = g_sim.player; g_start.arsenal = g_sim.arsenal; g_start.inv = g_sim.inv; g_start.torch = g_sim.torch; g_start.hp = g_sim.vit.hp;
     SimEvent ev;
     while (GameSim_PopEvent(&g_sim, &ev)) {}
     g_simEvents = 0;
@@ -185,7 +185,7 @@ static void RunSingle(const Script *sc)
         NetCmd c; sc->cmd(i, &c);
         GameSim_Step(&g_sim, ToSim(&c, &g_sim));
         while (GameSim_PopEvent(&g_sim, &ev)) ++g_simEvents;
-        Fill(&g_a[i], &g_sim.player, g_sim.player.health.hp, 0.0f, &g_sim.arsenal, &g_sim.inv);
+        Fill(&g_a[i], &g_sim.player, g_sim.vit.hp, g_sim.vit.extra, &g_sim.arsenal, &g_sim.inv);
     }
 }
 
@@ -249,9 +249,6 @@ static const Gap KNOWN_GAPS[] = {
     // the session of this build has no creature there, and its own creatures (gvex_world, Flecs) are a different system with different numbers again.
     { "stand beside a creature", O_X, "the creature's blows push the player (WP4)" },
     { "stand beside a creature", O_HP, "single play's creature hits for 10 a blow (WP4)" },
-    // One health model (merge WP3): a medkit heals 40 health in single play (PlayerHealth: 40 -> 80) and gives 40 EXTRA health in a session (NetVitals: health stays 40).
-    { "use a medkit when hurt", O_HP, "medkit: health in single play, extra health in a session (WP3)" },
-    { "use a medkit when hurt", O_EXTRA, "medkit: health in single play, extra health in a session (WP3)" },
     { NULL, 0, NULL }
 };
 static bool IsKnownGap(const char *script, int obs)

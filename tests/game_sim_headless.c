@@ -2,7 +2,7 @@
 // as events), the stair clock and the doors through the whole simulation, death and coming back, the same result at any frame rate, the same
 // result on every run, and a scan that the simulation never reaches for a window, a clock, a sound card or the screen. Run from the
 // project root:
-//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
+//   cc -O2 -std=c99 -DGAME_SIM_HEADLESS_TEST -Isrc -Iraylib/src tests/game_sim_headless.c src/sim/game_sim.c src/net/net_vitals.c src/net/net_modes.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o game_sim_headless
 #ifdef GAME_SIM_HEADLESS_TEST
 
 #include <math.h>
@@ -24,6 +24,7 @@
 #include "obstacles/obstacles.h"
 #include "projectiles/projectiles.h"
 #include "rlgl.h"
+#include "net/net_modes.h"
 #include "sim/game_sim.h"
 #include "swarm/swarm_config.h"
 #include "weapons/pickups.h"
@@ -111,7 +112,17 @@ static void BootSized(unsigned seed, int tiles)
 static SimCmd None(void) { SimCmd c; memset(&c, 0, sizeof c); return c; }
 static void Stp(SimCmd c) { GameSim_Step(&sim, c); Drain(); }
 static void Idle(int n) { for (int i = 0; i < n; ++i) Stp(None()); }
-static void God(void) { if (sim.player.health.isAlive) sim.player.health.hp = sim.player.health.maxHp; }
+static void God(void) { if (sim.player.alive) sim.vit.hp = VitalsConfig_Get()->maxHealth; }
+// The player's health is the vitals (docs/vitals.md), one model in single play and in a session. A blow is what the sim itself does for one: the controller's grace and
+// effects, and if it lands the vitals take the damage. Slay is the test's own kill that ignores the grace.
+static void Hurt(float amount)
+{
+    if (!PlayerBlow(&sim.player, sim.player.position)) return;
+    NetVitals_Damage(&sim.vit, VitalsConfig_Get(), amount);
+    if (sim.vit.status == NETV_DOWNED) NetVitals_Kill(&sim.vit);
+    sim.player.alive = sim.vit.status == NETV_ALIVE;
+}
+static void Slay(void) { NetVitals_Kill(&sim.vit); sim.player.alive = false; }
 static void GoTo(Vector3 p) { TeleportPlayer(&sim.player, p, 0.0f); sim.prevEye = sim.player.camera.position; }
 static Vector3 ConsolePos(void) { float x = 0, z = 0; FloorGame_ConsolePosition(&x, &z); return (Vector3){ x + 0.5f, 0.0f, z }; }
 
@@ -121,7 +132,7 @@ static unsigned WorldHash(void)
 {
     unsigned h = 2166136261u;
     h = Fnv(h, &sim.player.position, sizeof sim.player.position);
-    h = Fnv(h, &sim.player.health.hp, sizeof sim.player.health.hp);
+    h = Fnv(h, &sim.vit.hp, sizeof sim.vit.hp);
     h = Fnv(h, &sim.player.stamina, sizeof sim.player.stamina);
     h = Fnv(h, &sim.window.currentFloor, sizeof sim.window.currentFloor);
     h = Fnv(h, &sim.arsenal.ammo, sizeof sim.arsenal.ammo);
@@ -259,7 +270,7 @@ int main(void)
         Check(floorEv == 1, "the first floor is announced once (the picture makes its lights for it)");
         Check(toastEv == 1, "the stair clock's first message comes out through the same queue");
         Check(junk == 0, "nothing else is said at the start");
-        Check(sim.player.health.isAlive && sim.window.currentFloor == 1 && sim.map == FloorWindow_Current(&sim.window), "the player is alive on floor 1, on the floor the window holds");
+        Check(sim.player.alive && sim.window.currentFloor == 1 && sim.map == FloorWindow_Current(&sim.window), "the player is alive on floor 1, on the floor the window holds");
         Check(sim.seq == SEQ_NONE && sim.steps == 0 && sim.events.count == 0, "no door is moving, no step has run, the queue is empty");
         Check(FloorGame_Phase() == 1, "the clock waits for the console");
     }
@@ -430,7 +441,7 @@ int main(void)
         for (int i = 0; i < 6; ++i) Stp(h);
         Check(sim.player.aimBlend == 0.0f, "with the inventory open there is no aiming");
         sim.invOpen = false;
-        sim.player.health.isAlive = true;
+        sim.player.alive = true;
     }
 
     // An open stretch of the floor to run in: the first spot with floor all round it, and a 13 by 13 tile square made level round it.
@@ -582,10 +593,10 @@ int main(void)
             SimCmd dv2 = fwd; dv2.dive = true;
             Stp(dv2);
             Check(!sim.player.diving && Said("TOO TIRED TO DIVE") && GameSim_DiveButtonShown(&sim), "with too little stamina it says TOO TIRED TO DIVE, and the button stays (drawn orange)");
-            sim.player.health.isAlive = false;
+            sim.player.alive = false;
             Stp(dv2);
             Check(!sim.player.diving, "a dead player does not dive");
-            sim.player.health.isAlive = true;
+            sim.player.alive = true;
         }
     }
 
@@ -593,10 +604,10 @@ int main(void)
     {
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_STIM, 2);
-        DamagePlayer(&sim.player, 30.0f, sim.player.position);
+        Hurt(30.0f);
         sim.player.stamina = 20.0f;
-        sim.player.health.invulnerabilityTimer = 0.0f;
-        const float hp0 = sim.player.health.hp;
+        sim.player.hitGrace = 0.0f;
+        const float hp0 = sim.vit.hp;
         int slot = -1;
         for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_STIM) slot = i;
         TallyClear();
@@ -610,10 +621,10 @@ int main(void)
         Drain();
         Check(Said("STIM SHOT IS STILL WORKING") && Inventory_Count(&sim.inv, ITEM_STIM) == 1, "a second one while it works is refused, and not used up");
         for (int i = 0; i < 30; ++i) Stp(None());                                  // one second
-        Check(sim.player.stamina > 20.0f + 0.8f * Item_StaminaRate(ITEM_STIM) && sim.player.health.hp > hp0 + 2.0f, "a second later stamina is well up and health is coming back");
+        Check(sim.player.stamina > 20.0f + 0.8f * Item_StaminaRate(ITEM_STIM) && sim.vit.hp > hp0 + 2.0f, "a second later stamina is well up and health is coming back");
         for (int i = 0; i < 120; ++i) Stp(None());                                 // five seconds in all
         Check(sim.player.stimLeft == 0.0f && sim.player.stamina >= PLAYER_STAMINA_MAX - 0.01f, "when its time is up the bar is full");
-        Check(sim.player.health.hp > hp0 + Item_HealAmount(ITEM_STIM) - 1.0f, "and the health it gives is back");
+        Check(sim.vit.hp > hp0 + Item_HealAmount(ITEM_STIM) - 1.0f, "and the health it gives is back");
         TallyClear();
         GameSim_UseSlot(&sim, slot);
         Drain();
@@ -647,33 +658,33 @@ int main(void)
             Check(ItemData_Set(timed), "a medkit row with seconds is accepted");
             Boot(1);
             Inventory_Add(&sim.inv, ITEM_MEDKIT, 2);
-            DamagePlayer(&sim.player, 30.0f, sim.player.position);
-            sim.player.health.invulnerabilityTimer = 0.0f;
-            const float hpT = sim.player.health.hp;
+            Hurt(30.0f);
+            sim.player.hitGrace = 0.0f;
+            const float hpT = sim.vit.hp;
             int ms = -1;
             for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_MEDKIT) ms = i;
             TallyClear();
             GameSim_UseSlot(&sim, ms);
             Drain();
-            Check(sim.player.stimLeft > 1.9f && sim.player.health.hp == hpT && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && T.kind[SIMEV_HEAL_FLASH] == 0, "it works over time: nothing healed at once, no green flash, one used");
+            Check(sim.player.stimLeft > 1.9f && sim.vit.hp == hpT && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && T.kind[SIMEV_HEAL_FLASH] == 0, "it works over time: nothing healed at once, no green flash, one used");
             TallyClear();
             GameSim_UseSlot(&sim, ms);
             Drain();
             Check(Said("MEDKIT IS STILL WORKING") && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a second one while it works is refused, by the item's own name, and not used up");
             for (int i = 0; i < 90; ++i) Stp(None());
-            Check(sim.player.stimLeft == 0.0f && fabsf(sim.player.health.hp - (hpT + 20.0f)) < 0.5f, "and in its time it gave exactly its heal");
+            Check(sim.player.stimLeft == 0.0f && fabsf(sim.vit.hp - (hpT + 20.0f)) < 0.5f, "and in its time it gave exactly its heal");
             Check(ItemData_Set(shipped) && Item_EffectSecs(ITEM_MEDKIT) == 0.0f && Item_HealAmount(ITEM_MEDKIT) == 40.0f, "the shipped rows go back in");
             Boot(1);
             Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
-            DamagePlayer(&sim.player, 60.0f, sim.player.position);                  // down to 40, so a heal of 40 is not cut off at the top
-            sim.player.health.invulnerabilityTimer = 0.0f;
-            const float hpM = sim.player.health.hp;
+            Hurt(60.0f);                                                            // down to 40: the health a medkit does not touch
+            sim.player.hitGrace = 0.0f;
+            const float hpM = sim.vit.hp, extraM = sim.vit.extra;
             ms = -1;
             for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_MEDKIT) ms = i;
             TallyClear();
             GameSim_UseSlot(&sim, ms);
             Drain();
-            Check(sim.player.health.hp == hpM + 40.0f && sim.player.stimLeft == 0.0f && T.kind[SIMEV_HEAL_FLASH] == 1, "and a medkit heals 40 at once with the green flash again");
+            Check(sim.vit.extra == extraM + Item_HealAmount(ITEM_MEDKIT) && sim.vit.hp == hpM && sim.player.stimLeft == 0.0f && T.kind[SIMEV_HEAL_FLASH] == 1, "and a medkit gives 40 EXTRA health at once (the health stays) with the green flash again");
         }
     }
 
@@ -765,25 +776,25 @@ int main(void)
     printf("\n-- being hurt\n");
     {
         Boot(1);
-        const float full = sim.player.health.maxHp;
+        const float full = VitalsConfig_Get()->maxHealth;
         Vector3 p = sim.swarm.core; p.y = 0.0f; p.x += 0.4f;
         GoTo(p);
         for (int i = 0; i < 150 && T.snd[SIMSND_HURT] == 0; ++i) Stp(None());
-        Check(T.snd[SIMSND_HURT] >= 1 && sim.player.health.hp < full, "standing in the swarm: the hurt sound, and the health really goes down");
+        Check(T.snd[SIMSND_HURT] >= 1 && sim.vit.hp < full, "standing in the swarm: the hurt sound, and the health really goes down");
     }
 
     printf("\n-- the medkit\n");
     {
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
-        DamagePlayer(&sim.player, 40.0f, sim.player.position);
-        const float before = sim.player.health.hp;
+        Hurt(40.0f);
+        const float before = sim.vit.extra;
         int slot = -1;
         for (int i = 0; i < INV_SLOTS; ++i) if (sim.inv.slots[i].item == ITEM_MEDKIT) slot = i;
         TallyClear();
         GameSim_UseSlot(&sim, slot);
         Drain();
-        Check(sim.player.health.hp > before, "using a medkit heals");
+        Check(sim.vit.extra > before, "using a medkit gives extra health (the one health model of a session)");
         Check(T.kind[SIMEV_HEAL_FLASH] == 1, "and asks for the green flash, once");
         Check(T.snd[SIMSND_USEITEM] == 1 && Said("USED"), "and says what was used, with the sound");
         Check(!Inventory_Has(&sim.inv, ITEM_MEDKIT), "and the medkit is gone from the bag");
@@ -922,15 +933,79 @@ int main(void)
     printf("\n-- death, and coming back\n");
     {
         Boot(1);
-        DamagePlayer(&sim.player, 100000.0f, sim.player.position);
-        Check(!sim.player.health.isAlive, "the player is dead (the test's own set-up)");
+        Slay();
+        Check(!sim.player.alive, "the player is dead (the test's own set-up)");
         TallyClear();
         int back = -1;
-        for (int i = 0; i < 200; ++i) { Stp(None()); if (sim.player.health.isAlive) { back = i + 1; break; } }
+        for (int i = 0; i < 200; ++i) { Stp(None()); if (sim.player.alive) { back = i + 1; break; } }
         Check(back >= 76 && back <= 80, "the player comes back after DEATH_TOTAL_SECS (2.6 s: 78 steps)");
         Check(T.kind[SIMEV_RESET_AUDIO] == 1 && T.kind[SIMEV_FADE_IN] == 1, "coming back resets the sound system once and fades in once");
-        Check(Near(sim.player.health.hp, sim.player.health.maxHp, 0.001f) && sim.deathT == 0.0f, "with full health, and the death clock stopped");
+        Check(Near(sim.vit.hp, VitalsConfig_Get()->maxHealth, 0.001f) && sim.deathT == 0.0f, "with full health, and the death clock stopped");
         Check(sim.window.currentFloor == 1, "on the same floor");
+    }
+
+    printf("\n-- health: the one model of a session (docs/vitals.md), and the SOLO row of modes.mdix\n");
+    {
+        const VitalsConfig *vc = VitalsConfig_Get();
+        Boot(1);
+        sim.vit.extra = 20.0f;
+        Hurt(30.0f);
+        Check(Near(sim.vit.extra, 0.0f, 0.001f) && Near(sim.vit.hp, vc->maxHealth - 10.0f, 0.001f), "extra health takes a blow first, the health what is left of it");
+        const float hurt = sim.vit.hp;
+        Hurt(30.0f);
+        Check(Near(sim.vit.hp, hurt, 0.001f), "a second blow inside the grace period does nothing");
+        sim.player.hitGrace = 0.0f;
+        for (int i = 0; i < (int)((vc->regenDelay - 1.0f) * 30.0f); ++i) Stp(None());
+        Check(Near(sim.vit.hp, hurt, 0.001f), "no health comes back until regen_delay has gone by without a hit");
+        for (int i = 0; i < (int)(3.0f * 30.0f); ++i) Stp(None());
+        Check(sim.vit.hp > hurt + 1.0f, "and then it does (single play has the regeneration of a session)");
+        for (int i = 0; i < 4 * 30; ++i) Stp(None());
+        Check(Near(sim.vit.hp, vc->maxHealth, 0.001f), "up to the full health, and no further");
+
+        // The sim's own blows, from the worm swarm: with no downed state the player is out at once.
+        Boot(1);
+        Vector3 at = sim.swarm.core; at.y = 0.0f; at.x += 0.4f;
+        GoTo(at);
+        int sawDowned = 0, died = -1, lastDrop = -1000, tooClose = 0, drops = 0;
+        float lastHp = sim.vit.hp;
+        for (int i = 0; i < 1500; ++i) {
+            Stp(None());
+            if (sim.vit.status == NETV_DOWNED) sawDowned = 1;
+            if (sim.vit.hp < lastHp - 0.001f) { if (i - lastDrop < (int)(PLAYER_HIT_GRACE_SECS * 30.0f) - 1) tooClose = 1; lastDrop = i; ++drops; }
+            lastHp = sim.vit.hp;
+            if (!sim.player.alive) { died = i; break; }
+        }
+        Check(drops >= 2 && !tooClose, "the sim's own blows keep to the grace period: no two of them within PLAYER_HIT_GRACE_SECS");
+        Check(died >= 0 && !sawDowned && sim.vit.status == NETV_AUDIENCE && sim.vit.hp == 0.0f, "standing in the swarm to the end: the player is out at once at 0 health, never downed (the SOLO row has downed 0)");
+
+        // The time to come back is the respawn_secs of the SOLO row.
+        NetMode rows[NET_MODE_MAX]; const int nRows = NetModes_Count();
+        for (int i = 0; i < nRows; ++i) rows[i] = *NetModes_Get(i);
+        const int solo = NetModes_Find("solo");
+        Check(solo >= 0 && !rows[solo].downed && rows[solo].respawnSecs == DEATH_TOTAL_SECS, "(set up: the table has a SOLO row, no downed state, the respawn time of the fade)");
+        rows[solo].respawnSecs = 1.0f;
+        NetModes_Set(rows, nRows);
+        Boot(1); Slay();
+        int back = -1;
+        for (int i = 0; i < 200; ++i) { Stp(None()); if (sim.player.alive) { back = i + 1; break; } }
+        Check(back >= 28 && back <= 32, "with the row set to 1 s the player comes back after about 30 steps, not 78: the time is the row's");
+        rows[solo].respawnSecs = DEATH_TOTAL_SECS;
+        NetModes_Set(rows, nRows);
+
+        // Dying starts the match again: floor one, a new run.
+        Boot(1);
+        GameSim_JumpToFloor(&sim, 3, 45);
+        Inventory_Add(&sim.inv, ITEM_MEDKIT, 2);
+        sim.cheat |= SIMCHEAT_AMMO;
+        const unsigned long stepsBefore = sim.steps;
+        Check(sim.window.currentFloor == 3 && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 2, "(set up: on floor 3 with two medkits)");
+        Drain(); TallyClear();                              // (what the jump to floor 3 queued is not the restart's)
+        Slay();
+        for (int i = 0; i < 90; ++i) Stp(None());
+        Check(sim.player.alive && sim.window.currentFloor == 1 && sim.map == FloorWindow_Current(&sim.window), "after the death the player is alive on floor ONE (the match restarted, not the floor)");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0 && sim.arsenal.current == WEAPON_HANDS && Near(sim.vit.hp, VitalsConfig_Get()->maxHealth, 0.001f) && sim.vit.status == NETV_ALIVE, "a new run: an empty bag, the fists in hand, full health");
+        Check((sim.cheat & SIMCHEAT_AMMO) != 0 && sim.steps == stepsBefore + 90 && sim.deathT == 0.0f, "what was switched on for testing stays on, and the count of steps goes on");
+        Check(T.kind[SIMEV_FLOOR] == 1 && T.kind[SIMEV_FADE_IN] == 1 && T.kind[SIMEV_RESET_AUDIO] == 1, "the screen is told once: the floor, the fade in, the sound reset");
     }
 
     printf("\n-- the queue does not fill up when nobody takes from it\n");
@@ -1047,20 +1122,20 @@ int main(void)
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 2);
         Inventory_Add(&sim.inv, ITEM_STIM, 2);
-        sim.player.health.hp = 50.0f;
+        sim.vit.extra = 10.0f;
         TallyClear();
         SimCmd c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && fabsf(sim.player.health.hp - (50.0f + Item_HealAmount(ITEM_MEDKIT))) < 0.5f, "the heal button's command with the medkit selected uses one medkit from the bag, and its health comes back");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && fabsf(sim.vit.extra - (10.0f + Item_HealAmount(ITEM_MEDKIT))) < 0.5f, "the heal button's command with the medkit selected uses one medkit from the bag, and its extra health comes back");
         Check(T.kind[SIMEV_HEAL_FLASH] == 1 && T.snd[SIMSND_USEITEM] == 1, "with the green flash and the sound, as from the inventory");
         TallyClear();
         Stp(None());
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "and a command is one use: a step with no press uses nothing");
-        sim.player.health.hp = sim.player.health.maxHp;
+        sim.vit.extra = VitalsConfig_Get()->maxExtra;
         TallyClear();
         c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a medkit at full health is kept (the inventory's rule: the button does not waste it)");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a medkit with the extra health full is kept (the inventory's rule: the button does not waste it)");
         TallyClear();
         c = None(); c.useItem = ITEM_STIM;
         Stp(c);
@@ -1069,7 +1144,7 @@ int main(void)
         c = None(); c.useItem = ITEM_STIM;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_STIM) == 1 && Said("STIM SHOT IS STILL WORKING"), "a second press while it works is refused and the item is kept");
-        sim.player.health.hp = 40.0f;
+        sim.vit.extra = 0.0f;
         c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
         Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "the last medkit goes with one press, while a stim shot is working");
@@ -1080,16 +1155,16 @@ int main(void)
         // not while the inventory is open, not while a door opens, not when dead
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
-        sim.player.health.hp = 30.0f;
+        sim.vit.extra = 0.0f;
         sim.invOpen = true;
         c = None(); c.useItem = ITEM_MEDKIT;
         Stp(c);
-        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && sim.player.health.hp <= 31.0f, "with the inventory open the button's command does nothing (only walking is live)");
+        Check(Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1 && sim.vit.extra <= 1.0f, "with the inventory open the button's command does nothing (only walking is live)");
         sim.invOpen = false;
         Check(GameSim_UseItem(&sim, ITEM_MEDKIT) && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 0, "GameSim_UseItem finds the item in whatever slot it is in");
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
-        sim.player.health.hp = 0.0f; sim.player.health.isAlive = false;
+        Slay();
         Check(!GameSim_UseItem(&sim, ITEM_MEDKIT) && Inventory_Count(&sim.inv, ITEM_MEDKIT) == 1, "a player who is dead uses nothing");
         Boot(1);
         Inventory_Add(&sim.inv, ITEM_MEDKIT, 1);
@@ -1132,7 +1207,7 @@ int main(void)
         Stp(c);
         Check(sim.arsenal.current == before, "with the inventory open the pick does nothing");
         sim.invOpen = false;
-        sim.player.health.isAlive = false;
+        sim.player.alive = false;
         c = None(); c.equip = WEAPON_HANDS + 1;
         Stp(c);
         Check(sim.arsenal.current == before, "and a player who is dead takes nothing in hand");

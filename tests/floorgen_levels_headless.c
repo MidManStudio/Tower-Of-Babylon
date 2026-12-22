@@ -440,7 +440,7 @@ static void PlayerChecks(void)
         p.position.y = LEVEL_HEIGHT; p.isGrounded = false;
         minY = 99.0f;
         Walk(&p, f, (Vector2){ 0, 0 }, 0, 3.0f, &minY, NULL);
-        Check(p.isGrounded && fabsf(p.position.y) < 0.01f && minY >= -0.001f && p.health.isAlive, "over the drop the player falls to the floor and stops on it, unhurt");
+        Check(p.isGrounded && fabsf(p.position.y) < 0.01f && minY >= -0.001f && p.alive, "over the drop the player falls to the floor and stops on it, unhurt");
         PlayerController q = Place((Vector3){ TileW(dx), 5.0f, TileW(dz) }, 0.0f);
         Walk(&q, f, (Vector2){ 0, 0 }, 0, 2.0f, NULL, NULL);
         Check(fabsf(q.position.y) < 0.01f, "from half way down it falls the rest");

@@ -7,7 +7,6 @@
 
 #include "raylib.h"
 #include <stdbool.h>
-#include "../shared/health.h"
 #include "../dungeon/dungeon_types.h"
 
 typedef struct {
@@ -24,8 +23,10 @@ typedef struct {
     float fireCooldown;
     float fireRate;
 
-    // Health and the effects of being hit
-    HealthComponent health;   // invulnerabilityTimer is the short grace period after a hit
+    // Being hit. The player's HEALTH is not here: it is the one model of docs/vitals.md (NetVitals), kept by the host (single play's GameSim, a session's server).
+    // The controller keeps what its own rules read: whether the player is up, and the short grace after a blow.
+    bool  alive;              // the host sets it from the health (true by default): the rules for a living player (sprint, slide, dive, lean, stim) read it
+    float hitGrace;           // seconds left in which a blow does nothing: after a hit (PLAYER_HIT_GRACE_SECS) and, if the dive gives one, from a dive
     float hitFlash;           // 1 right after a hit, fades to 0: drives the red flash
     float shake;              // 1 right after a hit, fades to 0: drives the camera shake
     float shakeClock;

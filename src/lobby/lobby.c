@@ -83,7 +83,7 @@ static void Activate(Lobby *l, LobbyButton b)
         case LB_CHARACTER: l->want = LOBBY_WANT_CHARACTER; break;
         case LB_PLAY:      l->want = LOBBY_WANT_PLAY; break;
         case LB_HOST:      l->want = LOBBY_WANT_HOST; break;
-        case LB_MODE:      l->mode = (l->mode + 1) % NetModes_Count(); break;                              // the next game mode, round to the first again; nothing is asked of the game
+        case LB_MODE:      l->mode = NetModes_NextHosted(l->mode); break;                              // the next game mode, round to the first again; nothing is asked of the game
         case LB_FIND:      l->screen = LOBBY_FIND; l->focus = LOBBY_FOCUS_BACK; l->scroll = 0; break;   // the search itself starts in Lobby_Update
         default: break;
     }

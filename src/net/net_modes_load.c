@@ -68,6 +68,7 @@ bool ModesConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
         m->downed = Num(&r, i, "downed", 0.0f, 1.0f) >= 0.5f;
         m->respawnSecs = Num(&r, i, "respawn_secs", 0.0f, 120.0f);
         m->protectSecs = Num(&r, i, "protect_secs", 0.0f, 30.0f);
+        m->hosted = Num(&r, i, "hosted", 0.0f, 1.0f) >= 0.5f;
         if (!r.ok) return false;
         for (int j = 0; j < i; ++j) {
             if (strcmp(rows[j].id, m->id) == 0) {
@@ -78,6 +79,7 @@ bool ModesConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
             }
         }
     }
+    if (!rows[0].hosted) { Fail(&r, "modes[0].hosted", "the first mode is the one a game starts with, so a host must be able to open it"); return false; }
     NetModes_Set(rows, n);
     return true;
 }

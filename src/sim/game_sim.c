@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "raymath.h"
+#include "../net/net_modes.h"
+#include "../obstacles/obstacles.h"
 #include "../projectiles/projectiles.h"
 #include "../weapons/gunfire.h"
 #include "../weapons/pickups.h"
@@ -154,9 +156,34 @@ static void SpawnPoint(const GameSim *s, const FloorMap *map, Vector3 *pos, floa
     *yaw = 0.0f;
 }
 
+// ---- health: the one model ---------------------------------------------------------------------------------------
+// Single play keeps the player's health in NetVitals, as a session does (docs/vitals.md), and its rules for being out are the SOLO row of modes.mdix: no
+// downed state, back after respawn_secs. The controller only knows whether the player is up (`alive`) and the grace after a blow.
+static const NetMode *SoloMode(void)
+{
+    static const NetMode fallback = { .id = "solo", .name = "SOLO", .teams = 1, .downed = false, .respawnSecs = DEATH_TOTAL_SECS, .protectSecs = 0.0f, .hosted = false };       // a modes.mdix with no such row: the same numbers
+    const int i = NetModes_Find("solo");
+    return i >= 0 ? NetModes_Get(i) : &fallback;
+}
+
+static void SyncAlive(GameSim *s)
+{
+    if (!SoloMode()->downed && s->vit.status == NETV_DOWNED) NetVitals_Kill(&s->vit);        // at 0 health a player of this mode is out at once
+    s->player.alive = s->vit.status == NETV_ALIVE;
+}
+
+// Health taken (a blow, a fall): the extra health goes first. True when it changed anything.
+static bool Hurt(GameSim *s, float amount)
+{
+    const bool hurt = NetVitals_Damage(&s->vit, VitalsConfig_Get(), amount);
+    SyncAlive(s);
+    return hurt;
+}
+
 static void RespawnPlayer(GameSim *s)
 {
-    ResetPlayerHealth(&s->player);
+    ResetPlayerHit(&s->player);
+    NetVitals_Init(&s->vit, VitalsConfig_Get());
     Vector3 pos;
     float yaw;
     SpawnPoint(s, s->map, &pos, &yaw);
@@ -176,6 +203,27 @@ static void RespawnPlayer(GameSim *s)
     s->deathT = 0.0f;
     if (s->torch.on) Flashlight_Toggle(&s->torch);       // it comes back switched off, with what charge it had
     SimEvents_Push(&s->events, SIMEV_RESET_AUDIO, 0);
+}
+
+// A death in single play restarts the match (the SOLO mode, docs/modes.md): the same tower from floor one, a new run with nothing in the bag and the fists in hand.
+// What the player switched on for testing (the cheats) stays on. The file-scope modules (creatures, shots, props) are started again as a new game starts them.
+static void RestartRun(GameSim *s)
+{
+    const uint32_t seed = s->window.towerSeed;
+    const int tiles = s->window.tiles;
+    const unsigned cheat = s->cheat;
+    const unsigned long steps = s->steps;                    // the count of steps that have run goes on (a run that is started again is not a new clock)
+    GameSim_InitSized(s, seed, tiles);
+    s->steps = steps;
+    InitObstaclesSystem();
+    InitProjectilesSystem();
+    InitEnemiesSystem();
+    s->cheat = cheat;
+    GameSim_Begin(s);
+    SimOut_Bind(&s->events);
+    SimEvents_Push(&s->events, SIMEV_FADE_IN, 0);
+    SimEvents_Push(&s->events, SIMEV_RESET_AUDIO, 0);
+    SimOut_Bind(NULL);
 }
 
 // ---- inventory actions ---------------------------------------------------------------------------
@@ -261,7 +309,7 @@ static void LoadBattery(GameSim *s)
 static void ToggleTorch(GameSim *s)
 {
     float added;
-    const TorchResult r = TorchRules_Toggle(&s->inv, &s->torch, s->player.health.isAlive, &added);
+    const TorchResult r = TorchRules_Toggle(&s->inv, &s->torch, s->player.alive, &added);
     SayTorch(s, r, added);
 }
 
@@ -283,12 +331,12 @@ static void UseSlotImpl(GameSim *s, int slot)
     if (use == BAGUSE_BATTERY) { LoadBattery(s); return; }
     if (use == BAGUSE_TIMED) { UseTimed(s, slot, item); return; }
     if (use == BAGUSE_HEAL) {
-        if (HealPlayer(&s->player, Item_HealAmount(item))) {
+        if (NetVitals_GiveExtra(&s->vit, VitalsConfig_Get(), Item_HealAmount(item))) {         // a medkit is extra health, as in a session
             Inventory_RemoveAt(&s->inv, slot, 1);
             Inventory_Post(&s->inv, INV_EV_USED, item, 1);
             SimEvents_Push(&s->events, SIMEV_HEAL_FLASH, 0);
         } else {
-            Say(s, "HEALTH IS FULL");
+            Say(s, "EXTRA HEALTH IS FULL");
         }
     }
 }
@@ -314,7 +362,7 @@ static void EquipSlotImpl(GameSim *s, int slot)
 void GameSim_DropSlot(GameSim *s, int slot)  { DropSlotImpl(s, slot);  DrainInventory(s); }
 bool GameSim_UseItem(GameSim *s, ItemId item)
 {
-    if (!s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE) return false;
     const int i = BagRules_FirstSlot(&s->inv, item);
     if (i < 0) return false;
     GameSim_UseSlot(s, i);
@@ -335,7 +383,7 @@ float GameSim_SpreadDeg(const GameSim *s)
 }
 
 // The slide button is there only while the player is running forward (or sliding): a slide starts from a forward sprint.
-bool GameSim_SlideButtonShown(const GameSim *s) { return s->player.health.isAlive && (PlayerSprintingForward(&s->player) || s->player.sliding); }
+bool GameSim_SlideButtonShown(const GameSim *s) { return s->player.alive && (PlayerSprintingForward(&s->player) || s->player.sliding); }
 
 // The dive button is there in the air after a sprinting jump, until the dive starts (it is drawn in the slide button's place).
 bool GameSim_DiveButtonShown(const GameSim *s) { return PlayerDiveAvailable(&s->player); }
@@ -346,15 +394,16 @@ void GameSim_FindNear(const GameSim *s, int *nearDoor, int *nearPickup, bool *ne
     *nearDoor = -1;
     if (s->seq == SEQ_NONE) *nearDoor = Stair_PortalNear(s->map, s->player.position);
     *nearPickup = -1;
-    if (s->seq == SEQ_NONE && s->player.health.isAlive && *nearDoor < 0) *nearPickup = Pickups_NearestWeapon(s->player.position, PICKUP_REACH);
+    if (s->seq == SEQ_NONE && s->player.alive && *nearDoor < 0) *nearPickup = Pickups_NearestWeapon(s->player.position, PICKUP_REACH);
     // The unlock console: USE is held there, not tapped. A door or a pickup in reach comes first.
-    *nearConsole = *nearDoor < 0 && *nearPickup < 0 && s->seq == SEQ_NONE && s->player.health.isAlive && FloorGame_NearConsole(s->player.position);
+    *nearConsole = *nearDoor < 0 && *nearPickup < 0 && s->seq == SEQ_NONE && s->player.alive && FloorGame_NearConsole(s->player.position);
 }
 
 // One step of the rules. cmd is what the player wanted since the last step.
 void GameSim_Step(GameSim *s, SimCmd cmd)
 {
     const float dt = SIM_STEP_SECS;
+    bool restart = false;                         // the player has been out long enough: the run starts again when this step is done
     SimOut_Bind(&s->events);                      // the stair clock (floor/floor_game.c) posts its sounds and messages to the same queue
     if (s->blockToastT > 0.0f) s->blockToastT -= dt;
     Enemies_BeginTick();                          // remembers where the monsters are, for drawing between steps
@@ -364,7 +413,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     Pickups_Update(dt);
 
     // Ammo boxes are picked up by walking over them; a weapon or a medkit needs the USE button.
-    if (s->seq == SEQ_NONE && s->player.health.isAlive) {
+    if (s->seq == SEQ_NONE && s->player.alive) {
         ItemId blocked;
         BagRules_CollectAmmo(&s->inv, Pickups_Pool(), s->player.position, &blocked);
         if (blocked != ITEM_NONE && s->blockToastT <= 0.0f) { SayF(s, "%s FULL", Item_Name(blocked)); s->blockToastT = 2.0f; }
@@ -373,14 +422,14 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     GameSim_FindNear(s, &nearDoor, &nearPickup, &nearConsole);
 
     // Nothing is live while a door opens or the player is dead, and with the inventory open only walking is.
-    if (s->seq != SEQ_NONE || !s->player.health.isAlive || s->invOpen) {
+    if (s->seq != SEQ_NONE || !s->player.alive || s->invOpen) {
         cmd.jump = cmd.fire = cmd.fireHeld = cmd.use = cmd.swap = cmd.light = cmd.slide = cmd.reload = cmd.useHeld = cmd.dive = false;
         cmd.equip = cmd.useItem = 0;
-        if (s->seq != SEQ_NONE || !s->player.health.isAlive) cmd.move = (Vector2){ 0 };
+        if (s->seq != SEQ_NONE || !s->player.alive) cmd.move = (Vector2){ 0 };
     }
     if (cmd.light && Inventory_Has(&s->inv, ITEM_FLASHLIGHT)) ToggleTorch(s);
     if (cmd.useItem) GameSim_UseItem(s, (ItemId)cmd.useItem);
-    if (cmd.equip && s->seq == SEQ_NONE && s->player.health.isAlive) {              // the weapon wheel: take that weapon in hand (the fists, or one that is held)
+    if (cmd.equip && s->seq == SEQ_NONE && s->player.alive) {              // the weapon wheel: take that weapon in hand (the fists, or one that is held)
         const int w = cmd.equip - 1;
         if (w >= 0 && w < WEAPON_COUNT && (w == WEAPON_HANDS || s->arsenal.owned[w])) Arsenal_Equip(&s->arsenal, (WeaponId)w);
     }
@@ -389,7 +438,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 
     // A portal that has not opened yet: USE only says so (an open one takes whoever steps into it, below).
     if (cmd.use && nearDoor >= 0 && !FloorGame_PortalOpen()) Say(s, "THE PORTAL IS LOCKED. DO THE TERMINAL");
-    if (cmd.use && nearDoor < 0 && nearPickup >= 0 && s->seq == SEQ_NONE && s->player.health.isAlive) {
+    if (cmd.use && nearDoor < 0 && nearPickup >= 0 && s->seq == SEQ_NONE && s->player.alive) {
         ItemId item;
         int count;
         if (BagRules_Take(&s->inv, Pickups_Pool(), nearPickup, &item, &count)) {
@@ -410,8 +459,8 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
             Inventory_Post(&s->inv, INV_EV_FULL, item, count);
         }
     }
-    if (cmd.swap && s->seq == SEQ_NONE && s->player.health.isAlive) Arsenal_Cycle(&s->arsenal);
-    if (s->seq != SEQ_NONE || !s->player.health.isAlive) {
+    if (cmd.swap && s->seq == SEQ_NONE && s->player.alive) Arsenal_Cycle(&s->arsenal);
+    if (s->seq != SEQ_NONE || !s->player.alive) {
         cmd.move = (Vector2){ 0 };
         cmd.jump = false;
         cmd.fire = false;
@@ -435,10 +484,13 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     s->player.leanAllowed = Weapon_Def(s->arsenal.current)->kind == WEAPON_KIND_GUN;
     s->player.speedMul = (s->cheat & SIMCHEAT_FAST) ? 2.0f : 0.0f;                 // 0 is the ordinary speed
     if (s->cheat & SIMCHEAT_STAMINA) { s->player.stamina = PLAYER_STAMINA_MAX; s->player.staminaDelay = 0.0f; s->player.exhausted = false; }
+    const float stimBefore = s->player.stimLeft;
     PlayerStep(&s->player, cmd.move, dt, s->map);
-    if (s->player.landedDrop > PLAYER_FALL_SAFE_DROP && s->player.health.isAlive && !(s->cheat & SIMCHEAT_GOD)) {      // a long fall (off a deck) costs health
-        ApplyDamage(&s->player.health, PlayerFallDamage(s->player.landedDrop));
-        s->player.health.invulnerabilityTimer = PLAYER_HIT_GRACE_SECS;
+    if (s->player.stimLeft < stimBefore)                                                // a stim shot gives its health back as it runs out, as the server does for a player
+        NetVitals_Heal(&s->vit, VitalsConfig_Get(), s->player.stimHealRate * (stimBefore - s->player.stimLeft));
+    if (s->player.landedDrop > PLAYER_FALL_SAFE_DROP && s->player.alive && !(s->cheat & SIMCHEAT_GOD)) {      // a long fall (off a deck) costs health
+        Hurt(s, PlayerFallDamage(s->player.landedDrop));
+        s->player.hitGrace = PLAYER_HIT_GRACE_SECS;
         s->player.hitFlash = 1.0f;
         s->player.shake = 1.0f;
         Snd(s, SIMSND_HURT, 0);
@@ -451,7 +503,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
         const bool open = FloorGame_PortalOpen();
         for (int c = 0; c < CORNERS; ++c) s->portalOpen[c] = (open && Floor_StairActive(s->map, c)) ? 1.0f : 0.0f;
     }
-    if (s->seq == SEQ_NONE && s->player.health.isAlive && FloorGame_PortalOpen()) {
+    if (s->seq == SEQ_NONE && s->player.alive && FloorGame_PortalOpen()) {
         const int c = Stair_PortalNear(s->map, s->player.position);
         if (c >= 0) { s->seq = SEQ_FADING; s->seqDoor = c; s->fadeOut = 0.0f; Snd(s, SIMSND_DOOR, 0); }       // a player who steps into an open portal is taken through it
     }
@@ -515,48 +567,50 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     if (weaponEv.shot) { s->gunNoiseT = weaponEv.def->noiseSecs; s->gunNoiseM = weaponEv.def->noiseMetres; }   // each gun is as loud as its row says
     else if (s->gunNoiseT > 0.0f) s->gunNoiseT -= dt;
     {
-        const float steps = s->player.health.isAlive ? PlayerNoise(&s->player) : 0.0f;
+        const float steps = s->player.alive ? PlayerNoise(&s->player) : 0.0f;
         Enemies_SetPlayerNoise(s->gunNoiseT > 0.0f ? (steps > s->gunNoiseM ? steps : s->gunNoiseM) : steps);
     }
     Enemies_SetPlayerEye(s->player.camera.position.y - s->player.position.y);     // lying or diving, the player is lower and a low wall hides it
     UpdateEnemiesSystem(dt, s->player.position, s->map);
-    const SwarmTarget swarmTarget = { s->player.position, s->player.radius, s->player.height, s->player.health.isAlive };
+    const SwarmTarget swarmTarget = { s->player.position, s->player.radius, s->player.height, s->player.alive };
     Swarm_Step(&s->swarm, dt, s->map, &swarmTarget);            // the swarm crawls on, wakes, and is pushed out of walls and the player
 
     // The stair clock: the console, the countdown, the collapse. Whoever is still on a floor that has fallen dies.
     {
-        FloorGameIn fin = { dt, s->map, s->player.position, s->player.health.isAlive, cmd.useHeld && nearConsole && !s->invOpen, s->window.currentFloor,
+        FloorGameIn fin = { dt, s->map, s->player.position, s->player.alive, cmd.useHeld && nearConsole && !s->invOpen, s->window.currentFloor,
                             cmd.use && !s->invOpen, cmd.useHeld && !s->invOpen };
         FloorGameOut fout;
         FloorGame_Tick(&fin, &fout);
         Floor_ElevatorDoorSet(s->map, FloorGame_ElevatorPassable());       // the elevator's door is part of the map
         if (fout.elevatorArrived && s->seq == SEQ_NONE) { s->seq = SEQ_FADING; s->seqDoor = -1; s->fadeOut = 0.0f; }
-        if (fout.killPlayer && s->player.health.isAlive) { ApplyDamage(&s->player.health, s->player.health.maxHp * 10.0f); Say(s, "THE FLOOR GAVE WAY"); }
+        if (fout.killPlayer && s->player.alive) { NetVitals_Kill(&s->vit); SyncAlive(s); Say(s, "THE FLOOR GAVE WAY"); }
     }
 
     // Blows that land on the player: damage, knockback, red flash and camera shake.
-    if (s->player.health.isAlive) {
+    if (s->player.alive) {
         float blow;
         Vector3 blowFrom;
         if (EnemiesAttackPlayer(dt, s->player.position, s->player.height, &blow, &blowFrom) && !(s->cheat & SIMCHEAT_GOD)) {
-            DamagePlayer(&s->player, blow, blowFrom);
+            if (PlayerBlow(&s->player, blowFrom)) Hurt(s, blow);                       // the grace and the effects are the controller's, the health the vitals'
             Snd(s, SIMSND_HURT, 0);
         }
         float bite;
         Vector3 biteFrom;
         if (Swarm_Bite(&s->swarm, dt, &swarmTarget, &bite, &biteFrom) && !(s->cheat & SIMCHEAT_GOD)) {       // the dots touching the player bite, all together
-            DamagePlayer(&s->player, bite, biteFrom);
+            if (PlayerBlow(&s->player, biteFrom)) Hurt(s, bite);
             Snd(s, SIMSND_HURT, 0);
         }
     } else {
         // Dead: cancel any door in progress, fade out, then come back.
         s->seq = SEQ_NONE;
         s->deathT += dt;
-        if (s->deathT >= DEATH_TOTAL_SECS) RespawnPlayer(s);
+        if (s->deathT >= SoloMode()->respawnSecs) restart = true;                 // done after the step: the whole sim is started again
     }
+    if (s->player.alive) NetVitals_Tick(&s->vit, VitalsConfig_Get(), dt, false);                // the health that comes back by itself after a while without a hit
     DrainInventory(s);
     ++s->steps;
     SimOut_Bind(NULL);
+    if (restart) RestartRun(s);
 }
 
 // ---- the flashlight, every frame ---------------------------------------------------------------------------------
@@ -566,7 +620,7 @@ void GameSim_TorchFrame(GameSim *s, float dt)
 {
     const Vector3 lookNow = { s->player.camera.target.x - s->player.camera.position.x, s->player.camera.target.y - s->player.camera.position.y,
                               s->player.camera.target.z - s->player.camera.position.z };
-    if (s->torch.on && !s->player.health.isAlive) Flashlight_Toggle(&s->torch);
+    if (s->torch.on && !s->player.alive) Flashlight_Toggle(&s->torch);
     Flashlight_Update(&s->torch, dt, lookNow);
     if (s->torch.died) { Say(s, Inventory_Has(&s->inv, ITEM_BATTERY) ? "FLASHLIGHT DIED. TAP LIGHT FOR A NEW BATTERY" : "FLASHLIGHT DIED"); Snd(s, SIMSND_FLASHLIGHT, 0); }
     if (s->torch.on && Flashlight_IsLow(&s->torch) && !s->torchLowWarned) { s->torchLowWarned = true; Say(s, "THE FLASHLIGHT IS FAILING"); }
@@ -583,6 +637,7 @@ void GameSim_InitSized(GameSim *s, uint32_t towerSeed, int tiles)
     s->shotRng = towerSeed * 2654435761u | 1u;
     FloorWindow_InitSized(&s->window, towerSeed, 1, tiles);
     s->map = FloorWindow_Current(&s->window);
+    NetVitals_Init(&s->vit, VitalsConfig_Get());
 }
 
 void GameSim_Begin(GameSim *s)
@@ -629,7 +684,7 @@ void GameSim_CheatToggle(GameSim *s, unsigned flag) { s->cheat ^= flag; }
 
 void GameSim_CheatHeal(GameSim *s)
 {
-    if (s->player.health.isAlive) s->player.health.hp = s->player.health.maxHp;
+    if (s->player.alive) NetVitals_Heal(&s->vit, VitalsConfig_Get(), VitalsConfig_Get()->maxHealth);
 }
 
 int GameSim_CheatKillAll(GameSim *s)
@@ -644,7 +699,7 @@ int GameSim_CheatKillAll(GameSim *s)
 bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id)
 {
     const ItemId item = id > WEAPON_HANDS && id < WEAPON_COUNT ? Item_ForWeapon(id) : ITEM_NONE;
-    if (item == ITEM_NONE || !s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    if (item == ITEM_NONE || !s->player.alive || s->seq != SEQ_NONE) return false;
     if (!Inventory_Has(&s->inv, item) && !Inventory_CanAdd(&s->inv, item, 1)) return false;
     if (!Arsenal_IsEquipped(&s->arsenal, id)) {
         if (Arsenal_EquippedCount(&s->arsenal) >= ARSENAL_MAX_EQUIPPED) {
@@ -671,7 +726,7 @@ bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id)
 bool GameSim_CheatToConsole(GameSim *s)
 {
     float x, z;
-    if (!s->player.health.isAlive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&x, &z)) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&x, &z)) return false;
     TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, s->player.yaw);
     s->prevEye = s->player.camera.position;
     return true;
@@ -687,7 +742,7 @@ static int NthStair(const FloorMap *map, int n)
 bool GameSim_CheatToBay(GameSim *s, int n)
 {
     const int c = NthStair(s->map, n);
-    if (c < 0 || !s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    if (c < 0 || !s->player.alive || s->seq != SEQ_NONE) return false;
     Vector3 pos; float yaw;
     Staircase_FootPoint(s->map, c, &pos, &yaw);
     TeleportPlayer(&s->player, pos, yaw);
@@ -698,7 +753,7 @@ bool GameSim_CheatToBay(GameSim *s, int n)
 bool GameSim_CheatToPortal(GameSim *s, int n)
 {
     const int c = NthStair(s->map, n);
-    if (c < 0 || !s->player.health.isAlive || s->seq != SEQ_NONE) return false;
+    if (c < 0 || !s->player.alive || s->seq != SEQ_NONE) return false;
     Vector3 pos; float yaw;
     Staircase_TopPoint(s->map, c, &pos, &yaw);
     TeleportPlayer(&s->player, pos, yaw);
@@ -710,7 +765,7 @@ bool GameSim_CheatToElevator(GameSim *s)
 {
     float dx, dz;
     const Socket *k = Floor_ElevatorSocket(s->map);
-    if (!k || !s->player.health.isAlive || s->seq != SEQ_NONE || !Floor_ElevatorDoorPoint(s->map, &dx, &dz)) return false;
+    if (!k || !s->player.alive || s->seq != SEQ_NONE || !Floor_ElevatorDoorPoint(s->map, &dx, &dz)) return false;
     float ox = 0.0f, oz = 0.0f;                                  // two tiles out from the door
     switch (k->dir) { case DIR_EAST: ox = 4.0f; break; case DIR_WEST: ox = -4.0f; break; case DIR_SOUTH: oz = 4.0f; break; default: oz = -4.0f; break; }
     TeleportPlayer(&s->player, (Vector3){ dx + ox, 0.0f, dz + oz }, atan2f(-ox, -oz));
@@ -721,7 +776,7 @@ bool GameSim_CheatToElevator(GameSim *s)
 bool GameSim_CheatToGenerator(GameSim *s)
 {
     float x, z;
-    if (!s->player.health.isAlive || s->seq != SEQ_NONE || !FloorGame_GeneratorPosition(&x, &z)) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_GeneratorPosition(&x, &z)) return false;
     TeleportPlayer(&s->player, (Vector3){ x + 1.2f, 0.0f, z }, -1.5708f);
     s->prevEye = s->player.camera.position;
     return true;
@@ -730,7 +785,7 @@ bool GameSim_CheatToGenerator(GameSim *s)
 bool GameSim_CheatToSpawn(GameSim *s, int room)
 {
     float x, z, a;
-    if (!s->player.health.isAlive || s->seq != SEQ_NONE || !Floor_SpawnPoint(s->map, room & 3, &x, &z, &a)) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || !Floor_SpawnPoint(s->map, room & 3, &x, &z, &a)) return false;
     TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, a);
     s->prevEye = s->player.camera.position;
     return true;
@@ -742,9 +797,9 @@ void GameSim_CheatPowerOn(GameSim *s) { FloorGame_CheatPowerOn(); (void)s; }
 
 void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev)
 {
-    *nearGen = s->seq == SEQ_NONE && s->player.health.isAlive && FloorGame_NearGenerator(s->player.position);
+    *nearGen = s->seq == SEQ_NONE && s->player.alive && FloorGame_NearGenerator(s->player.position);
     *elev = 0;
-    if (s->seq != SEQ_NONE || !s->player.health.isAlive || FloorGame_ElevatorPhase() == 0) return;
+    if (s->seq != SEQ_NONE || !s->player.alive || FloorGame_ElevatorPhase() == 0) return;
     const bool inside = Floor_ElevatorInside(s->map, s->player.position.x, s->player.position.z, s->player.position.y);
     if (!inside && !Floor_ElevatorNearButton(s->map, s->player.position.x, s->player.position.z, s->player.position.y)) return;
     const int ph = FloorGame_ElevatorPhase();
@@ -757,7 +812,7 @@ void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev)
 
 bool GameSim_CheatToStair(GameSim *s)
 {
-    if (!s->player.health.isAlive || s->seq != SEQ_NONE || s->map->stack.levels < 2) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || s->map->stack.levels < 2) return false;
     const Connector *c = &s->map->stack.conn[0];             // the first one always goes up from the floor
     int x, z;
     FgStack_EndTile(c, false, 1, &x, &z);

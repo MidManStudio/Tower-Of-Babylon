@@ -179,7 +179,7 @@ int main(void)
         NetPlay_Camera(&n, &c, &cam);
         Check(Near(cam.position.x, 9.3f, 0.001f), "a fading correction is added");
         Check(Near(cam.fovy, 60.0f, 0.5f), "the field of view is the walking one");
-        c.player.health.isAlive = true;
+        c.player.alive = true;
         Check(!NetPlay_SlideShown(&c.player) && !NetPlay_DiveShown(&c.player), "standing: no slide or dive button");
     }
 

@@ -104,5 +104,5 @@ void NetPlay_SpectateNext(NetPlay *n, const NetClient *c)
     if (next >= 0) n->spectateId = next;
 }
 
-bool NetPlay_SlideShown(const PlayerController *p) { return p->health.isAlive && (PlayerSprintingForward(p) || p->sliding); }
+bool NetPlay_SlideShown(const PlayerController *p) { return p->alive && (PlayerSprintingForward(p) || p->sliding); }
 bool NetPlay_DiveShown(const PlayerController *p) { return PlayerDiveAvailable(p); }

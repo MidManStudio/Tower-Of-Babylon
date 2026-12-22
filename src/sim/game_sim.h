@@ -13,6 +13,7 @@
 #include "../dungeon/floor_window.h"
 #include "../dungeon/staircase.h"
 #include "../player/player_controller.h"
+#include "../net/net_vitals.h"
 #include "../inventory/inventory.h"
 #include "../weapons/weapons.h"
 #include "../flashlight/flashlight.h"
@@ -34,7 +35,7 @@
 #define DOOR_OPEN_SECS 0.7f          // a door slides open this long, then the screen fades out...
 #define DOOR_FADE_SECS 0.4f          // ...this long, then the floor changes
 #define DEATH_FADE_SECS 1.2f         // after dying the screen fades out over this long...
-#define DEATH_TOTAL_SECS 2.6f        // ...and the player comes back at the start of the floor after this long
+#define DEATH_TOTAL_SECS 2.6f        // ...and the player comes back after this long: the respawn_secs of the SOLO row of modes.mdix (this is its value when the file has no such row)
 
 typedef enum { SEQ_NONE = 0, SEQ_OPENING, SEQ_FADING } DoorSeq;
 
@@ -48,6 +49,7 @@ typedef struct GameSim {
     FloorWindow window;              // three floors live here, in this struct
     FloorMap *map;                   // the floor the player is on (one of the three)
     PlayerController player;
+    NetVitals vit;                   // the player's health: the one model, the same a session has (docs/vitals.md); the mode is the SOLO row of modes.mdix
     Inventory inv;
     bool invOpen;                    // the inventory screen is open: only walking is live (set by the host's UI)
     Arsenal arsenal;                 // the combat state of whatever is in hand, kept in step with the inventory

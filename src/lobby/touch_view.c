@@ -63,7 +63,7 @@ ItemId SessionPickup_AmmoRefused(const NetClient *c)
 void SessionTouchView_Fill(const NetClient *c, double nowMs, QuickUse *q, bool bagOpen, HudView *hv)
 {
     static char label[48];
-    hv->alive = c->player.health.isAlive && c->vit.status == NETV_ALIVE;
+    hv->alive = c->player.alive && c->vit.status == NETV_ALIVE;
     NetClientItem nearItem; uint8_t downedId; bool full;
     const bool item = SessionPickup_Near(c, &nearItem, &full);
     const bool downed = NetClient_NearestDowned(c, nowMs, VitalsConfig_Get()->reviveRange, &downedId);

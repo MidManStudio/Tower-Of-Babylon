@@ -1,5 +1,6 @@
 // Brought to u by MidManStudio
-// The game modes the host of a session can choose between, in the order the lobby cycles through them (the first is the one a game starts with).
+// The game modes: the ones the host of a session can choose between, in the order the lobby cycles through them (the first is the one a game starts with),
+// and SOLO, which single play runs.
 // A mode says how the players are split into teams and what happens to a player who is out. Players hurt each other, but never their own team: in a mode of
 // one team nobody can hurt anybody, in a mode where everybody is alone everybody can. Notes on writing this file are in docs/config.md; what a mode does in a
 // game is in docs/modes.md.
@@ -21,6 +22,8 @@
   //                   health and nothing in their hands but their fists
   //   protect_secs    a player who has just come back (respawned) cannot be hurt for this long, by a player or a creature, or until the moment they attack (a pressed
   //                   fire button); 0 = no protection. Joining a game gives none (docs/spawn.md)
+  //   hosted          1 = the lobby offers it to the host of a session; 0 = a mode the game runs by itself (SOLO is single play: one player, out at once, back after
+  //                   respawn_secs). The first mode must be hosted: it is the one a game starts with
   modes::
     {
       id = "team",
@@ -28,7 +31,8 @@
       teams = 1,
       downed = 1,
       respawn_secs = 0.0f,
-      protect_secs = 0.0f
+      protect_secs = 0.0f,
+      hosted = 1
     },
     {
       id = "ffa",
@@ -36,6 +40,16 @@
       teams = 0,
       downed = 0,
       respawn_secs = 5.0f,
-      protect_secs = 3.0f
+      protect_secs = 3.0f,
+      hosted = 1
+    },
+    {
+      id = "solo",
+      name = "SOLO",
+      teams = 1,
+      downed = 0,
+      respawn_secs = 2.6f,
+      protect_secs = 0.0f,
+      hosted = 0
     }
 )

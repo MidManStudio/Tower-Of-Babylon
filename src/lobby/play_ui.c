@@ -439,7 +439,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
 #if TOWER_INPUT_TOUCH
     if (Input_Scheme() == INPUT_SCHEME_TOUCH) {
         HudView hv = { 0 };
-        hv.alive = p->health.isAlive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
+        hv.alive = p->alive && vt->status == NETV_ALIVE; hv.sprinting = p->sprinting; hv.sliding = p->sliding; hv.exhausted = p->exhausted;
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
         SessionTouchView_Fill(c, GetTime() * 1000.0, quick, bagOpen, &hv);        // USE (pick up / revive), the weapon button, RELOAD and the heal button: the same answer the touch input uses (touch_view.h)

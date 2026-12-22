@@ -176,13 +176,12 @@ float PlayerSpeed(const PlayerController *player);
 float PlayerStrafe01(const PlayerController *player);
 // Puts the player at pos facing yaw, with no vertical speed and the camera snapped to the new height.
 void TeleportPlayer(PlayerController *player, Vector3 pos, float yaw);
-// Hurts the player. from is where the blow came from: the knockback pushes away from it.
-// Returns false, and does nothing, while the player is in the grace period or already dead.
-bool DamagePlayer(PlayerController *player, float amount, Vector3 from);
-// Gives health back, up to the maximum. False, and does nothing, when dead or already at full health.
-bool HealPlayer(PlayerController *player, float amount);
-// Full health, no effects. Used when the player respawns.
-void ResetPlayerHealth(PlayerController *player);
+// A blow lands on the player: the grace period starts, the screen flashes and shakes, and the knockback pushes away from `from` (where the blow came from).
+// Returns false, and does nothing, while the player is in the grace period or is not up. How much it HURTS is the host's: it applies the damage to the
+// vitals (NetVitals_Damage) when this returns true (the controller has no health of its own: docs/vitals.md).
+bool PlayerBlow(PlayerController *player, Vector3 from);
+// Up and unhurt, no grace and no effects, nothing pushing. Used when the player respawns.
+void ResetPlayerHit(PlayerController *player);
 void DrawPlayerDebug(const PlayerController *player);
 
 #endif

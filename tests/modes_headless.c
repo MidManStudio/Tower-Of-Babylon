@@ -42,17 +42,20 @@ int main(void)
     char err[200];
     printf("modes_headless: the game modes\n");
 
-    printf("\nThe built-in two\n");
+    printf("\nThe built-in three\n");
     NetModes_Defaults();
     NetMode def[NET_MODE_MAX]; const int defN = NetModes_Count();
     for (int i = 0; i < defN; ++i) def[i] = *NetModes_Get(i);
-    Check(defN == 2, "two modes");
+    Check(defN == 3, "three modes: the two a host chooses between, and SOLO");
     Check(strcmp(def[0].id, "team") == 0 && strcmp(def[0].name, "TEAM") == 0 && def[0].teams == 1 && def[0].downed && def[0].respawnSecs == 0.0f && def[0].protectSecs == 0.0f, "the first is TEAM: one team, downed, and nobody comes back");
     Check(strcmp(def[1].id, "ffa") == 0 && strcmp(def[1].name, "FREE FOR ALL") == 0 && def[1].teams == 0 && !def[1].downed && def[1].respawnSecs == 5.0f && def[1].protectSecs == 3.0f, "the second is FREE FOR ALL: everyone alone, out at once, back after 5 s");
-    Check(NetModes_Get(-1) == NetModes_Get(0) && NetModes_Get(2) == NetModes_Get(0) && NetModes_Get(255) == NetModes_Get(0), "an index out of range is the first mode (a stranger's Welcome cannot run off the table)");
-    Check(NetModes_Find("team") == 0 && NetModes_Find("ffa") == 1 && NetModes_Find("coop") == -1 && NetModes_Find("") == -1 && NetModes_Find(NULL) == -1, "a mode is found by its id");
+    Check(NetModes_Get(-1) == NetModes_Get(0) && NetModes_Get(3) == NetModes_Get(0) && NetModes_Get(255) == NetModes_Get(0), "an index out of range is the first mode (a stranger's Welcome cannot run off the table)");
+    Check(NetModes_Find("team") == 0 && NetModes_Find("ffa") == 1 && NetModes_Find("solo") == 2 && NetModes_Find("coop") == -1 && NetModes_Find("") == -1 && NetModes_Find(NULL) == -1, "a mode is found by its id");
     NetModes_Set(NULL, 3); NetModes_Set(def, 0);
-    Check(NetModes_Count() == 2, "no rows, or none of them, change nothing");
+    Check(strcmp(def[2].id, "solo") == 0 && strcmp(def[2].name, "SOLO") == 0 && def[2].teams == 1 && !def[2].downed && def[2].respawnSecs == 2.6f && def[2].protectSecs == 0.0f && !def[2].hosted, "the third is SOLO, single play's: one team, out at once, back after 2.6 s, and not one a host can open");
+    Check(def[0].hosted && def[1].hosted, "TEAM and FREE FOR ALL are the ones a host can open");
+    Check(NetModes_NextHosted(0) == 1 && NetModes_NextHosted(1) == 0 && NetModes_NextHosted(2) == 0 && NetModes_NextHosted(-1) == 1 && NetModes_NextHosted(99) == 1, "the lobby's tap goes TEAM, FREE FOR ALL, round again, and never stops on SOLO");
+    Check(NetModes_Count() == 3, "no rows, or none of them, change nothing");
 
     printf("\nThe baked file\n");
     Modes_Register();
@@ -62,7 +65,7 @@ int main(void)
         int same = 1;
         for (int i = 0; i < defN; ++i) {
             const NetMode *m = NetModes_Get(i);
-            if (strcmp(m->id, def[i].id) || strcmp(m->name, def[i].name) || m->teams != def[i].teams || m->downed != def[i].downed || m->respawnSecs != def[i].respawnSecs || m->protectSecs != def[i].protectSecs) same = 0;
+            if (strcmp(m->id, def[i].id) || strcmp(m->name, def[i].name) || m->teams != def[i].teams || m->downed != def[i].downed || m->respawnSecs != def[i].respawnSecs || m->protectSecs != def[i].protectSecs || m->hosted != def[i].hosted) same = 0;
         }
         Check(same, "and each is what the built-in table says (so a program that has not loaded the file runs the same game)");
     }
@@ -139,6 +142,9 @@ int main(void)
             { "a protection just below 0", "modes[1].protect_secs", 'f', "-0.01", 0, "protect_secs" },
             { "a protection just above 30 s", "modes[1].protect_secs", 'f', "30.01", 0, "protect_secs" },
             { "a protection that is text", "modes[1].protect_secs", 's', "three", 0, "protect_secs" },
+            { "a missing hosted", "modes[1].hosted", 0, NULL, 1, "hosted" },
+            { "hosted that is neither 0 nor 1", "modes[1].hosted", 'i', "2", 0, "hosted" },
+            { "a first mode that a host cannot open (a game starts with it)", "modes[0].hosted", 'i', "0", 0, "first mode" },
         };
         for (size_t i = 0; i < sizeof c / sizeof c[0]; ++i) {
             Reset();
@@ -150,6 +156,8 @@ int main(void)
         }
         Reset(); Put("modes[0].teams", 'i', "4"); Put("modes[0].downed", 'i', "0"); Put("modes[1].respawn_secs", 'f', "120"); Put("modes[1].protect_secs", 'f', "30"); Put("modes[1].teams", 'i', "0");
         Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 4 && !NetModes_Get(0)->downed && NetModes_Get(1)->respawnSecs == 120.0f && NetModes_Get(1)->protectSecs == 30.0f, "the edges themselves are allowed (4 teams, 0, 120 s, 30 s of protection), and the file's numbers reach the game");
+        Reset(); Put("modes[1].hosted", 'i', "0");
+        Check(Load(err, sizeof err) && !NetModes_Get(1)->hosted && NetModes_NextHosted(0) == 0 && NetModes_NextHosted(1) == 0, "a later mode can be one the lobby never offers, and then the tap stays on the first");
         Reset(); Put("modes[0].respawn_secs", 'f', "0"); Put("modes[1].respawn_secs", 'f', "0");
         Check(Load(err, sizeof err) && NetModes_Get(1)->respawnSecs == 0.0f, "and a respawn of 0 (out for good) is fine");
         // one mode is a game too; four are the most
@@ -171,9 +179,9 @@ int main(void)
         Reset(); Put("modes[0].teams", 'i', "2");
         Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 2, "a good change loads");
         Reset(); Put("modes[0].teams", 'i', "3"); Put("modes[1].downed", 'i', "5");
-        Check(!Load(err, sizeof err) && NetModes_Get(0)->teams == 2 && NetModes_Count() == 2, "a refused load changes nothing, not even the rows before the bad one");
+        Check(!Load(err, sizeof err) && NetModes_Get(0)->teams == 2 && NetModes_Count() == 3, "a refused load changes nothing, not even the rows before the bad one");
         Reset();
-        Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 1 && NetModes_Count() == 2, "the shipped table goes back in");
+        Check(Load(err, sizeof err) && NetModes_Get(0)->teams == 1 && NetModes_Count() == 3, "the shipped table goes back in");
         Check(!ModesConfig_LoadFrom(NULL, err, sizeof err) && strstr(err, "no document") != NULL, "no document is refused");
         Check(!ModesConfig_LoadFrom(NULL, NULL, 0), "and does not need an error buffer");
     }

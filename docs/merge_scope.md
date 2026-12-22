@@ -23,7 +23,7 @@ B is less work and less risk: the server already has the multi-player parts, and
 | Bag and items | `Inventory`, `bag_rules`, `items.mdix` | the same, one per client | shared |
 | Weapons in hand, magazines, reload, wear | `Arsenal` | the same `Arsenal` inside `NetGear` | shared core, two wrappers |
 | Flashlight | `torch_rules` | the same | shared |
-| **Health** (regeneration, extra health, stim, medkit) | `PlayerHealth` inside the controller | `NetVitals` (plus downed, audience, modes, protection, hurt counter) | **two** (both read `vitals.mdix`) |
+| **Health** (regeneration, extra health, stim, medkit) | `NetVitals` in `GameSim.vit` (since WP3) | `NetVitals` (plus downed, audience, modes, protection, hurt counter) | **one** (WP3 done) |
 | Shots | `Gunfire_Plan`, `projectiles`, enemy hit tests | `Gunfire_Plan` + `NetShot` seeds + lag compensation | planner shared; target finding and applying a hit are **two** |
 | **Creatures** | `enemy_manager` + `spider` (file-scope state), the `Swarm` | `gvex_world` on Flecs (the ghoul only) | **two** |
 | Pickups | `pickups.c` + `pickups_solo.c` (file scope) | `pickups.c` placed and owned by the server (`PICKUPS_SESSION`) | partly shared |
@@ -61,7 +61,7 @@ Each package ends with the suite green and the game playable, so the work can st
 
 **WP2. Several players in the rules** (me). The creatures, the swarm and the stair clock take the nearest / every player. `GameWorld_Step` takes `NetCmd[]`. The per-player state (bag, arsenal, torch, vitals) is already per client in `NetServer`: it moves into `GameWorld`.
 
-**WP3. One health model** (me). `PlayerHealth` goes; `NetVitals` is the one. A new **SOLO** mode row in `modes.mdix` (one team, `downed` off, respawn after the same 2.6 s with the fade) makes single play's death a mode, not a special case.
+**WP3. One health model** (me). `PlayerHealth` goes; `NetVitals` is the one. A new **SOLO** mode row in `modes.mdix` (one team, `downed` off, the run starts again after 2.6 s with the fade) makes single play's death a mode, not a special case. **Done: see "WP3" below.**
 
 **WP4. One creature system** (me, after WP1). The ghoul is on Flecs; the Aracnid and the worm swarm with its Prime Specimen are ported to it, with the numbers in `monsters.mdix` (S4, S5 in `parity.md`). `enemy_manager`, `spider` and the file-scope enemy state are deleted.
 
@@ -122,7 +122,7 @@ What it found, today:
 
 | Where they differ | Evidence | Closed by |
 |---|---|---|
-| Medkit | single play: health 40 -> 80; a session: health stays 40, extra health 40 | WP3 (one health model) |
+| ~~Medkit~~ | closed by WP3: both give 40 extra health; the test listed it, noticed it gone, and the entry was taken off | WP3 (done) |
 | Creatures | "stand beside a creature": the player stands 1.4 m from single play's first cylinder enemy, which hits for 10 a blow (health 100 -> 70 in 5 s) and pushes the player some 4 m; the session of this build has no creature there (and its own, `gvex_world`, are another system again) | WP4 |
 | The elevator door | 3 tiles (`CELL_DOOR`): single play shuts them when a floor begins (`GameSim_Begin`), a session leaves them open; every other tile of floor 1 is the same | WP5 |
 | Events | single play posts 4 to 13 per script (floor, sounds, toasts); a session posts none (the screen derives them) | WP7 |
@@ -132,3 +132,18 @@ Everything else is the same in all the other scripts: walking, turning, strafing
 How it guards: `KNOWN_GAPS` in the test lists each differing pair with its reason. A pair that differs and is not listed fails (the two programs moved apart), and a listed pair that no longer differs fails too (a gap closed: take it off). Broken one change at a time it noticed: the jump after the step instead of before (in the session), no slide (in single play), no lean for the session, no weapon equip and no reload in single play. The first run found two slips of the harness itself (the server counts a tick before it runs it) which are fixed and noted in the test.
 
 Not covered yet, and the next scripts to add as the packages land: pickups and drops (WP6), doors and floors (WP5), death and coming back, the solo cheats, the flashlight and a stim shot, aiming down the sights while holding the fire pad (the session's client strips the bit without a screen), props (single play only, cleared for the session run).
+
+## WP3: one health model, and the SOLO mode (done)
+
+Single play's health is now the session's: `NetVitals` (`vitals.md`), kept in `GameSim.vit`, with the numbers of `vitals.mdix`. The controller has no health of its own any more; it keeps what its own rules read, `alive` (set by the host from the vitals) and `hitGrace` (the grace after a blow, and a dive's). `DamagePlayer` is now `PlayerBlow(player, from)`: the grace gate, the flash, the shake and the push, returning whether the blow landed; the host takes the damage off the vitals when it did. `HealPlayer` and `ResetPlayerHealth` are gone (`ResetPlayerHit` is left). The sim does for the player what the server does for one: a stim's health is given back as `stimHealRate` times what ran out in the step, a medkit gives extra health, the vitals tick every step, a fall or a blow goes through `Hurt`.
+
+**The SOLO row** of `modes.mdix`: `teams = 1`, `downed = 0`, `respawn_secs = 2.6`, `protect_secs = 0`, and a new key `hosted = 0` (the lobby's MODE button steps only over modes with `hosted = 1`; the first mode must be hosted). The sim reads the row for the two things a mode decides: no downed state (at 0 health the player is out at once) and how long until the run starts again. Change the row and single play follows.
+
+**What changes for the player in single play** (you will feel these on the phone; the numbers are `vitals.mdix`'s, so tune them there):
+- **A medkit is extra health**, not health: 40 extra on top, taken first by blows, never regenerating; at the cap it is kept and says "EXTRA HEALTH IS FULL". The heal button greys at the cap of the extra health. The extra health shows as the bar above the stamina bar, as in a session.
+- **Health regenerates** after a quiet spell (6 s without a hit, then 12 a second), as in a session. Single play had none.
+- **A death restarts the match**: after the fade (the SOLO row's 2.6 s) the player is on **floor one** of the same tower, with an empty bag and the fists in hand, full health, and what was switched on for testing (the cheats) still on. Before, it was the start of the same floor with the bag kept. This is one function (`RestartRun` in `game_sim.c`): if you would rather keep the bag, it is a few lines.
+
+**What is still different between the two** (so the next packages know): the grace after a blow and a dive's grace are the controller's and only single play's blows use them; a session's creature blows go straight to the vitals (a ghoul's own cooldown spaces them). One path for blows comes with the creatures (WP4).
+
+Tests: `game_sim_headless.c` gained a section (extra health first, the grace on the sim's own blows, the regeneration with its delay, out at once and never downed, the respawn time read from the row, the restart on floor one with a new bag, the cheats kept, the screen told once); `health_headless.c` now tests the blow, the grace and the reset; `movement_headless.c` tests that the stim counts down and that what runs out times `stimHealRate` is the heal; `modes_headless.c` has the third built-in row, the `hosted` key and its refusals and the lobby's tap. Broken one change at a time, 14 of 14 were noticed (the medkit healing health, no regeneration, a downed state in SOLO, the row's respawn time ignored, the same floor again, no stim heal, no grace in the controller or in the sim's blows, the lobby stopping on SOLO, `hosted` ignored, the first mode unchecked). The differential test saw the medkit gap close and failed until its list was told, which is what it is for.

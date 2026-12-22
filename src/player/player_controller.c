@@ -135,7 +135,7 @@ static float SightDist(const FloorMap *map, float x, float z, float y, float hei
 static void UpdateAutoLean(PlayerController *player, bool sprintIntent, float dt, const FloorMap *map)
 {
     // A sprint stops the CORNER lean (running at a corner is not a peek) but not the one beside a wall: that one stays while the wall is near.
-    const bool allowed = player->leanAllowed && player->health.isAlive && player->isGrounded && !player->sliding &&
+    const bool allowed = player->leanAllowed && player->alive && player->isGrounded && !player->sliding &&
                          !player->diving && !player->rolling && !player->lying;
     int dir = 0;
     float scale = 1.0f;                      // how far this lean goes: the corner lean in full, the beside-a-wall one PLAYER_LEAN_SIDE_SCALE of it
@@ -252,7 +252,7 @@ void InitPlayerController(PlayerController *player, float startX, float startZ) 
     player->eyeY = 0.0f;
     player->fireCooldown = 0.0f;
     player->fireRate = 0.15f;
-    ResetPlayerHealth(player);
+    ResetPlayerHit(player);
 
     player->yaw = 0.0f;
     player->pitch = 0.0f;
@@ -330,7 +330,7 @@ float PlayerSpeed(const PlayerController *player)
 
 float PlayerStrafe01(const PlayerController *player)
 {
-    if (!player->health.isAlive || !player->isGrounded || player->sliding || player->diving || player->rolling || player->lying) return 0.0f;
+    if (!player->alive || !player->isGrounded || player->sliding || player->diving || player->rolling || player->lying) return 0.0f;
     const float rx = sinf(player->yaw - 1.5708f), rz = cosf(player->yaw - 1.5708f);          // the player's right, as the movement uses it
     const float fullAimed = PLAYER_WALK_SPEED * PLAYER_STRAFE_MUL * (player->adsMoveMul > 0.0f ? player->adsMoveMul : 1.0f);
     float s = (player->moveVel.x * rx + player->moveVel.z * rz) / fullAimed;
@@ -350,7 +350,7 @@ bool PlayerSprintingForward(const PlayerController *player)
 
 bool PlayerTrySlide(PlayerController *player)
 {
-    if (!player->health.isAlive || player->sliding || player->slideCooldown > 0.0f || !player->isGrounded) return false;
+    if (!player->alive || player->sliding || player->slideCooldown > 0.0f || !player->isGrounded) return false;
     if (player->diving || player->rolling || player->lying) return false;
     if (!player->sprinting || player->exhausted || player->stamina < STAMINA_SLIDE_COST) return false;
     const float speed = sqrtf(player->moveVel.x * player->moveVel.x + player->moveVel.z * player->moveVel.z);
@@ -384,7 +384,7 @@ bool PlayerSprintingSideways(const PlayerController *player)
 
 bool PlayerDiveAvailable(const PlayerController *player)
 {
-    if (!player->health.isAlive || player->diving || player->rolling || player->lying) return false;
+    if (!player->alive || player->diving || player->rolling || player->lying) return false;
     if (!player->isGrounded) return player->jumpedSprinting;       // in the air after a sprinting jump (forward: the slide, the jump, then the dive)
     return !player->sliding && PlayerSprintingSideways(player);    // on the ground: straight out of a sprint to the left, to the right or backward
 }
@@ -411,14 +411,14 @@ bool PlayerTryDive(PlayerController *player, Vector2 moveDelta)
     player->sprinting = false;
     player->stamina -= STAMINA_DIVE_COST;
     player->staminaDelay = STAMINA_REGEN_DELAY;
-    if (PLAYER_DIVE_GRACE_SECS > 0.0f && player->health.invulnerabilityTimer < PLAYER_DIVE_GRACE_SECS)
-        player->health.invulnerabilityTimer = PLAYER_DIVE_GRACE_SECS;
+    if (PLAYER_DIVE_GRACE_SECS > 0.0f && player->hitGrace < PLAYER_DIVE_GRACE_SECS)
+        player->hitGrace = PLAYER_DIVE_GRACE_SECS;
     return true;
 }
 
 bool PlayerTryStim(PlayerController *player, float secs, float staminaRate, float heal)
 {
-    if (!player->health.isAlive || player->stimLeft > 0.0f) return false;
+    if (!player->alive || player->stimLeft > 0.0f) return false;
     if (!(secs > 0.0f)) return false;                              // a stim that lasts no time does nothing: do not use one up
     player->stimLeft = player->stimTotal = secs;
     player->stimStaminaRate = staminaRate > 0.0f ? staminaRate : 0.0f;
@@ -433,7 +433,7 @@ void PlayerStopStim(PlayerController *player)
 
 bool PlayerTryJump(PlayerController *player)
 {
-    if (!player->isGrounded || !player->health.isAlive) return false;
+    if (!player->isGrounded || !player->alive) return false;
     if (player->diving || player->rolling || player->lying) return false;   // no jumping out of a roll, and none from lying down: the stick gets the player up
     player->jumpedSprinting = player->sprinting;                       // a jump from a sprint (or a slide) can be followed by a dive
     if (player->sliding) EndSlide(player);                             // jumping out of a slide keeps the speed it had
@@ -447,26 +447,18 @@ bool PlayerTryJump(PlayerController *player)
     return true;
 }
 
-bool HealPlayer(PlayerController *player, float amount)
-{
-    if (!player->health.isAlive || player->health.hp >= player->health.maxHp || amount <= 0.0f) return false;
-    player->health.hp += amount;
-    if (player->health.hp > player->health.maxHp) player->health.hp = player->health.maxHp;
-    return true;
-}
-
-void ResetPlayerHealth(PlayerController *player) {
-    InitHealth(&player->health, PLAYER_MAX_HP);
+void ResetPlayerHit(PlayerController *player) {
+    player->alive = true;
+    player->hitGrace = 0.0f;
     player->hitFlash = 0.0f;
     player->shake = 0.0f;
     player->knock = (Vector3){ 0.0f, 0.0f, 0.0f };
 }
 
-bool DamagePlayer(PlayerController *player, float amount, Vector3 from) {
-    if (!player->health.isAlive || player->health.invulnerabilityTimer > 0.0f) return false;
+bool PlayerBlow(PlayerController *player, Vector3 from) {
+    if (!player->alive || player->hitGrace > 0.0f) return false;
 
-    ApplyDamage(&player->health, amount);
-    player->health.invulnerabilityTimer = PLAYER_HIT_GRACE_SECS;
+    player->hitGrace = PLAYER_HIT_GRACE_SECS;
     player->hitFlash = 1.0f;
     player->shake = 1.0f;
 
@@ -550,7 +542,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
     // Aiming down sights eases in while wanted and out (a little quicker) when not.
     {
         const float secs = player->adsSecs > 0.01f ? player->adsSecs : PLAYER_ADS_DEFAULT_SECS;
-        const bool aimWanted = player->wantAim && player->health.isAlive;
+        const bool aimWanted = player->wantAim && player->alive;
         const float rate = (aimWanted ? 1.0f : 1.0f / PLAYER_ADS_OUT_SHARE) * dt / secs;
         if (aimWanted) { player->aimBlend += rate; if (player->aimBlend > 1.0f) player->aimBlend = 1.0f; }
         else           { player->aimBlend -= rate; if (player->aimBlend < 0.0f) player->aimBlend = 0.0f; }
@@ -566,12 +558,12 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
                            (player->sprinting ? player->stamina > 0.0f : player->stamina > STAMINA_SPRINT_MIN);
     player->sprinting = player->wantSprint && wantMove && canSprint;
     // A stim shot adds to the stamina whatever else is happening (before the sprint's drain, so a nearly empty bar is not called exhausted
-    // in the same step it is being filled) and gives its health back a little each step.
+    // in the same step it is being filled). Its health is the host's to give back: it reads how much of the stim ran out in this step (stimLeft)
+    // and heals the vitals by stimHealRate times that, as a server does for a player (docs/vitals.md).
     if (player->stimLeft > 0.0f) {
         const float used = fminf(dt, player->stimLeft);
         player->stimLeft -= used;
         player->stamina += player->stimStaminaRate * used;
-        HealPlayer(player, player->stimHealRate * used);
     }
     if (player->sprinting && player->sliding) {
         player->staminaDelay = STAMINA_REGEN_DELAY;                    // the slide was paid for when it started: no drain, no regeneration
@@ -750,7 +742,7 @@ void PlayerStep(PlayerController *player, Vector2 moveDelta, float dt, const Flo
         player->eyeY += (player->position.y - player->eyeY) * k;
     }
     // Hit effects fade out.
-    UpdateHealthTimer(&player->health, dt);
+    if (player->hitGrace > 0.0f) { player->hitGrace -= dt; if (player->hitGrace < 0.0f) player->hitGrace = 0.0f; }
     player->shakeClock += dt;
     player->hitFlash -= FLASH_DECAY * dt;
     if (player->hitFlash < 0.0f) player->hitFlash = 0.0f;

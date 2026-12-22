@@ -8,7 +8,7 @@ A swarm is many worms crawling at the player as one pile, and it is the game's f
 - **A dot** has a position and where it was a step ago (that difference is its motion), a radius shared by all dots, and no collider of its own.
 - **Health** is a single box in the middle of the swarm (the centre of all the dots), as the owner asked for now. Shots and melee hit the box, not the dots; a shot that passes through the swarm without touching the box does nothing. The box takes `core_health` damage and the swarm dies; the dead lie limp for `death_secs` and are then gone. The box is drawn as a thin red frame with a small glowing cube (`show_core`), so there is something to aim at.
 - **It sleeps** in a heap until the player is within `sense_range` by the way a walker would go (not through walls), or until it is shot. Then it hunts for good.
-- **It bites**: dots touching the player bite together, after `bite_windup` seconds of contact and then every `bite_interval`, for `bite_damage` per dot up to `bite_cap`, through the same `DamagePlayer` as every other blow.
+- **It bites**: dots touching the player bite together, after `bite_windup` seconds of contact and then every `bite_interval`, for `bite_damage` per dot up to `bite_cap`, through the same `PlayerBlow` and vitals as every other blow.
 - One swarm per floor from `first_floor`, then every `every_n_floors`, placed from the floor's own seed (so the same floor always has it in the same place), at least `spawn_min_dist` from both arrivals, in an open place with a tile of clearance, never in an alcove.
 
 Everything is numbers in `assets/config/swarm.mdix`, read like the other config files (below). Nothing about the swarm needs JSON.

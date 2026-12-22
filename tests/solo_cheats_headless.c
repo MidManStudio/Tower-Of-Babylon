@@ -10,7 +10,7 @@
 // the clamps hold. (4) The cheats: god mode, infinite stamina, double speed, infinite ammo, a full heal, killing every ghoul, each weapon, the console and the stairs door.
 // Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/ui/weapon_wheel.c src/sim/game_sim.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
+//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/ui/weapon_wheel.c src/sim/game_sim.c src/net/net_vitals.c src/net/net_modes.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
 // Run:
 //   ./solo_cheats_headless
 #ifdef SOLO_CHEATS_HEADLESS_TEST
@@ -72,6 +72,8 @@ static int g_failures = 0, g_checks = 0;
 static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", ok ? "pass" : "FAIL", what); if (!ok) ++g_failures; }
 
 static GameSim sim;
+// Out, as the sim's own death leaves the player (the vitals say so, the controller is told): the one health model of docs/vitals.md.
+static void Slay(void) { NetVitals_Kill(&sim.vit); sim.vit.hp = 0.0f; sim.player.alive = false; }
 static int g_floorEvents = 0, g_floorArg = 0, g_hurt = 0, g_shots = 0, g_dry = 0;
 static void Drain(void)
 {
@@ -229,7 +231,7 @@ int main(void)
                 static FloorMap direct;
                 GenerateFloorMapSized(&direct, fl, seed, sz, sz);
                 if (FgFloorHash(sim.map) != FgFloorHash(&direct)) ++badHash;
-                if (!sim.player.health.isAlive || sim.player.health.hp != sim.player.health.maxHp || sim.seq != SEQ_NONE) ++badAlive;
+                if (!sim.player.alive || sim.vit.hp != VitalsConfig_Get()->maxHealth || sim.seq != SEQ_NONE) ++badAlive;
                 const int tx = (int)(sim.player.position.x / TILE_SIZE), tz = (int)(sim.player.position.z / TILE_SIZE);
                 if (tx < 0 || tz < 0 || tx >= sz || tz >= sz || Floor_Solid(sim.map, 0, tx, tz)) ++badSpot;
                 { float x, z, a; if (!Floor_SpawnPoint(sim.map, Floor_SpawnRoomFor(sim.map, 0, 1), &x, &z, &a) || !Near2(sim.player.position, x, z, 1.5f)) ++badNear; }     // round R5: every floor starts in a spawn room
@@ -237,7 +239,7 @@ int main(void)
                 FgRecipe rec; GenerateRecipeFor(fl, seed, &rec);
                 if ((sim.map->floorKind == FLOOR_KIND_BOSS) != (rec.kind == FLOOR_KIND_BOSS) || (fl % 10 == 0) != (sim.map->floorKind == FLOOR_KIND_BOSS)) ++badKind;
                 Idle(60);
-                if (!sim.player.health.isAlive || sim.window.currentFloor != fl || sim.map->w != sz) ++badStable;
+                if (!sim.player.alive || sim.window.currentFloor != fl || sim.map->w != sz) ++badStable;
             }
         printf("      %ld jumps (5 floors by 5 sizes, 45 to 128)\n", jumps);
         Check(badTiles == 0, "after a jump the window, the map and the sim all say the floor and size asked for, with the same tower seed");
@@ -264,11 +266,11 @@ int main(void)
         GameSim_JumpToFloor(&sim, 4, 500);
         Check(sim.window.currentFloor == 4 && sim.window.tiles == FLOOR_TILES_MAX && sim.map->w == FLOOR_TILES_MAX, "a size over the cap is made the cap, 128");
         int ok = 1;
-        for (int i = 0; i < 12; ++i) { GameSim_JumpToFloor(&sim, 1 + i * 3, (i & 1) ? 128 : 45); Idle(5); if (!sim.player.health.isAlive || sim.map->w != ((i & 1) ? 128 : 45)) ok = 0; }
+        for (int i = 0; i < 12; ++i) { GameSim_JumpToFloor(&sim, 1 + i * 3, (i & 1) ? 128 : 45); Idle(5); if (!sim.player.alive || sim.map->w != ((i & 1) ? 128 : 45)) ok = 0; }
         Check(ok, "twelve jumps in a row, 128 and 45 by turns, leave a live player on the right size each time");
-        sim.player.health.isAlive = false; sim.player.health.hp = 0.0f; sim.deathT = 1.0f;
+        Slay(); sim.deathT = 1.0f;
         GameSim_JumpToFloor(&sim, 5, 64);
-        Check(sim.player.health.isAlive && sim.player.health.hp == sim.player.health.maxHp && sim.deathT == 0.0f, "a jump from the death screen brings the player back");
+        Check(sim.player.alive && sim.vit.hp == VitalsConfig_Get()->maxHealth && sim.deathT == 0.0f, "a jump from the death screen brings the player back");
     }
 
     printf("\nThe cheats\n");
@@ -282,25 +284,25 @@ int main(void)
         for (int pass = 0; pass < 2; ++pass) {
             BootSized(1, 45);
             if (pass == 1) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
-            const float full = sim.player.health.maxHp;
+            const float full = VitalsConfig_Get()->maxHealth;
             Vector3 p = sim.swarm.core; p.y = 0.0f; p.x += 0.4f;
             TeleportPlayer(&sim.player, p, 0.0f); sim.prevEye = sim.player.camera.position;
             Counters();
             Idle(150);
-            if (pass == 0) Check(g_hurt > 0 && sim.player.health.hp < full, "(without it, standing in the swarm hurts)");
-            else Check(g_hurt == 0 && sim.player.health.hp == full && sim.player.health.isAlive, "god mode: standing in the swarm for 5 seconds does nothing to the player");
+            if (pass == 0) Check(g_hurt > 0 && sim.vit.hp < full, "(without it, standing in the swarm hurts)");
+            else Check(g_hurt == 0 && sim.vit.hp == full && sim.player.alive, "god mode: standing in the swarm for 5 seconds does nothing to the player");
         }
 
         // god mode against a ghoul: one put beside the player, hunting
         for (int pass = 0; pass < 2; ++pass) {
             BootSized(1, 45);
             if (pass == 1) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
-            const float full = sim.player.health.maxHp;
+            const float full = VitalsConfig_Get()->maxHealth;
             Enemies_SpawnAt((Vector3){ sim.player.position.x + 0.9f, 0.0f, sim.player.position.z }, 1, true);
             Counters();
             Idle(150);
-            if (pass == 0) Check(g_hurt > 0 && sim.player.health.hp < full, "(without it, a ghoul beside the player hurts)");
-            else Check(g_hurt == 0 && sim.player.health.hp == full && sim.player.health.isAlive, "god mode: a ghoul beside the player for 5 seconds does nothing to the player");
+            if (pass == 0) Check(g_hurt > 0 && sim.vit.hp < full, "(without it, a ghoul beside the player hurts)");
+            else Check(g_hurt == 0 && sim.vit.hp == full && sim.player.alive, "god mode: a ghoul beside the player for 5 seconds does nothing to the player");
         }
 
         // stamina
@@ -332,12 +334,12 @@ int main(void)
 
         // heal
         BootSized(1, 45);
-        sim.player.health.hp = 7.0f;
+        sim.vit.hp = 7.0f;
         GameSim_CheatHeal(&sim);
-        Check(sim.player.health.hp == sim.player.health.maxHp, "full heal puts the health at the top");
-        sim.player.health.isAlive = false; sim.player.health.hp = 0.0f;
+        Check(sim.vit.hp == VitalsConfig_Get()->maxHealth, "full heal puts the health at the top");
+        Slay();
         GameSim_CheatHeal(&sim);
-        Check(!sim.player.health.isAlive && sim.player.health.hp == 0.0f, "and does not raise the dead");
+        Check(!sim.player.alive && sim.vit.hp == 0.0f, "and does not raise the dead");
 
         // weapons
         BootSized(1, 45);
@@ -364,7 +366,7 @@ int main(void)
         sim.arsenal.wear[WEAPON_PIPE] = 3; GameSim_CheatGiveWeapon(&sim, WEAPON_PIPE);
         Check(sim.arsenal.wear[WEAPON_PIPE] == 0, "a pipe is made fresh");
         Check(!GameSim_CheatGiveWeapon(&sim, WEAPON_HANDS) && !GameSim_CheatGiveWeapon(&sim, WEAPON_COUNT), "the hands, and a weapon that does not exist, are refused");
-        sim.player.health.isAlive = false;
+        Slay();
         Check(!GameSim_CheatGiveWeapon(&sim, WEAPON_RIFLE), "and so is a dead player's");
 
         // infinite ammo: an empty pistol and an empty bag, then the same with a full bag
@@ -457,15 +459,15 @@ int main(void)
             for (int k = 0; k < 4; ++k) {
                 if ((sim.cheat & SIMCHEAT_GOD) != cases[k].cheat) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
                 GameSim_CheatHeal(&sim);
-                sim.player.health.invulnerabilityTimer = 0.0f;
+                sim.player.hitGrace = 0.0f;
                 TeleportPlayer(&sim.player, (Vector3){ dropX, cases[k].from, dropZ }, 0.0f);
                 sim.player.isGrounded = false;
-                const float hp0 = sim.player.health.hp;
+                const float hp0 = sim.vit.hp;
                 float dropSeen = 0.0f;
                 for (int i = 0; i < 90; ++i) { Stp(None()); if (sim.player.landedDrop > dropSeen) dropSeen = sim.player.landedDrop; }
                 char what[200];
-                snprintf(what, sizeof what, "%s (lost %.1f, fell %.2f m)", cases[k].what, hp0 - sim.player.health.hp, dropSeen);
-                Check(fabsf((hp0 - sim.player.health.hp) - cases[k].lost) < 0.5f && sim.player.health.isAlive, what);
+                snprintf(what, sizeof what, "%s (lost %.1f, fell %.2f m)", cases[k].what, hp0 - sim.vit.hp, dropSeen);
+                Check(fabsf((hp0 - sim.vit.hp) - cases[k].lost) < 0.5f && sim.player.alive, what);
             }
             if (sim.cheat & SIMCHEAT_GOD) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
             Check(fabsf(PlayerFallDamage(6.0f) - 28.0f) < 0.01f && PlayerFallDamage(2.5f) == 0.0f && PlayerFallDamage(100.0f) == PLAYER_FALL_DAMAGE_MAX, "(the numbers: 6 m is 28, 2.5 m is nothing, no fall costs more than 60)");

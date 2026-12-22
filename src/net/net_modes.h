@@ -22,6 +22,7 @@ typedef struct {
     bool  downed;           // at 0 health: downed (a teammate can revive) rather than out at once
     float respawnSecs;      // 0: out for good; else back after this long
     float protectSecs;      // a player who has just come back (respawned) cannot be hurt for this long, or until they attack (docs/spawn.md); 0: no protection
+    bool  hosted;           // the lobby offers it to the host of a session (false: a mode the game runs itself, like SOLO, single play)
 } NetMode;
 
 int            NetModes_Count(void);                       // 1 or more: the file's modes, or the two built-in ones until it is loaded
@@ -30,6 +31,7 @@ int            NetModes_Count(void);                       // 1 or more: the fil
 uint8_t NetModes_ShieldByte(float left, float total);
 const NetMode *NetModes_Get(int index);                    // an index out of range gives mode 0 (a Welcome from a stranger must not run off the table)
 int            NetModes_Find(const char *id);              // the index, or -1
+int            NetModes_NextHosted(int from);              // the lobby's tap: the next mode after `from` that a host can open, round to the first (`from` itself when it is the only one)
 void           NetModes_Defaults(void);                    // the built-in two: the numbers of modes.mdix, so a program or test that has not loaded the file runs the same game
 void           NetModes_Set(const NetMode *rows, int n);   // used by the loader (net_modes_load.c)
 
