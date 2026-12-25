@@ -3,6 +3,7 @@
 // live in docs/enemies.md, section "enemy_manager.c"
 // ============================================================================
 #include "enemy_manager.h"
+#include "monsters_config.h"
 
 #include <math.h>
 #include <string.h>
@@ -14,7 +15,6 @@
 #include "enemy_plan.h"
 #include "spider.h"
 
-#define ENEMY_ALERT_SECS  3.0f
 #define ENEMY_PLAYER_HEIGHT 1.8f   // the player's height, for whether a blow can reach
 
 static Enemy g_enemies[MAX_FLOOR_ENEMIES];
@@ -33,11 +33,12 @@ static void InitEnemy(Enemy *e, uint32_t id, float x, float z, uint32_t h, int t
 
     InitHealth(&e->health, 40.0f + 20.0f * (float)tier);
     e->state = ENEMY_STATE_IDLE;
-    e->aggroRange = 14.0f;
-    e->attackRange = 1.8f;
-    e->moveSpeed = ENEMY_CHASE_SPEED_BASE + ENEMY_CHASE_SPEED_STEP * (float)(tier % 4);
+    const MonstersConfig *mc = MonstersConfig_Get();              // the numbers of assets/config/monsters.mdix (the same a session's ghoul reads)
+    e->aggroRange = mc->sightRange;
+    e->attackRange = mc->attackRange;
+    e->moveSpeed = mc->chaseSpeed + mc->chaseSpeedStep * (float)(tier % 4);
     e->alertTimer = 0.0f;
-    e->attackTimer = ENEMY_WINDUP_SECS;   // a fresh enemy winds up before its first blow
+    e->attackTimer = mc->windupSecs;      // a fresh enemy winds up before its first blow
     e->hurtTimer = e->rear = e->lunge = 0.0f;
     e->faceX = e->faceZ = 0.0f;
     e->active = true;
@@ -73,7 +74,7 @@ int Enemies_SpawnAt(Vector3 pos, int tier, bool alerted)
         InitEnemy(&g_enemies[i], (uint32_t)i, pos.x, pos.z, Hash32(0xC0FFEEu + (made++) * 0x9e3779b1U), tier);
         g_enemies[i].position.y = pos.y;
         g_enemies[i].prevPosition = g_enemies[i].position;
-        if (alerted) g_enemies[i].alertTimer = ENEMY_ALERT_SECS * 4.0f;
+        if (alerted) g_enemies[i].alertTimer = MonstersConfig_Get()->alertSecs * 4.0f;
         return i;
     }
     return -1;
@@ -143,7 +144,7 @@ void UpdateEnemiesSystem(float dt, Vector3 playerPos, const FloorMap *floorMap)
 
         const bool sees = dist <= e->aggroRange && floorMap && EnemyWalk_LineOfSightEyes(floorMap, (Vector3){ e->position.x, e->position.y + ENEMY_EYE_STAND, e->position.z }, (Vector3){ playerPos.x, playerPos.y + g_playerEye, playerPos.z });
         const bool hears = dist <= g_playerNoise;          // noise carries through walls
-        if (sees || hears) e->alertTimer = ENEMY_ALERT_SECS;
+        if (sees || hears) e->alertTimer = MonstersConfig_Get()->alertSecs;
         else if (e->alertTimer > 0.0f) e->alertTimer -= dt;
 
         // It can swing at a player only on its own level: one on the deck above it is not in reach, and it must go round by the stair.
@@ -316,6 +317,7 @@ bool Enemies_NearestAwake(Vector3 from, float maxDist, Vector3 *at, float *dist)
 bool EnemiesAttackPlayer(float dt, Vector3 playerPos, float playerHeight, float *outDamage, Vector3 *outFrom)
 {
     bool landed = false;
+    const MonstersConfig *mc = MonstersConfig_Get();
 
     for (int i = 0; i < MAX_FLOOR_ENEMIES; ++i) {
         Enemy *e = &g_enemies[i];
@@ -328,7 +330,7 @@ bool EnemiesAttackPlayer(float dt, Vector3 playerPos, float playerHeight, float 
                           && playerPos.y < e->position.y + e->height
                           && playerPos.y + playerHeight > e->position.y;
         if (!inReach) {
-            e->attackTimer = ENEMY_WINDUP_SECS;
+            e->attackTimer = mc->windupSecs;
             e->rear -= dt * 4.0f;
             if (e->rear < 0.0f) e->rear = 0.0f;
             continue;
@@ -340,15 +342,15 @@ bool EnemiesAttackPlayer(float dt, Vector3 playerPos, float playerHeight, float 
         if (fl > 0.001f) { e->faceX = fx / fl; e->faceZ = fz / fl; }
 
         e->attackTimer -= dt;
-        e->rear = e->attackTimer > ENEMY_WINDUP_SECS ? 0.0f : 1.0f - e->attackTimer / ENEMY_WINDUP_SECS;
+        e->rear = e->attackTimer > mc->windupSecs || mc->windupSecs <= 0.0f ? 0.0f : 1.0f - e->attackTimer / mc->windupSecs;
         if (e->rear < 0.0f) e->rear = 0.0f;
         if (e->attackTimer > 0.0f) continue;
-        e->attackTimer = ENEMY_COOLDOWN_SECS;
+        e->attackTimer = mc->cooldownSecs;
         e->lunge = 1.0f;
         e->rear = 0.0f;
         if (!landed) {
             landed = true;
-            *outDamage = CYLINDER_DAMAGE;
+            *outDamage = mc->damage;
             *outFrom = e->position;
         }
     }

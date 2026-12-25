@@ -42,7 +42,7 @@ typedef struct GvexWorld GvexWorld;
 
 const char *Gvex_Designation(uint8_t kind);      // "G.V.E.X.-X0-01", or "?" for a byte that is no kind
 const char *Gvex_Name(uint8_t kind);             // "Ghouls"
-float Gvex_GradeSpeedFactor(int grade);          // times the floor's chase speed (a placeholder to be tuned, gvex_world.c)
+float Gvex_GradeSpeedFactor(int grade);          // times the floor's chase speed (monsters.mdix: grade_slow, grade_medium, grade_runner)
 
 // The world of a floor: the creatures spawn where the single-player game would put its cylinder enemies (enemy_plan.h: the same floor seed gives
 // the same places and looks). `map` must outlive the world. NULL when `map` is NULL or Flecs cannot start.
@@ -52,8 +52,9 @@ void GvexWorld_Destroy(GvexWorld *w);
 // One fixed step: every creature senses the targets and moves. dt is NET_TICK_SECS.
 void GvexWorld_Step(GvexWorld *w, const GvexTarget *targets, int nTargets, float dt);
 
-// The blows the creatures landed in the last GvexWorld_Step (at most one each). A creature in its attack winds up for GVEX_ATTACK_WINDUP seconds and, if
-// its target is still within reach when the windup ends, lands the blow; then it waits GVEX_ATTACK_COOLDOWN before the next windup. Returns how many were written.
+// The blows the creatures landed in the last GvexWorld_Step (at most one each). A creature in its attack winds up for windup_secs (monsters.mdix) and, if its
+// target is still within reach when the windup ends, lands the blow; the next blow comes cooldown_secs after this one (its windup is the last part of
+// that), the same rhythm as single play's cylinder enemy. Returns how many were written.
 int  GvexWorld_Hits(const GvexWorld *w, GvexHit *out, int max);
 
 int  GvexWorld_Count(const GvexWorld *w);                            // creatures alive

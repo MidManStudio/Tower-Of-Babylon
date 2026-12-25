@@ -33,5 +33,17 @@ for t in gvex_test net_gvex_test; do
   [ $r -eq 0 ] || { echo "tests/$t.c FAILED (exit $r)"; rc=1; }
   grep -q "\[FAIL\]" "$dir/out_$t.txt" && { echo "a check failed in tests/$t.c"; rc=1; }
 done
+# The differential test of the merge once more, with the session's creature world in it (docs/merge_scope.md, WP4): the plain run of
+# tests/sim_diff_headless.c builds the session without creatures, this one puts single play's ghoul beside the session's.
+line=$(grep -m1 -E '^//   cc ' tests/sim_diff_headless.c | sed 's|^//   ||')
+line=${line/-DSIM_DIFF_HEADLESS_TEST/-DSIM_DIFF_HEADLESS_TEST -DTOWER_GVEX=1 -Ithird_party/flecs}
+line=${line/src\/net\/local_session.c/src/net/local_session.c src/gvex/gvex_world.c $dir/tob_flecs.o src/net/net_shot.c src/net/net_shoot.c}
+line=${line/cc -O2 -std=c99/$cc -O1 -g -std=c99 $san}
+line=${line//-o */-o $dir/sim_diff_gvex}
+eval "$line" 2>"$dir/cc_diff.txt" || { echo "the differential test with creatures did not build"; grep -m12 -E "error|undefined" "$dir/cc_diff.txt"; exit 1; }
+echo "== tests/sim_diff_headless.c (with the session's creatures)"
+"$dir/sim_diff_gvex" > "$dir/out_diff.txt" 2>&1; r=$?
+grep -E "^-- |gap |FAIL|differ across|ALL PASSED|FAILED" "$dir/out_diff.txt"
+[ $r -eq 0 ] || { echo "tests/sim_diff_headless.c with creatures FAILED (exit $r)"; grep -m10 -E "ERROR|runtime error" "$dir/out_diff.txt"; rc=1; }
 [ $rc -eq 0 ] && echo "gvex check passed"
 exit $rc

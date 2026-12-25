@@ -83,6 +83,9 @@ bool Enemies_NearestAwake(Vector3 from, float maxDist, Vector3 *at, float *dist)
 #define ENEMY_HURT_SECS     0.15f   // flash and stagger after being hit
 #define ENEMY_LUNGE_SECS    0.25f
 #define ENEMY_WINDUP_SECS   0.35f
+#define ENEMY_ALERT_SECS    3.0f     // keeps chasing this long after it last saw or heard the player
+#define ENEMY_SIGHT_RANGE   14.0f
+#define ENEMY_ATTACK_RANGE  1.8f
 #define ENEMY_COOLDOWN_SECS 1.10f
 #define CYLINDER_DAMAGE     10.0f
 

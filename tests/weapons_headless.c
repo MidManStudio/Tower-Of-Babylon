@@ -6,7 +6,7 @@
 // are stubbed. Inside a macro so mray's build, which compiles every .c file, does not pick up a
 // second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
+//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
 // Run:
 //   ./weapons_headless                      checks only
 //   VM_DUMP=/tmp/vm ./weapons_headless      also writes /tmp/vm_<pose>.txt, the view model triangles of several poses
@@ -797,9 +797,11 @@ int main(void)
         }
         Pickups_Clear();
         Check(strcmp(Pickup_Label(PICKUP_SHOTGUN), "SHOTGUN") == 0 && strcmp(Pickup_Label(PICKUP_SHELLS), "SHELLS") == 0 && strcmp(Pickup_Label(PICKUP_RIFLE_AMMO), "RIFLE AMMO") == 0 && strcmp(Pickup_Label(PICKUP_FLASHLIGHT), "FLASHLIGHT") == 0 && strcmp(Pickup_Label(PICKUP_BATTERY), "BATTERY") == 0, "labels read right");
+        // (the drops go where a player starts, which is open on every floor: a fixed tile of the last floor the loop above made can have something standing on it)
+        GenerateFloorMap(&g_floor, 1, 9017u);
         for (int k = PICKUP_SHOTGUN; k <= PICKUP_BATTERY; ++k) {
             Pickups_Clear();
-            Pickups_Drop(&g_floor, (Vector3){ (float)ARRIVE_BELOW_X * TILE_SIZE, 0.0f, (float)ARRIVE_BELOW_Z * TILE_SIZE }, 1.0f, 0.0f, (PickupKind)k, 1);
+            Check(Pickups_Drop(&g_floor, (Vector3){ g_floor.startX, 0.0f, g_floor.startZ }, 1.0f, 0.0f, (PickupKind)k, 1), "(set up: a thing can be dropped where a player starts)");
             g_nTris = 0;
             for (int i = 0; i < MAX_PICKUPS; ++i) if (Pickups_Get(i)->active) Pickups_Draw(Pickups_Get(i)->pos, 1.0f);
             char what[64]; snprintf(what, sizeof what, "pickup kind %d draws a model (more than the ring and beam)", k);

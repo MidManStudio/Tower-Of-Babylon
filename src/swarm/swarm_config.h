@@ -22,6 +22,7 @@ typedef struct {
     float senseRange, spawnMinDist;
     float coreHealth, coreHalf, deathSecs;
     float biteDamage, biteWindup, biteInterval, biteCap, biteReach;
+    float skinHead, skinBody, skinTail, skinPeak, skinVary;     // the drawn skin only (swarm_mesh.c)
 } SwarmConfig;
 
 void SwarmConfig_Defaults(SwarmConfig *c);

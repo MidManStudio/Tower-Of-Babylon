@@ -1,7 +1,7 @@
 // Headless test of the fixed-step simulation layer: the input latch (a press between two 30 Hz steps is not lost), the stepped player
 // (the same steps whatever the frame rate), look every frame against movement every step, and the blend hooks of the monsters. No
 // window. Run from the project root:
-//   cc -O2 -std=c99 -DSIM_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_headless.c src/input/input_latch.c src/core/fixed_step.c src/player/player_controller.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_raycast.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o sim_headless
+//   cc -O2 -std=c99 -DSIM_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_headless.c src/input/input_latch.c src/core/fixed_step.c src/player/player_controller.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_raycast.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o sim_headless
 #ifdef SIM_HEADLESS_TEST
 
 #include <math.h>

@@ -1,7 +1,7 @@
 // Headless test of the worm swarm: its numbers (assets/config/swarm.mdix and the loader's refusals), spawning, waking by the way a walker
 // would go, crawling round walls by the flow field, the worms staying whole and out of walls, floor, stairs, one another and the player,
 // the health box (shots, melee, death), the bite, determinism, and what a step costs. No window, no raylib calls. Run from the project root:
-//   cc -O2 -std=c99 -DSWARM_HEADLESS_TEST -Isrc -Iraylib/src tests/swarm_headless.c src/swarm/swarm.c src/swarm/swarm_config.c src/dungeon/stair_collision.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c -lm -o swarm_headless
+//   cc -O2 -std=c99 -DSWARM_HEADLESS_TEST -Isrc -Iraylib/src tests/swarm_headless.c src/swarm/swarm.c src/swarm/swarm_mesh.c src/swarm/swarm_config.c src/dungeon/stair_collision.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c -lm -o swarm_headless
 #ifdef SWARM_HEADLESS_TEST
 
 #include <math.h>
@@ -11,6 +11,7 @@
 
 #include "dungeon/stair_collision.h"
 #include "swarm/swarm.h"
+#include "swarm/swarm_mesh.h"
 #include "dungeon/floor_access.h"
 
 extern const MdixBaked g_bakedSwarm;
@@ -94,6 +95,33 @@ static int Try(char *err, int cap)
     const int ok = SwarmConfig_LoadFrom(d, err, cap);
     MdixDoc_Free(d);
     return ok;
+}
+
+// ---- what the skin hands over: counted, and checked against the worm's own spine (the outside of a face is away from it) ------------
+static int g_tris = 0, g_bad = 0, g_in = 0, g_spineWorm = 0;
+static float g_maxR = 0.0f;
+static void TakeTri(void *user, Vector3 a, Color ca, Vector3 b, Color cb, Vector3 c, Color cc)
+{
+    (void)user; (void)ca; (void)cb; (void)cc;
+    ++g_tris;
+    const Vector3 v[3] = { a, b, c };
+    for (int i = 0; i < 3; ++i) if (!(v[i].x == v[i].x && v[i].y == v[i].y && v[i].z == v[i].z) || fabsf(v[i].x) > 1000.0f) g_bad = 1;
+    const Vector3 mid = { (a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f, (a.z + b.z + c.z) / 3.0f };
+    const Vector3 u = { b.x - a.x, b.y - a.y, b.z - a.z }, w = { c.x - a.x, c.y - a.y, c.z - a.z };
+    const Vector3 nr = { u.y * w.z - u.z * w.y, u.z * w.x - u.x * w.z, u.x * w.y - u.y * w.x };
+    float best = 1e9f; Vector3 near = { 0, 0, 0 };
+    for (int k = 0; k + 1 < g_b.dotsPer; ++k) {
+        const Vector3 p = g_b.p[g_spineWorm * g_b.dotsPer + k], q = g_b.p[g_spineWorm * g_b.dotsPer + k + 1];
+        const Vector3 pq = { q.x - p.x, q.y - p.y, q.z - p.z };
+        float t = ((mid.x - p.x) * pq.x + (mid.y - p.y) * pq.y + (mid.z - p.z) * pq.z) / (pq.x * pq.x + pq.y * pq.y + pq.z * pq.z + 1e-9f);
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const Vector3 at = { p.x + pq.x * t, p.y + pq.y * t, p.z + pq.z * t };
+        const float d = (mid.x - at.x) * (mid.x - at.x) + (mid.y - at.y) * (mid.y - at.y) + (mid.z - at.z) * (mid.z - at.z);
+        if (d < best) { best = d; near = at; }
+    }
+    const float r = sqrtf(best);
+    if (r > g_maxR) g_maxR = r;
+    if (nr.x * (mid.x - near.x) + nr.y * (mid.y - near.y) + nr.z * (mid.z - near.z) < -1e-7f) ++g_in;
 }
 
 int main(void)
@@ -481,6 +509,86 @@ int main(void)
         Swarm_SpawnAt(&g_b, &c, 30.0f, 40.0f, 5u);
         pl = Player(30.0f, 40.0f);
         Check(!Swarm_Bite(&g_b, 1.0f, &pl, &dmg, &from) && !Swarm_Bite(&g_b, 1.0f, &pl, &dmg, &from), "a sleeping swarm does not bite");
+    }
+
+    printf("\nseveral players (a session)\n");
+    {
+        Walls(); Room(2, 2, 20, 20);
+        SwarmConfig c = Cfg(); c.worms = 4; c.dotsPerWorm = 6;
+        Swarm_SpawnAt(&g_b, &c, 20.0f, 20.0f, 3u);
+        g_b.state = SWARM_HUNTING;
+        const Vector3 at = g_b.p[0];
+        SwarmTarget two[2] = { Player(at.x, at.z), Player(at.x + 12.0f, at.z) };
+        Check(Swarm_NearestTarget(&g_b, two, 2) == 0, "it crawls at the nearer of two players");
+        two[0].alive = false;
+        Check(Swarm_NearestTarget(&g_b, two, 2) == 1, "at the other when that one is down");
+        two[1].alive = false;
+        Check(Swarm_NearestTarget(&g_b, two, 2) == -1 && Swarm_NearestTarget(&g_b, two, 0) == -1, "at nobody when nobody is up");
+        two[0].alive = two[1].alive = true;
+        float t0 = c.biteWindup, t1 = c.biteWindup, dmg = 0.0f, biteT = g_b.biteT;
+        Vector3 from = { 0 };
+        int bit0 = 0, bit1 = 0;
+        for (int i = 0; i < 60; ++i) { bit0 += Swarm_BiteFor(&g_b, DT, &two[0], &t0, &dmg, &from); bit1 += Swarm_BiteFor(&g_b, DT, &two[1], &t1, &dmg, &from); }
+        Check(bit0 >= 2 && bit1 == 0 && t1 == c.biteWindup && g_b.biteT == biteT, "each player has their own clock: the touched one is bitten again and again, the other never, and the swarm's own clock is left alone");
+        const SwarmTarget both = two[0];
+        float ta = c.biteWindup, tb = c.biteWindup;
+        int na = 0, nb2 = 0, firstA = -1, firstB = -1;
+        for (int i = 0; i < 60; ++i) {
+            if (Swarm_BiteFor(&g_b, DT, &both, &ta, &dmg, &from)) { if (firstA < 0) firstA = i; ++na; }
+            if (i >= 3 && Swarm_BiteFor(&g_b, DT, &both, &tb, &dmg, &from)) { if (firstB < 0) firstB = i; ++nb2; }
+        }
+        Check(na >= 2 && nb2 >= 2 && firstB == firstA + 3, "two players in the dots are each bitten on their own schedule (one who came 3 ticks later is bitten 3 ticks later)");
+    }
+
+    printf("\nthe skin\n");
+    {
+        Walls(); Room(2, 2, 20, 20);
+        SwarmConfig c = Cfg();
+        Swarm_SpawnAt(&g_b, &c, 20.0f, 20.0f, 3u);
+        const SwarmTarget pl = Player(20.0f, 34.0f);
+        g_b.state = SWARM_HUNTING;
+        Run(&g_b, 60, &pl);
+        g_b.cfg.skinVary = 0.0f;                                     // the shape itself, without the random sizes
+        const float head = Swarm_SkinRadius(&g_b, 0, 0), tail = Swarm_SkinRadius(&g_b, 0, g_b.dotsPer - 1);
+        int peak = 0;
+        for (int k = 1; k < g_b.dotsPer; ++k) if (Swarm_SkinRadius(&g_b, 0, k) > Swarm_SkinRadius(&g_b, 0, peak)) peak = k;
+        int growing = 1, shrinking = 1;
+        for (int k = 1; k <= peak; ++k) if (Swarm_SkinRadius(&g_b, 0, k) <= Swarm_SkinRadius(&g_b, 0, k - 1)) growing = 0;
+        for (int k = peak + 1; k < g_b.dotsPer; ++k) if (Swarm_SkinRadius(&g_b, 0, k) >= Swarm_SkinRadius(&g_b, 0, k - 1)) shrinking = 0;
+        Check(peak >= 2 && peak <= 4 && growing && shrinking, "the head is small, the segments grow to the thickest a third of the way back, and shrink to the tail");
+        Check(head < 0.75f * Swarm_SkinRadius(&g_b, 0, peak) && tail < head, "the head end is clearly thinner than the thick part, and the tail thinner still");
+        g_b.cfg.skinVary = c.skinVary;
+        int within = 0, same = 1, bounded = 1;
+        float first = 0.0f, mean[SWARM_MAX_WORMS] = { 0 };
+        for (int w = 0; w < g_b.worms; ++w) for (int k = 0; k < g_b.dotsPer; ++k) {
+            const float r = Swarm_SkinRadius(&g_b, w, k), again = Swarm_SkinRadius(&g_b, w, k);
+            if (r != again) same = 0;
+            g_b.cfg.skinVary = 0.0f; const float plain = Swarm_SkinRadius(&g_b, w, k); g_b.cfg.skinVary = c.skinVary;
+            const float share = r / plain;
+            if (share < (1.0f - c.skinVary) * (1.0f - 0.6f * c.skinVary) - 1e-4f || share > (1.0f + c.skinVary) * (1.0f + 0.6f * c.skinVary) + 1e-4f) bounded = 0;
+            mean[w] += share / (float)g_b.dotsPer;
+            if (k == 0) first = share;
+            else if (fabsf(share - first) > 0.03f) ++within;                 // a segment against the head of its own worm
+        }
+        Check(same && bounded, "the sizes stay within skin_vary and are the same every time (no flicker)");
+        Check(within > g_b.count / 3, "the segments of one worm differ from one another");
+        float low = mean[0], high = mean[0];
+        for (int w = 1; w < g_b.worms; ++w) { if (mean[w] < low) low = mean[w]; if (mean[w] > high) high = mean[w]; }
+        Check(high - low > 0.17f, "and whole worms are fatter or thinner than each other, by more than the segments' own differences average out to");
+
+        g_tris = 0; g_bad = 0; g_in = 0;
+        int far = 0, near = 0;
+        for (int w = 0; w < g_b.worms; ++w) { g_spineWorm = w; far += Swarm_BuildWorm(&g_b, w, 1.0f, false, 1.0f, 1.0f, TakeTri, NULL); }
+        Check(far == g_tris && far == g_b.worms * ((g_b.dotsPer - 1) * 4 * 2 + 4 + 4) && !g_bad, "far: a plain four-sided tube, closed at both ends, every corner a real number");
+        Check(g_in <= far / 50, "and its faces are wound to be seen from outside (all but a few, inside sharp kinks where a thick worm folds over itself)");
+        g_tris = 0; g_in = 0;
+        for (int w = 0; w < g_b.worms; ++w) { g_spineWorm = w; near += Swarm_BuildWorm(&g_b, w, 1.0f, true, 1.0f, 1.0f, TakeTri, NULL); }
+        const int perNear = (2 * g_b.dotsPer - 2) * 7 * 2 + 7 + 7 * 2 + 7 + 4 * 2;      // the sides, the tail, the lip, the mouth, four teeth both ways
+        Check(near == g_b.worms * perNear && near == g_tris && !g_bad && perNear < 320, "near: ribbed, with a mouth and teeth, under 320 triangles a worm");
+        Check(g_in <= g_b.worms * 8 + near / 50, "near: only a tooth's other side (and the odd kink) faces in");
+        int dead = 0; g_tris = 0; g_maxR = 0.0f;
+        for (int w = 0; w < g_b.worms; ++w) { g_spineWorm = w; dead += Swarm_BuildWorm(&g_b, w, 1.0f, false, 1.0f, 0.0f, TakeTri, NULL); }
+        Check(dead > 0 && g_maxR < 0.01f, "the dead shrink to nothing as their time runs out");
     }
 
     printf("\ncost (this machine; a phone is several times slower)\n");

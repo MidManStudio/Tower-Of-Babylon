@@ -346,11 +346,11 @@ static int StepCreatures(NetServer *s, NetMonster *out)
         if (!cl->used || !cl->welcomed || !cl->started) continue;
         if (cl->cheat & NET_CHEAT_GOD) continue;                                       // god mode: the blow does nothing
         if (cl->shieldT > 0.0f) continue;                                              // and so does a respawn's protection
-        const NetVitalStatus before = (NetVitalStatus)cl->vit.status;
-        if (!NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage)) continue;
-        if (before != NETV_ALIVE) continue;                                            // a downed player takes the blow that ends them where they lie
-        const float dx = cl->player.position.x - hits[k].fromX, dz = cl->player.position.z - hits[k].fromZ, len = sqrtf(dx * dx + dz * dz);
-        if (len > 0.01f) cl->player.knock = (Vector3){ dx / len * PLAYER_KNOCKBACK_SPEED, 0.0f, dz / len * PLAYER_KNOCKBACK_SPEED };
+        // A player who is up takes a creature's blow as single play's does (PlayerBlow): nothing during the grace after the last one or during a dive's, and the
+        // shove away from the creature. (A downed player has no grace: the blow that ends them lands where they lie, with no shove. Players hitting each
+        // other do not use the grace: every shot counts.)
+        if (cl->vit.status == NETV_ALIVE && !PlayerBlow(&cl->player, (Vector3){ hits[k].fromX, cl->player.position.y, hits[k].fromZ })) continue;
+        NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage);
     }
     GvexRecord recs[NET_MAX_MONSTERS];
     const int n = GvexWorld_Records(s->gvex, recs, NET_MAX_MONSTERS);

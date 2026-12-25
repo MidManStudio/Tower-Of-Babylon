@@ -1297,7 +1297,7 @@ static const MdixBakedEntry k_characters[] = {
 };
 const MdixBaked g_bakedCharacters = { "characters.mdix", 0xc5cd84c4u, k_characters, (int)(sizeof k_characters / sizeof k_characters[0]) };
 
-// swarm.mdix   FNV-1a 0x3d26a0ff
+// swarm.mdix   FNV-1a 0x59e48e5e
 static const MdixBakedEntry k_swarm[] = {
     { "swarm.bite_cap", 'f', "18" },
     { "swarm.bite_damage", 'f', "1.5" },
@@ -1318,13 +1318,18 @@ static const MdixBakedEntry k_swarm[] = {
     { "swarm.link_length", 'f', "0.16" },
     { "swarm.sense_range", 'f', "30" },
     { "swarm.show_core", 'i', "1" },
+    { "swarm.skin_body", 'f', "1.3" },
+    { "swarm.skin_head", 'f', "0.6" },
+    { "swarm.skin_peak", 'f', "0.35" },
+    { "swarm.skin_tail", 'f', "0.42" },
+    { "swarm.skin_vary", 'f', "0.18" },
     { "swarm.spawn_min_dist", 'f', "26" },
     { "swarm.speed_spread", 'f', "0.25" },
     { "swarm.squirm", 'f', "0.6" },
     { "swarm.weave", 'f', "0.35" },
     { "swarm.worms", 'i', "24" },
 };
-const MdixBaked g_bakedSwarm = { "swarm.mdix", 0x3d26a0ffu, k_swarm, (int)(sizeof k_swarm / sizeof k_swarm[0]) };
+const MdixBaked g_bakedSwarm = { "swarm.mdix", 0x59e48e5eu, k_swarm, (int)(sizeof k_swarm / sizeof k_swarm[0]) };
 
 // vitals.mdix   FNV-1a 0xe03fa44e
 static const MdixBakedEntry k_vitals[] = {
@@ -1451,3 +1456,21 @@ static const MdixBakedEntry k_modes[] = {
     { "modes[]", 'i', "3" },
 };
 const MdixBaked g_bakedModes = { "modes.mdix", 0xc5752e57u, k_modes, (int)(sizeof k_modes / sizeof k_modes[0]) };
+
+// monsters.mdix   FNV-1a 0xc303ffcc
+static const MdixBakedEntry k_ghoul[] = {
+    { "ghoul.alert_secs", 'f', "3" },
+    { "ghoul.attack_hold", 'f', "1.35" },
+    { "ghoul.attack_range", 'f', "1.8" },
+    { "ghoul.chase_speed", 'f', "3.6" },
+    { "ghoul.chase_speed_step", 'f', "0.3" },
+    { "ghoul.cooldown_secs", 'f', "1.1" },
+    { "ghoul.damage", 'f', "10" },
+    { "ghoul.grade_medium", 'f', "1" },
+    { "ghoul.grade_runner", 'f', "1.25" },
+    { "ghoul.grade_slow", 'f', "0.75" },
+    { "ghoul.hit_slack", 'f', "1.15" },
+    { "ghoul.sight_range", 'f', "14" },
+    { "ghoul.windup_secs", 'f', "0.35" },
+};
+const MdixBaked g_bakedMonsters = { "monsters.mdix", 0xc303ffccu, k_ghoul, (int)(sizeof k_ghoul / sizeof k_ghoul[0]) };

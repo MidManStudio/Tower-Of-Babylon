@@ -346,10 +346,27 @@ int Swarm_MeleeHit(Swarm *s, Vector3 eye, float fx, float fz, float reach, float
     return 1;
 }
 
+int Swarm_NearestTarget(const Swarm *s, const SwarmTarget *pls, int n)
+{
+    int best = -1;
+    float bestD = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        if (!pls[i].alive) continue;
+        const float dx = pls[i].pos.x - s->core.x, dz = pls[i].pos.z - s->core.z, d = dx * dx + dz * dz;
+        if (best < 0 || d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+}
+
 bool Swarm_Bite(Swarm *s, float dt, const SwarmTarget *pl, float *outDamage, Vector3 *outFrom)
 {
+    return Swarm_BiteFor(s, dt, pl, &s->biteT, outDamage, outFrom);
+}
+
+bool Swarm_BiteFor(const Swarm *s, float dt, const SwarmTarget *pl, float *timer, float *outDamage, Vector3 *outFrom)
+{
     const SwarmConfig *c = &s->cfg;
-    if (s->state != SWARM_HUNTING || !pl || !pl->alive) { s->biteT = c->biteWindup; return false; }
+    if (s->state != SWARM_HUNTING || !pl || !pl->alive) { *timer = c->biteWindup; return false; }
     const float reach = pl->radius + c->biteReach + c->dotRadius;
     int touching = 0;
     Vector3 at = { 0.0f, 0.0f, 0.0f };
@@ -359,10 +376,10 @@ bool Swarm_Bite(Swarm *s, float dt, const SwarmTarget *pl, float *outDamage, Vec
         if (dx * dx + dz * dz > reach * reach) continue;
         ++touching; at.x += s->p[i].x; at.y += s->p[i].y; at.z += s->p[i].z;
     }
-    if (touching == 0) { s->biteT = c->biteWindup; return false; }
-    s->biteT -= dt;
-    if (s->biteT > 0.0f) return false;
-    s->biteT = c->biteInterval;
+    if (touching == 0) { *timer = c->biteWindup; return false; }
+    *timer -= dt;
+    if (*timer > 0.0f) return false;
+    *timer = c->biteInterval;
     float dmg = (float)touching * c->biteDamage;
     if (dmg > c->biteCap) dmg = c->biteCap;
     if (outDamage) *outDamage = dmg;

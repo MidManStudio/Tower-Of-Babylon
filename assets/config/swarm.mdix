@@ -34,6 +34,10 @@
   //   bite_windup, bite_interval   seconds of contact before the first bite, and between bites
   //   bite_cap               the most one bite takes
   //   bite_reach             how far, in metres, from the player's body a dot counts as touching
+  // The skin (how a worm is drawn; it changes nothing it does). Sizes are times dot_radius:
+  //   skin_head, skin_body, skin_tail   at the head, at the thickest place, at the tail tip
+  //   skin_peak              where along the worm the thickest place is (0 the head, 1 the tail)
+  //   skin_vary              each segment and each worm is up to this much bigger or smaller, as a share (0 = all alike)
   swarm:
     worms           = 24,
     dots_per_worm   = 10,
@@ -58,5 +62,10 @@
     bite_windup     = 0.3f,
     bite_interval   = 0.5f,
     bite_cap        = 18.0f,
-    bite_reach      = 0.3f
+    bite_reach      = 0.3f,
+    skin_head       = 0.60f,
+    skin_body       = 1.30f,
+    skin_tail       = 0.42f,
+    skin_peak       = 0.35f,
+    skin_vary       = 0.18f
 )

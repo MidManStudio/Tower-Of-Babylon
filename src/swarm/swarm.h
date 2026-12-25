@@ -64,6 +64,11 @@ void Swarm_Step(Swarm *s, float dt, const FloorMap *map, const SwarmTarget *play
 // bite lands this call, with its damage (capped) and where it came from.
 bool Swarm_Bite(Swarm *s, float dt, const SwarmTarget *player, float *outDamage, Vector3 *outFrom);
 
+// For a session, where the swarm has several players to hunt. It crawls at one of them: the nearest that is up (-1: none), which the server passes to
+// Swarm_Step. Each player has their own contact clock (start it at cfg.biteWindup), so the dots on one do not spend the other's windup.
+int  Swarm_NearestTarget(const Swarm *s, const SwarmTarget *players, int n);
+bool Swarm_BiteFor(const Swarm *s, float dt, const SwarmTarget *player, float *timer, float *outDamage, Vector3 *outFrom);
+
 // A shot: true (the shot is spent) when the sphere touches the health box. Damage above zero is taken from the box and counted;
 // a hit wakes a sleeping swarm and the last of the health kills it.
 bool Swarm_Hit(Swarm *s, Vector3 pos, float radius, float damage);

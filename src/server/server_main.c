@@ -22,6 +22,7 @@
 #include "../gvex/gvex_world.h"
 #include "../inventory/item_types.h"
 #include "../net/net_vitals.h"
+#include "../enemies/monsters_config.h"
 #include "../net/net_host.h"
 #include "../platform/platform.h"
 
@@ -42,6 +43,7 @@ int main(int argc, char **argv)
 {
     Vitals_Register();                       // how much a player can take and how they come back (vitals.mdix)
     Modes_Register();                        // and the game modes (modes.mdix)
+    Monsters_Register();                     // and the creatures' numbers (monsters.mdix)
     Items_Register();                        // and the items (items.mdix): the stacks of a player's bag, what a medkit and a stim shot give
     GameConfig_LoadBaked();                  // and the weapon numbers the players' hands use (weapons.mdix), both baked into the build: no file needed on a server
     unsigned port = 7777, seed = 12345, discPort = NET_DISC_PORT;

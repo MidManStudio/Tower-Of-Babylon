@@ -70,8 +70,13 @@ const SWARM_FIELDS = {
   dot_radius: ["float"], link_length: ["float"], crawl_speed: ["float"], speed_spread: ["float"], weave: ["float"], gravity: ["float"],
   damping: ["float"], squirm: ["float"], sense_range: ["float"], spawn_min_dist: ["float"], core_health: ["float"], core_half: ["float"],
   death_secs: ["float"], bite_damage: ["float"], bite_windup: ["float"], bite_interval: ["float"], bite_cap: ["float"], bite_reach: ["float"],
+  skin_head: ["float"], skin_body: ["float"], skin_tail: ["float"], skin_peak: ["float"], skin_vary: ["float"],
 };
 
+const MONSTERS_FIELDS = {
+  alert_secs: ["float"], sight_range: ["float"], attack_range: ["float"], windup_secs: ["float"], cooldown_secs: ["float"], damage: ["float"],
+  chase_speed: ["float"], chase_speed_step: ["float"], grade_slow: ["float"], grade_medium: ["float"], grade_runner: ["float"], hit_slack: ["float"], attack_hold: ["float"],
+};
 const VITALS_FIELDS = {
   max_health: ["float"], max_extra: ["float"], start_extra: ["float"], regen_delay: ["float"], regen_rate: ["float"],
   bleed_secs: ["float"], revive_secs: ["float"], revive_health: ["float"], revive_range: ["float"],
@@ -104,6 +109,7 @@ const FILES = [
   { file: "vitals.mdix", array: "vitals", symbol: "g_bakedVitals", shape: "object" },
   { file: "items.mdix", array: "items", symbol: "g_bakedItems", shape: "array" },
   { file: "modes.mdix", array: "modes", symbol: "g_bakedModes", shape: "array" },
+  { file: "monsters.mdix", array: "ghoul", symbol: "g_bakedMonsters", shape: "object" },
 ];
 
 // ---- helpers -----------------------------------------------------------------------------------------------
@@ -256,6 +262,11 @@ if (dbs.swarm) {
 if (dbs.vitals) {
   // The ranges are checked by the C loader (src/net/net_vitals_load.c), which tests/vitals_headless.c runs on this very table.
   checkFields(dbs.vitals, "vitals", VITALS_FIELDS);
+}
+
+if (dbs.ghoul) {
+  // The ranges and the order of the grades are checked by the C loader (src/enemies/monsters_load.c), which tests/monsters_headless.c runs on this very table.
+  checkFields(dbs.ghoul, "ghoul", MONSTERS_FIELDS);
 }
 
 if (dbs.modes) {

@@ -27,6 +27,24 @@ Spawn counts: cylinder enemies `6 + 2 * floor` up to 24, spiders `1 + floor / 4`
 **The melee rule (round 10):** `EnemyMelee_Reaches(eye, fx, fz, reach, arcDeg, pos, radius, height)`: the eye is within the creature's height (0.3 m of slack above and below), its surface is within `reach` (measured from the surface, not the centre), and it is inside the half-angle `arcDeg` of the facing, unless it is within half a metre of the surface. It was inside `EnemiesMeleeHit`; it is taken out so the server judges a punch in a session the same way (`gvex_session.md`, S3a). Tests in `enemies_headless.c`: ahead, the reach edge, behind, close behind, to the side, the arc edge, above and below, no reach.
 **Decisions:** header-only and `static inline`, because every test and program lists its sources and these need nothing but the floor; moved out of `enemy_manager.c` unchanged (the enemy, game-sim, sim, spider and swarm tests pass without a change), so there is one copy of the rules and a session cannot drift from the solo game. Rebased on the floors of any size (round R1a): the candidate list holds 2,048 and the walk reads `map->w` and `map->h`.
 
+### `monsters.mdix`: one set of numbers for the ghoul (merge WP4, first slice)
+
+`assets/config/monsters.mdix` holds the ghoul's numbers, and **both** creature systems read them: single play's cylinder enemy (`enemy_manager.c`) and a session's ghoul (`gvex_world.c`). Change a number there and both change. `monsters_config.c` has the built-in numbers (the same ones), `monsters_load.c` checks the file (each key needed, ranges, grades that do not get slower; a refused file changes nothing), the game and the server register it, and `node tools/mdix_bake.mjs` bakes it. They started as single play's numbers, which were the real ones; the session's were placeholders (windup 0.45 s, 15 damage, a wait of 1.0 s after each blow).
+
+| Number | Now | Read by |
+|---|---|---|
+| `alert_secs`, `sight_range`, `attack_range` | 3 s, 14 m, 1.8 m | both |
+| `windup_secs`, `cooldown_secs`, `damage` | 0.35 s, 1.1 s from one blow to the next, 10 | both |
+| `chase_speed`, `chase_speed_step` | 3.6 m/s, +0.3 per tier | both |
+| `grade_slow`, `grade_medium`, `grade_runner` | 0.75, 1, 1.25 times the chase speed | the session (single play has no grades) |
+| `hit_slack`, `attack_hold` | 1.15, 1.35 times the reach | the session |
+
+**Creature blows and the grace.** A session's player now takes a creature's blow through `PlayerBlow`, as in single play: nothing lands during the 0.9 s after the last blow or during a dive's grace. A downed player has neither, and players shooting each other do not use it (every shot counts).
+
+**What still differs** (`merge_scope.md`, WP4): after a blow shoves the player out of reach, single play restarts the ghoul's timer (its next try comes early and the grace swallows it), while the session's ghoul keeps its rhythm, so it lands more blows in the same seconds. Which one the merged game keeps is a choice for the owner.
+
+Tests: `monsters_headless.c` (the loader and the built-in numbers), `enemies_headless.c` and `gvex_test.c` (each system follows a changed damage, windup and interval), `gvex_check.sh` (the differential test with the session's creatures).
+
 ### `enemy_manager.h` and `enemy_manager.c`
 
 The enemy system. `InitEnemiesSystem`, `SpawnEnemiesForFloor(floorMap, tier)`, `UpdateEnemiesSystem(dt, playerPos, floorMap)`, `DrawEnemiesSystem`, `UnloadEnemiesSystem`, `CheckAndHandleEnemyDamage(pos, radius, damage)` and `CountActiveEnemies`. Each call also drives the spider system, so `main.c` never touches spiders directly. A damage check tests cylinders first and then spiders. The pool holds `MAX_FLOOR_ENEMIES` cylinders in static storage.

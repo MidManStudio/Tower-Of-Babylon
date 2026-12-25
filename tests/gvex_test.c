@@ -7,7 +7,7 @@
 // walks (at its grade's speed, never into a wall), that two worlds in one process do not touch each other, that the same inputs give the same world,
 // and that a creature can be hurt and killed. It needs the Flecs object, so it is built by tests/gvex_check.sh (which exits 77, SKIP, where the
 // build is not possible); its name ends in _test, not _headless, so that run_tests.sh does not build it with a plain line:
-//   cc -O1 -std=c99 -DGVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/gvex_test.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o gvex_test
+//   cc -O1 -std=c99 -DGVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/gvex_test.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o gvex_test
 #ifdef GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdio.h>
@@ -18,6 +18,7 @@
 #include "enemies/enemy_plan.h"
 #include "enemies/enemy_types.h"
 #include "gvex/gvex_world.h"
+#include "enemies/monsters_config.h"
 
 // The staircase's drawing calls are never made here: stand-ins, as in the other headless tests.
 void DrawCube(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; (void)c; }
@@ -494,10 +495,29 @@ int main(void)
                     if (first < 0) { first = t; h1 = hits[i]; } else if (second < 0) second = t;
                 }
             }
-            Check(first >= 12 && first <= 17, "a creature in reach of a player winds up for about 0.45 s before its first blow lands (tick 12 to 17)");
-            Check(h1.creature == aid && h1.target == 0 && h1.damage == 15.0f, "it is this creature's blow, on target 0, for 15");
+            Check(first >= 10 && first <= 16, "a creature in reach of a player winds up for windup_secs (0.35 s) before its first blow lands (tick 10 to 16)");
+            Check(h1.creature == aid && h1.target == 0 && h1.damage == 10.0f, "it is this creature's blow, on target 0, for 10 (monsters.mdix, the number single play uses)");
             Check(fabsf(h1.fromX - a0.x) < 0.01f && fabsf(h1.fromZ - a0.z) < 0.01f, "from where the creature stands (for the shove)");
-            Check(second - first >= 40 && second - first <= 50, "the next one comes about 1.5 s later (the second of waiting, then a windup)");
+            Check(second - first >= 31 && second - first <= 36, "the next one comes cooldown_secs (1.1 s) after the first, as single play's does (ticks 31 to 36)");
+            // the numbers are monsters.mdix's: change them and the ghoul does as the file says (single play's enemy too: enemies_headless.c)
+            {
+                const MonstersConfig keep = *MonstersConfig_Get();
+                MonstersConfig changed = keep;
+                changed.damage = 25.0f; changed.windupSecs = 0.8f; changed.cooldownSecs = 2.0f; changed.gradeSpeed[2] = 2.0f;
+                MonstersConfig_Set(&changed);
+                Check(Gvex_GradeSpeedFactor(2) == 2.0f, "a changed grade speed is what a ghoul of that grade moves at");
+                GvexWorld *w2 = GvexWorld_Create(&g_map, tier);
+                int f2 = -1, s2 = -1; float dmg2 = 0.0f;
+                for (int t = 1; t <= 200; ++t) {
+                    GvexTarget p = AT(1.2f);
+                    GvexWorld_Step(w2, &p, 1, DT);
+                    const int n = GvexWorld_Hits(w2, hits, GVEX_MAX_CREATURES);
+                    for (int i = 0; i < n; ++i) if (hits[i].creature == aid) { if (f2 < 0) { f2 = t; dmg2 = hits[i].damage; } else if (s2 < 0) s2 = t; }
+                }
+                Check(f2 >= 23 && f2 <= 30 && s2 - f2 >= 57 && s2 - f2 <= 64 && dmg2 == 25.0f, "with damage 25, windup 0.8 s and 2 s between blows in the numbers, the ghoul hits for 25, waits 0.8 s for the first and 2 s for the next");
+                GvexWorld_Destroy(w2);
+                MonstersConfig_Set(&keep);
+            }
             Check(total >= 3 && total <= 4, "four seconds of it: three or four blows, one at a time");
 
             // the list is the last step's: a step with no blow is an empty list
@@ -515,7 +535,7 @@ int main(void)
                 const int n = GvexWorld_Hits(aw, hits, GVEX_MAX_CREATURES);
                 for (int i = 0; i < n; ++i) if (hits[i].creature == aid && firstBlow < 0) firstBlow = t;
             }
-            Check(firstBlow == -1 || firstBlow >= 24, "a player who steps back out of the attack to 2.7 m: the swing is off (no blow at the 15 ticks it would have landed); a blow only comes after it has closed up and begun a new one");
+            Check(firstBlow == -1 || firstBlow >= 17, "a player who steps back out of the attack to 2.7 m: the swing is off (no blow at the tick, about 11, it would have landed); a blow only comes after it has closed up and begun a new one");
 
             // far away: never
             GvexWorld_Destroy(aw); aw = GvexWorld_Create(&g_map, tier);

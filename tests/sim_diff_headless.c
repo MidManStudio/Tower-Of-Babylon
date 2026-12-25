@@ -12,7 +12,7 @@
 // take it off the list, so the list stays the true size of what the merge still has to do). The test stays until GameSim is deleted (WP8): it is
 // the proof that single play did not change.
 // Build and run from the project root (the raylib sources are only read for their headers):
-//   cc -O2 -std=c99 -DSIM_DIFF_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_diff_headless.c src/net/local_session.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/net/net_vitals.c src/net/net_gear.c src/net/net_history.c src/net/net_client.c src/sim/game_sim.c src/input/input_latch.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o sim_diff_headless
+//   cc -O2 -std=c99 -DSIM_DIFF_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_diff_headless.c src/net/local_session.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/net/net_vitals.c src/net/net_gear.c src/net/net_history.c src/net/net_client.c src/sim/game_sim.c src/input/input_latch.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o sim_diff_headless
 #ifdef SIM_DIFF_HEADLESS_TEST
 #include <math.h>
 #include <stdarg.h>
@@ -26,6 +26,9 @@
 #include "floor/floor_game.h"
 #include "inventory/inventory.h"
 #include "net/local_session.h"
+#ifdef TOWER_GVEX
+#include "gvex/gvex_world.h"
+#endif
 #include "net/net_proto.h"
 #include "obstacles/obstacles.h"
 #include "projectiles/projectiles.h"
@@ -143,6 +146,7 @@ static SimCmd ToSim(const NetCmd *c, GameSim *s)
 static GameSim g_sim;
 static LocalSession g_ls;
 static Obs g_a[MAX_TICKS], g_b[MAX_TICKS];       // single play, the session
+static Vector3 g_foe;                             // the creature beside the player in the creature script (single play's first)
 static int g_simEvents;                           // events single play posted over the script (the session posts none: WP7)
 
 typedef struct { PlayerController player; Arsenal arsenal; Inventory inv; Flashlight torch; float hp; } Start;
@@ -174,6 +178,11 @@ static void RunSingle(const Script *sc)
             for (int k = 0; k < 4; ++k) if (!EnemyWalk_Blocked(g_sim.map, en->position.x + off[k][0], en->position.z + off[k][1], 0.5f)) { at.x += off[k][0]; at.z += off[k][1]; break; }
             TeleportPlayer(&g_sim.player, at, 0.0f);
             g_sim.prevEye = g_sim.player.camera.position;
+            g_foe = en->position;                                  // the one the script is about: every other creature is put out, here and in the session
+            for (int o = 0; o < MAX_FLOOR_ENEMIES; ++o) {
+                const Enemy *other = Enemies_At(o);
+                if (o != e && other && other->active) CheckAndHandleEnemyDamage((Vector3){ other->position.x, other->position.y + 0.8f, other->position.z }, 0.25f, 100000.0f);
+            }
             break;
         }
     } else GameSim_CheatKillAll(&g_sim);
@@ -230,6 +239,16 @@ static bool RunSession(const Script *sc)
     if (sc->prep != PREP_CREATURE && g_startGap < 0.0f) g_startGap = hypotf(cl->player.position.x - g_start.player.position.x, cl->player.position.z - g_start.player.position.z);   // (the first ordinary start; the creature script teleports single play's player)
     cl->player = g_start.player; cl->arsenal = g_start.arsenal; cl->inv = g_start.inv; cl->torch = g_start.torch;       // the same start, by copy
     cl->vit.hp = g_start.hp; cl->vit.extra = 0.0f; cl->vit.sinceHit = 0.0f;
+#ifdef TOWER_GVEX
+    {   // the session's creatures: put out like single play's, all but the one beside the player in the creature script
+        GvexRecord rec[GVEX_MAX_CREATURES];
+        const int n = GvexWorld_Records(g_ls.server.gvex, rec, GVEX_MAX_CREATURES);
+        int keep = -1;
+        float best = 1e9f;
+        if (sc->prep == PREP_CREATURE) for (int k = 0; k < n; ++k) { const float d = hypotf(rec[k].x - g_foe.x, rec[k].z - g_foe.z); if (d < best) { best = d; keep = k; } }
+        for (int k = 0; k < n; ++k) if (k != keep) GvexWorld_Damage(g_ls.server.gvex, rec[k].id, 100000.0f);
+    }
+#endif
     for (int i = 0; i < sc->ticks; ++i) {
         const uint32_t want = feed.base + (uint32_t)i;                                         // the tick that ran command i of the script
         for (int guard = 0; guard < 4 && g_ls.server.tick < want; ++guard) LocalSession_NextTick(&g_ls, FeedCmd, &feed);

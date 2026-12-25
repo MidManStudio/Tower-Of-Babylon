@@ -5,7 +5,7 @@
 // Everything is inside the macro so mray's build, which compiles every .c file,
 // does not pick up a second main(). It stubs the draw calls it links against.
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DENEMIES_HEADLESS_TEST -Isrc -Iraylib/src tests/enemies_headless.c src/enemies/enemy_manager.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o enemies_headless
+//   cc -O2 -std=c99 -DENEMIES_HEADLESS_TEST -Isrc -Iraylib/src tests/enemies_headless.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o enemies_headless
 // Run:
 //   ./enemies_headless
 #ifdef ENEMIES_HEADLESS_TEST
@@ -17,6 +17,7 @@
 #include "dungeon/dungeon_generator.h"
 #include "enemies/enemy_manager.h"
 #include "enemies/enemy_plan.h"
+#include "enemies/monsters_config.h"
 #include "enemies/spider.h"
 #include "floorgen/fg_levels.h"
 #include "dungeon/stair_collision.h"
@@ -259,6 +260,31 @@ int main(void)
             Check(blows >= 2 && secondAt - firstAt >= ENEMY_COOLDOWN_SECS - 0.05f, "blows after that are a cooldown apart");
             Check(dmg == CYLINDER_DAMAGE, "a cylinder hits for its damage");
             Check(hypotf(firstFrom.x - foe.x, firstFrom.z - foe.z) < 0.5f, "and reports where it stands, for knockback");
+        }
+        // The numbers are monsters.mdix's: change them and single play's enemy does as the file says (a session's ghoul too: gvex_test.c).
+        {
+            const MonstersConfig keep = *MonstersConfig_Get();
+            MonstersConfig changed = keep;
+            changed.damage = 25.0f; changed.windupSecs = 0.8f; changed.cooldownSecs = 2.0f;
+            MonstersConfig_Set(&changed);
+            GenerateFloorMap(&g_floor, 3, 2026u);
+            InitEnemiesSystem();
+            SpawnEnemiesForFloor(&g_floor, 3);
+            float d2 = 0.0f, f1 = -1.0f, f2 = -1.0f; int n2 = 0; Vector3 who = { 0 };
+            for (int i = 0; i < 500; ++i) {
+                UpdateEnemiesSystem(dt, near, &g_floor);
+                if (EnemiesAttackPlayer(dt, near, 1.8f, &d2, &from)) {
+                    if (n2 == 0) who = from; else if (hypotf(from.x - who.x, from.z - who.z) > 0.6f) continue;
+                    ++n2;
+                    if (n2 == 1) f1 = (float)i * dt;
+                    if (n2 == 2) f2 = (float)i * dt;
+                }
+            }
+            Check(n2 >= 2 && d2 == 25.0f && f1 >= 0.75f && f2 - f1 >= 1.95f && f2 - f1 < 2.1f, "with damage 25, windup 0.8 s and 2 s between blows in the numbers, the enemy hits for 25, waits 0.8 s for the first and 2 s for the next");
+            MonstersConfig_Set(&keep);
+            GenerateFloorMap(&g_floor, 3, 2026u);                       // the floor and the enemies as they were, for the checks below
+            InitEnemiesSystem();
+            SpawnEnemiesForFloor(&g_floor, 3);
         }
         // Out of reach, or on a different level, nothing lands.
         const Vector3 far = { foe.x + 12.0f, 0.0f, foe.z };

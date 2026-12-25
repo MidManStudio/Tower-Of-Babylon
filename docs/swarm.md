@@ -40,10 +40,19 @@ Everything is numbers in `assets/config/swarm.mdix`, read like the other config 
 **What it does:** one line, `Swarm_Register()`, handing the baked table and the loader to `GameConfig_RegisterExtra`, like `FloorGame_Register`. Called in `main()` before `GameConfig_Init`. Its own file so the tests link `swarm_config.c` without the config layer.
 
 ### `swarm.h` and `swarm.c`
+**Several players** (a session, merge WP4): `Swarm_NearestTarget` picks the nearest player who is up, which the server passes to `Swarm_Step`; `Swarm_BiteFor` is the bite with a contact clock of the player's own (`Swarm_Bite` is it with the swarm's own clock, single play). The server does not run a swarm yet: that, its wire and its drawing in a session are the next slice.
+
 **What it does:** everything above. `Swarm_SpawnAt` (a heap round a point; the worms start in a spiral so that their dots do not overlap on the first step), `Swarm_Spawn` (chooses the place on a floor), `Swarm_BeginTick` (remembers where every dot is, for drawing between steps), `Swarm_Step`, `Swarm_Bite`, `Swarm_Hit` (a sphere against the box, for shots), `Swarm_MeleeHit` (reach, arc and level with the eye, like the monsters' melee), `Swarm_Alive`, `Swarm_Active`, and the hit and kill totals. Damage of zero or less is a hit that costs and counts nothing, like the monsters'.
 
+### `swarm_mesh.h` and `swarm_mesh.c`
+**What it does:** builds one worm's skin over its chain of dots, as triangles handed to a function (no drawing calls, so the tests and an offline preview build the very mesh the phone draws). `Swarm_SkinRadius` gives the thickness at each dot: small at the head, thickest `skin_peak` of the way back, tapering to the tail, with each segment and each worm a little bigger or smaller (`skin_vary`; the same every frame). `Swarm_BuildWorm` makes the near version (7-sided, a narrower groove ring between each two segments, a lip, a dark mouth, four teeth; under 320 triangles) or the far one (a plain 4-sided tube, 80 triangles). Colours carry one fixed lamp's shading times how dark the place is. It changes nothing the worms do: they still push each other with `dot_radius`.
+
+**Cost:** 24 worms near are 6,912 triangles against 9,600 for the old beads; all far, 1,920. Building them takes about 0.15 ms on the build machine.
+
+**Why not a signed-distance-field mesh** (asked and measured, December 2026): an SDF of all the worms meshed with surface nets fuses touching worms into one mass (heads and segments are lost), needs 24k to 80k triangles, and took 8 to 35 ms a frame to rebuild on the build machine, which the A13 could not do. Raymarching the field per pixel is further out still on a Mali-G52. An SDF is worth it for a shape built once and then kept (a boss mass, a nest), not for 240 moving segments.
+
 ### `swarm_draw.c`
-**What it does:** draws the dots (near ones as small low-poly spheres, far ones as cubes), pale and thinning toward the tail with a darker red head, dimmed by how dark the place is, blended between the last two steps by the render alpha; the dead sink out of sight as they go; the box as described. No test can run it (it needs a window).
+**What it does:** draws each worm's skin (`swarm_mesh.c`), the near version within 9 m and the far one out to 45 m, dimmed by how dark the place is, blended between the last two steps by the render alpha; the dead sink out of sight as they go; the box as described. No test can run it (it needs a window).
 
 ### In the simulation (`src/sim/game_sim.c`; `Swarm_Draw` is in `main.c`)
 `GameSim.swarm`; `SpawnFloorSwarm` beside every `SpawnEnemiesForFloor`; `HitAnything` (the monsters, then the swarm) as the shot test; `Swarm_MeleeHit` added to the melee count; `Swarm_Step` after the monsters' step and `Swarm_Bite` beside their blow; `Swarm_Draw` after the monsters. The hit and kill totals the hit marker watches are the monsters' plus the swarm's, with the swarm's carried over from floor to floor so that leaving a floor does not fire a false hit marker. The stats popup counts a living swarm as one enemy.

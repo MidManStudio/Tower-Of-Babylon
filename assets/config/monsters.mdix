@@ -1,0 +1,39 @@
+// The creatures' numbers: ONE table, read by both creature systems (single play's cylinder enemy, src/enemies/enemy_manager.c, and a session's ghoul,
+// src/gvex/gvex_world.c), so changing a number here changes it in both. They started as single play's real numbers (the session's were placeholders);
+// tune them on the phones. What each does is in docs/enemies.md, "monsters.mdix"; notes on writing this file are in docs/config.md.
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+@DATA(
+  config_version<int> = 1
+
+  //   alert_secs        how long it keeps chasing after it last saw or heard a player
+  //   sight_range       metres it can see a player (with a clear line of sight); noise carries further and through walls
+  //   attack_range      metres at which it stops to attack
+  //   windup_secs       the rear-up you can see coming before a blow
+  //   cooldown_secs     from one blow to the next (the windup of the next is its last part)
+  //   damage            what a blow takes (the extra health goes first)
+  //   chase_speed       metres a second on the first floors
+  //   chase_speed_step  added for each tier of floor (four tiers, then round again)
+  //   grade_slow, grade_medium, grade_runner
+  //                     times the chase speed: the ghoul's three mobility grades (only a session has grades today)
+  //   hit_slack         a session's blow lands if the player is still within attack_range times this when the windup ends (1 or more)
+  //   attack_hold       a session's ghoul keeps attacking until the player is attack_range times this away, so wobbling on the line does not flicker it (1 or more)
+  ghoul:
+    alert_secs       = 3.0f,
+    sight_range      = 14.0f,
+    attack_range     = 1.8f,
+    windup_secs      = 0.35f,
+    cooldown_secs    = 1.10f,
+    damage           = 10.0f,
+    chase_speed      = 3.6f,
+    chase_speed_step = 0.3f,
+    grade_slow       = 0.75f,
+    grade_medium     = 1.0f,
+    grade_runner     = 1.25f,
+    hit_slack        = 1.15f,
+    attack_hold      = 1.35f
+)

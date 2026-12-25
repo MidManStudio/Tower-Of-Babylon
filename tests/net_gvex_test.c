@@ -6,7 +6,7 @@
 // latency, jitter and loss, and what each client is shown. The same ghouls on both screens, where the server has them (a tick or three behind),
 // the same looks as the single-player game gives its cylinders, a creature killed on the server gone from both screens, and the wire format of a
 // full snapshot. It needs the Flecs object, so it is built by tests/gvex_check.sh (exit 77, SKIP, where that is not possible; its name ends in _test so that run_tests.sh does not build it with a plain line):
-//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/quick_use.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
+//   cc -O1 -std=c99 -DNET_GVEX_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_gvex_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/quick_use.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/lobby/touch_view.c src/ui/weapon_wheel.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_gvex_test
 #ifdef NET_GVEX_HEADLESS_TEST
 #include <math.h>
 #include <stdlib.h>
@@ -17,6 +17,7 @@
 #include "dungeon/dungeon_raycast.h"
 #include "enemies/enemy_plan.h"
 #include "gvex/gvex_world.h"
+#include "enemies/monsters_config.h"
 #include "net/net_client.h"
 #include "inventory/item_types.h"
 #include "inventory/bag_rules.h"
@@ -726,13 +727,39 @@ int main(void)
             Run(50.0);
             if (g_srv.c[0].vit.extra < 30.0f || g_srv.c[0].vit.hp < vc->maxHealth) { hpAt = g_srv.c[0].vit.hp; extraAt = g_srv.c[0].vit.extra; }
         }
-        Check(hpAt == vc->maxHealth && extraAt == 15.0f, "a ghoul's first blow (15) comes out of the 30 extra health: health untouched, extra health 15");
+        Check(hpAt == vc->maxHealth && extraAt == 20.0f, "a ghoul's first blow (10, monsters.mdix) comes out of the 30 extra health: health untouched, extra health 20");
         Run(300.0);
         const float moved = hypotf(g_srv.c[0].player.position.x - startPos.x, g_srv.c[0].player.position.z - startPos.z);
         Check(moved > 0.4f, "and it shoves the player away from it (at least 0.4 m in the next third of a second)");
         Check(g_srv.c[0].hurtCount >= 1, "and the blow is a hurt for the others to hear, though it was the extra health that took it");
         Check(g_cl[0].vit.extra > 0 && g_cl[0].vit.extra < 255 && g_cl[0].vit.hp == 255, "the screen shows the extra health that is left and the health still full");
         Finish();
+
+        // the grace after a blow holds for a creature's blows too, as in single play (PlayerBlow): with the numbers made to strike every 0.4 s, no two
+        // blows land within the 0.9 s of grace
+        {
+            const MonstersConfig keep = *MonstersConfig_Get();
+            MonstersConfig fast = keep; fast.windupSecs = 0.1f; fast.cooldownSecs = 0.4f;
+            MonstersConfig_Set(&fast);
+            World(30.0f, 4.0f, 0.0f);
+            Run(600.0);
+            id = -1; dx = 0.0f; dz = 0.0f;
+            Check(FindSide(&id, &dx, &dz, -1), "(set up: a creature with clear floor to one side was found)");
+            KillOthers(id);
+            RecOf(id, &c);
+            Stand(0, &c, dx, dz, 1.2f, 1); KEEP(0, id, dx, dz, 1.2f, 1);
+            float last = g_srv.c[0].vit.hp + g_srv.c[0].vit.extra;
+            int drops = 0, tooClose = 0; uint32_t lastTick = 0;
+            for (int i = 0; i < 180; ++i) {
+                Run(1000.0 / 60.0);
+                const float now = g_srv.c[0].vit.hp + g_srv.c[0].vit.extra;
+                if (now < last - 0.5f) { if (drops > 0 && g_srv.tick - lastTick < 26u) tooClose = 1; lastTick = g_srv.tick; ++drops; }
+                last = now;
+            }
+            Check(drops >= 2 && !tooClose, "a creature's blows keep to the grace period: no two of them within 0.9 s, however fast it strikes");
+            Finish();
+            MonstersConfig_Set(&keep);
+        }
 
         // a respawn's protection (docs/spawn.md) holds against a creature's blow too, and the same creature hits once it is gone
         World(30.0f, 4.0f, 0.0f);

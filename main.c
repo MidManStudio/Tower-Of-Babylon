@@ -64,6 +64,7 @@
 #include "security/tower_gindema.h"
 #include "net/net_session.h"
 #include "net/net_play.h"
+#include "enemies/monsters_config.h"
 #include "swarm/swarm.h"
 #include "swarm/swarm_config.h"
 #include "sim/game_sim.h"
@@ -940,6 +941,7 @@ int main(void)
     Vitals_Register();                // and vitals.mdix, how much a player in a session can take and how they come back
     Items_Register();                 // and items.mdix, every item's name, text and numbers
     Modes_Register();                 // and modes.mdix, the game modes a host can choose between
+    Monsters_Register();              // and monsters.mdix, the creatures' numbers (single play's and a session's)
     GameConfig_Init();                // weapon and projectile numbers: the baked copy now, the .mdix files once the wasm is up
     CharSelect_Init(&g_charSel, Characters_Count());
     Lobby_Init(&g_lobby);                          // the game starts on the lobby

@@ -14,25 +14,15 @@
 
 #include "../enemies/enemy_manager.h"
 #include "../enemies/enemy_plan.h"
+#include "../enemies/monsters_config.h"
 #include "../enemies/enemy_types.h"
 #include "../../third_party/flecs/tob_flecs.h"
 
-#define GVEX_ALERT_SECS     3.0f    // keeps chasing this long after it last saw or heard a player (the cylinder enemies' ENEMY_ALERT_SECS)
-#define GVEX_SIGHT_RANGE   14.0f    // the cylinder enemies' aggroRange
-#define GVEX_ATTACK_RANGE   1.8f
-// Placeholders, as the grade speeds are (the dossier gives no numbers; they will move to monsters.mdix with the registry, slice S5): a blow after a windup of
-// 0.45 s, one a second at most, 15 damage (the extra health goes first, docs/vitals.md). It lands if the target is still within reach plus a little slack
-// (15%) when the windup ends, so a player who steps back as it swings can get away.
-#define GVEX_ATTACK_WINDUP   0.45f
-#define GVEX_ATTACK_COOLDOWN 1.0f
-#define GVEX_ATTACK_DAMAGE   15.0f
-#define GVEX_HIT_SLACK       1.15f
-#define GVEX_ATTACK_HOLD    1.35f   // once it is attacking it keeps at it until the player is this many reaches away (2.43 m), so a player wobbling across the 1.8 m line does not make it flicker between attacking and chasing
-
-// Placeholders, not the dossier's: it names the three grades and gives no numbers. Medium is the single-player cylinder's chase speed for the floor's
-// tier; slow and runner scale it. A runner at the top tier (4.5 m/s * 1.25) is quicker than a walking player (4.5) and slower than a sprinting one (7.6).
-static const float kGradeSpeed[GVEX_GRADES] = { 0.75f, 1.0f, 1.25f };
-float Gvex_GradeSpeedFactor(int grade) { return (grade >= 0 && grade < GVEX_GRADES) ? kGradeSpeed[grade] : 1.0f; }
+// The ghoul's numbers are assets/config/monsters.mdix (monsters_config.h), the same single play's cylinder enemy reads: the sight, attack range, windup,
+// cooldown, damage, the chase speed and the grades, and the two the session alone uses (hit_slack: a blow lands if the target is still within reach times
+// this when the windup ends, so a player who steps back as it swings can get away; attack_hold: once attacking it keeps at it until the player is this many
+// reaches away, so a player wobbling across the line does not make it flicker).
+float Gvex_GradeSpeedFactor(int grade) { return (grade >= 0 && grade < GVEX_GRADES) ? MonstersConfig_Get()->gradeSpeed[grade] : 1.0f; }
 
 const char *Gvex_Designation(uint8_t kind) { return kind == GVEX_KIND_GHOUL ? "G.V.E.X.-X0-01" : "?"; }
 const char *Gvex_Name(uint8_t kind) { return kind == GVEX_KIND_GHOUL ? "Ghouls" : "?"; }
@@ -97,13 +87,13 @@ static void GhoulSense(ecs_iter_t *it)
             if ((sees || hears) && d < dSensed) { dSensed = d; nearestSensed = t; }
         }
         if (nearest < 0) { tg[i].has = 0; sn[i].alert = 0.0f; st[i].v = GVEX_STATE_IDLE; continue; }
-        if (nearestSensed >= 0) sn[i].alert = GVEX_ALERT_SECS;
+        if (nearestSensed >= 0) sn[i].alert = MonstersConfig_Get()->alertSecs;
         else if (sn[i].alert > 0.0f) sn[i].alert -= it->delta_time;
         const int pick = nearestSensed >= 0 ? nearestSensed : nearest;
         const float d = nearestSensed >= 0 ? dSensed : dNearest;
         tg[i].has = 1; tg[i].idx = (int8_t)pick; tg[i].x = g->targets[pick].x; tg[i].z = g->targets[pick].z; tg[i].dist = d;
         const bool attacking = st[i].v == GVEX_STATE_ATTACK;                    // the state it had last tick: a creature that is attacking holds on to it across a wider band than it started in
-        if (d <= mv[i].attackRange || (attacking && d <= mv[i].attackRange * GVEX_ATTACK_HOLD)) st[i].v = GVEX_STATE_ATTACK;
+        if (d <= mv[i].attackRange || (attacking && d <= mv[i].attackRange * MonstersConfig_Get()->attackHold)) st[i].v = GVEX_STATE_ATTACK;
         else if (sn[i].alert > 0.0f)     st[i].v = GVEX_STATE_CHASE;
         else                             st[i].v = GVEX_STATE_IDLE;
     }
@@ -156,12 +146,13 @@ static void GhoulAttack(ecs_iter_t *it)
         if (atk[i].windup > 0.0f) {
             atk[i].windup -= it->delta_time;
             if (atk[i].windup <= 0.0f) {
-                atk[i].windup = -1.0f; atk[i].cooldown = GVEX_ATTACK_COOLDOWN;
-                if (tg[i].dist <= mv[i].attackRange * GVEX_HIT_SLACK && g->nHits < GVEX_MAX_CREATURES)
-                    g->hits[g->nHits++] = (GvexHit){ id[i].id, (uint8_t)tg[i].idx, GVEX_ATTACK_DAMAGE, pos[i].x, pos[i].z };
+                atk[i].windup = -1.0f;
+                atk[i].cooldown = MonstersConfig_Get()->cooldownSecs - MonstersConfig_Get()->windupSecs;   // cooldown_secs is from one blow to the next, as single play counts it: the next windup is its last part
+                if (tg[i].dist <= mv[i].attackRange * MonstersConfig_Get()->hitSlack && g->nHits < GVEX_MAX_CREATURES)
+                    g->hits[g->nHits++] = (GvexHit){ id[i].id, (uint8_t)tg[i].idx, MonstersConfig_Get()->damage, pos[i].x, pos[i].z };
             }
         } else if (atk[i].cooldown <= 0.0f) {
-            atk[i].windup = GVEX_ATTACK_WINDUP; atk[i].target = tg[i].idx;
+            atk[i].windup = MonstersConfig_Get()->windupSecs; atk[i].target = tg[i].idx;
         }
     }
 }
@@ -200,15 +191,16 @@ static void SpawnGhoul(GvexWorld *g, int index, const EnemySpawn *sp, int tier)
     float height, radius; Color tint;
     EnemyLook(sp->hash, &height, &radius, &tint);
     const int grade = (int)((sp->hash >> 24) % GVEX_GRADES);
-    const float base = ENEMY_CHASE_SPEED_BASE + ENEMY_CHASE_SPEED_STEP * (float)(tier % 4);     // the cylinder enemies' speed for this tier
+    const MonstersConfig *mc = MonstersConfig_Get();
+    const float base = mc->chaseSpeed + mc->chaseSpeedStep * (float)(tier % 4);     // the cylinder enemies' speed for this tier
     const float hp = 40.0f + 20.0f * (float)tier;
     SET(g, e, cPos, GvPos, { sp->x, 0.0f, sp->z });
     SET(g, e, cYaw, GvYaw, { 0.0f });
     SET(g, e, cBody, GvBody, { radius, height });
     SET(g, e, cHealth, GvHealth, { hp, hp });
     SET(g, e, cIdent, GvIdent, { (uint16_t)index, (uint8_t)GVEX_KIND_GHOUL, (uint8_t)grade });
-    SET(g, e, cSenses, GvSenses, { GVEX_SIGHT_RANGE, 0.0f });
-    SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), GVEX_ATTACK_RANGE });
+    SET(g, e, cSenses, GvSenses, { mc->sightRange, 0.0f });
+    SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), mc->attackRange });
     SET(g, e, cState, GvState, { GVEX_STATE_IDLE });
     SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0, -1 });
     SET(g, e, cAttack, GvAttack, { -1.0f, 0.0f, -1 });

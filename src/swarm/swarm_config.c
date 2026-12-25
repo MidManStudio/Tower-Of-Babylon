@@ -18,6 +18,7 @@ void SwarmConfig_Defaults(SwarmConfig *c)
     c->senseRange = 30.0f; c->spawnMinDist = 26.0f;
     c->coreHealth = 150.0f; c->coreHalf = 0.45f; c->deathSecs = 4.0f;
     c->biteDamage = 1.5f; c->biteWindup = 0.3f; c->biteInterval = 0.5f; c->biteCap = 18.0f; c->biteReach = 0.3f;
+    c->skinHead = 0.60f; c->skinBody = 1.30f; c->skinTail = 0.42f; c->skinPeak = 0.35f; c->skinVary = 0.18f;
 }
 
 const SwarmConfig *SwarmConfig_Get(void)
@@ -77,6 +78,11 @@ bool SwarmConfig_LoadFrom(const MdixDoc *doc, char *err, int errCap)
     c.biteInterval = F(&r, "bite_interval", 0.1f, 10.0f);
     c.biteCap      = F(&r, "bite_cap", 0.0f, 100.0f);
     c.biteReach    = F(&r, "bite_reach", 0.0f, 2.0f);
+    c.skinHead     = F(&r, "skin_head", 0.2f, 2.5f);
+    c.skinBody     = F(&r, "skin_body", 0.2f, 2.5f);
+    c.skinTail     = F(&r, "skin_tail", 0.1f, 2.5f);
+    c.skinPeak     = F(&r, "skin_peak", 0.05f, 0.95f);
+    c.skinVary     = F(&r, "skin_vary", 0.0f, 0.6f);
     if (!r.ok) return false;
     if (c.worms * c.dotsPerWorm > SWARM_MAX_DOTS) {
         if (err && errCap > 0) snprintf(err, (size_t)errCap, "swarm.worms x swarm.dots_per_worm = %d: at most %d dots in all", c.worms * c.dotsPerWorm, SWARM_MAX_DOTS);
