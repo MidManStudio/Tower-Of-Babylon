@@ -86,10 +86,7 @@ static void SpawnFloorSwarm(GameSim *s, const FloorMap *map, int floor)
 {
     s->swarmHitsBase += Swarm_HitsLanded(&s->swarm);
     s->swarmKillsBase += Swarm_KillsLanded(&s->swarm);
-    Swarm_Clear(&s->swarm);
-    const SwarmConfig *c = SwarmConfig_Get();
-    if (floor < c->firstFloor || (floor - c->firstFloor) % c->everyNFloors != 0) return;
-    Swarm_Spawn(&s->swarm, c, map, map->seed * 2654435761u + (uint32_t)floor);
+    Swarm_SpawnForFloor(&s->swarm, SwarmConfig_Get(), map, floor);       // the same rule a session's server uses (net_swarm.c)
 }
 
 static bool HitAnything(Vector3 pos, float radius, float damage)

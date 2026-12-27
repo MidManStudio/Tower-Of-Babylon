@@ -153,6 +153,13 @@ bool Swarm_Spawn(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, uint32_t
     return Swarm_SpawnAt(s, cfg, Tile_ToWorld(cx[pick]), Tile_ToWorld(cz[pick]), seed);
 }
 
+bool Swarm_SpawnForFloor(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, int floorNumber)
+{
+    Swarm_Clear(s);
+    if (floorNumber < cfg->firstFloor || (floorNumber - cfg->firstFloor) % cfg->everyNFloors != 0) return false;
+    return Swarm_Spawn(s, cfg, map, map->seed * 2654435761u + (uint32_t)floorNumber);
+}
+
 void Swarm_BeginTick(Swarm *s) { if (s->state != SWARM_NONE) memcpy(s->r, s->p, sizeof(Vector3) * (size_t)s->count); }
 
 // ---- the grid that finds neighbours ----------------------------------------------------------------------------------------

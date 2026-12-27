@@ -40,9 +40,20 @@ Everything is numbers in `assets/config/swarm.mdix`, read like the other config 
 **What it does:** one line, `Swarm_Register()`, handing the baked table and the loader to `GameConfig_RegisterExtra`, like `FloorGame_Register`. Called in `main()` before `GameConfig_Init`. Its own file so the tests link `swarm_config.c` without the config layer.
 
 ### `swarm.h` and `swarm.c`
-**Several players** (a session, merge WP4): `Swarm_NearestTarget` picks the nearest player who is up, which the server passes to `Swarm_Step`; `Swarm_BiteFor` is the bite with a contact clock of the player's own (`Swarm_Bite` is it with the swarm's own clock, single play). The server does not run a swarm yet: that, its wire and its drawing in a session are the next slice.
+**Several players** (a session, merge WP4): `Swarm_NearestTarget` picks the nearest player who is up and `Swarm_BiteFor` is the bite with a contact clock of the player's own (`Swarm_Bite` is it with the swarm's own clock, single play). The server uses both: `net_swarm.c`, below.
 
 **What it does:** everything above. `Swarm_SpawnAt` (a heap round a point; the worms start in a spiral so that their dots do not overlap on the first step), `Swarm_Spawn` (chooses the place on a floor), `Swarm_BeginTick` (remembers where every dot is, for drawing between steps), `Swarm_Step`, `Swarm_Bite`, `Swarm_Hit` (a sphere against the box, for shots), `Swarm_MeleeHit` (reach, arc and level with the eye, like the monsters' melee), `Swarm_Alive`, `Swarm_Active`, and the hit and kill totals. Damage of zero or less is a hit that costs and counts nothing, like the monsters'.
+
+### `net_swarm.h` and `net_swarm.c`
+**What it does:** the swarm in a session, both halves. `Swarm_SpawnForFloor` (in `swarm.c`) is the one rule for which floor has a swarm and where; single play and the server both call it.
+
+**The server** owns one `NetSwarm` (`NetServer.swarm`, only in a build with `TOWER_GVEX`, like the creatures). Each tick: it hunts the nearest player who is up and stays after them until another is `NET_SWARM_HOLD` (1.5 m) nearer, so two players at the same distance do not flip it; it steps; it bites each player on their own contact clock, through the same gates as a creature's blow (god mode, respawn protection, `PlayerBlow`'s grace and dive), then the vitals. With nobody up, the dots are still kept out of the body of the last one hunted, as single play does with a dead player; the audience has no body. A pellet of a gun treats the health box as one more body (a cylinder of `core_half` radius inside the box), a blow uses `Swarm_MeleeHit`, both against the box **where the attacker's screen had it** (a ring of 64 ticks, rewound by the command's `viewLag`). KILL ALL kills it.
+
+**The wire** (protocol 19): `NetSwarmRec`, 8 bytes and a count byte: state, whom it hunts (only while hunting), health, the box's centre in centimetres. The dots are not sent.
+
+**A screen** (`NetSwarmView`) makes its own copy from the floor's seed, steps it at 30 Hz with the same code, and pulls it `NET_SWARM_PULL` (15%) of the way to the server's box each tick; more than `NET_SWARM_SNAP` (4 m) out (someone who joined late) it is moved at once. The server alone says when it wakes and dies. The box is drawn where the server said, and the player's own tracers end on it (`PlayFx_SetSwarmBox`).
+
+**Known limits:** the copies are close, not identical (never more than 0.6 m between the middles in the test at 100 ms of lag), so which worm is where differs a little between phones; a bite is judged by the server's dots. In a session the dots are pushed out of the hunted player only, so they can pass through a second player's body (that player is still bitten). A sleeping swarm is woken through the player nearest in a straight line.
 
 ### `swarm_mesh.h` and `swarm_mesh.c`
 **What it does:** builds one worm's skin over its chain of dots, as triangles handed to a function (no drawing calls, so the tests and an offline preview build the very mesh the phone draws). `Swarm_SkinRadius` gives the thickness at each dot: small at the head, thickest `skin_peak` of the way back, tapering to the tail, with each segment and each worm a little bigger or smaller (`skin_vary`; the same every frame). `Swarm_BuildWorm` makes the near version (7-sided, a narrower groove ring between each two segments, a lip, a dark mouth, four teeth; under 320 triangles) or the far one (a plain 4-sided tube, 80 triangles). Colours carry one fixed lamp's shading times how dark the place is. It changes nothing the worms do: they still push each other with `dot_radius`.
@@ -85,7 +96,7 @@ Measured on the build machine (so a phone is several times slower; the A13 has n
 - A shot that crosses the swarm without touching the box does nothing, and shots do not stop at dots; the dots do not react to being shot (no scatter, no gore); no sound at all (no crawl, no wake-up, no death).
 - A floor you leave and come back to gets a fresh swarm, with fresh health, like the monsters; one swarm per floor.
 - The wake test measures the walk in whole tiles of 2 m (a tile count, not a smooth distance), and a dot's heading is the same everywhere in a tile, so a worm turns a corner in a few visible steps.
-- Not networked: each machine would run its own copy (deterministic, so it would agree, but nothing sends it).
+- In a session only the health box is shared; the dots are each machine's own (`net_swarm.c`, above).
 
 ## Fixes and Problems
 

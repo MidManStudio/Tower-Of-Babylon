@@ -312,3 +312,7 @@ Builds mid-net (the Rust library) from the mid-engine checkout (`MID_ENGINE`, or
 - **(Round 9) A creature's looks come from the floor map's seed, not the session's.** The first version of the looks check used the seed the client was told (`floorSeed`); the floor generator derives the map's own seed from it and the floor number, and `EnemyPlan_Spawns` hashes that one. The client has the map, so it uses `map.seed`.
 - **(Round 9) `ECS_SYSTEM` and the custom build.** A system declared with a signature string aborted with no message until `FLECS_QUERY_DSL` was in the build (found on the first spike, `gvex_session.md`).
 - **(Round 9) `run_tests.sh` built the Flecs tests with a plain build line and failed.** It builds every `tests/*_headless.c` from the build line in the file's header, and the two creature tests were named like that but need the Flecs object and `-std=gnu99`. They are `tests/gvex_test.c` and `tests/net_gvex_test.c` now (the pattern `net_driver_test.c` already used), built only by `tests/gvex_check.sh`. Found by running the whole suite once, not by running the new tests alone.
+
+## Protocol 19: the worm swarm
+
+The snapshot ends with a count (0 or 1) and, when 1, the swarm's `NetSwarmRec` (8 bytes). Full details are in `swarm.md`. A build of protocol 18 and one of 19 do not join each other, as with every version change.

@@ -17,6 +17,9 @@
 typedef struct { Vector3 pos; float radius, height; } FxBody;
 static FxBody   g_body[NET_MAX_MONSTERS];
 static int      g_nBody;
+static bool     g_box;              // the worm swarm's health box
+static Vector3  g_boxAt;
+static float    g_boxHalf;
 static float    g_lastHp[NET_MAX_MONSTERS], g_hurt[NET_MAX_MONSTERS], g_lastHeight[NET_MAX_MONSTERS], g_lastRadius[NET_MAX_MONSTERS];
 static Vector3  g_lastPos[NET_MAX_MONSTERS], g_away[NET_MAX_MONSTERS];
 static bool     g_was[NET_MAX_MONSTERS];
@@ -28,7 +31,7 @@ static uint32_t g_rng = 0x9e3779b9u;                       // the spread of the 
 void PlayFx_Reset(void)
 {
     Projectiles_Clear();
-    g_nBody = 0; g_hit = g_kill = 0.0f; g_haveCounts = false;
+    g_nBody = 0; g_box = false; g_hit = g_kill = 0.0f; g_haveCounts = false;
     for (int i = 0; i < NET_MAX_MONSTERS; ++i) { g_was[i] = false; g_hurt[i] = 0.0f; g_lastHp[i] = 1.0f; }
 }
 
@@ -74,9 +77,18 @@ Vector3 PlayFx_HurtShift(int id)
     return (Vector3){ g_away[id].x * k, 0.0f, g_away[id].z * k };
 }
 
+void PlayFx_SetSwarmBox(bool there, Vector3 core, float half) { g_box = there; g_boxAt = core; g_boxHalf = half; }
+
 bool PlayFx_BodyHit(Vector3 pos, float radius, float damage)
 {
     (void)damage;
+    if (g_box) {                                                        // a sphere against the box, as Swarm_Hit judges it
+        const float h = g_boxHalf;
+        const float nx = pos.x < g_boxAt.x - h ? g_boxAt.x - h : (pos.x > g_boxAt.x + h ? g_boxAt.x + h : pos.x);
+        const float ny = pos.y < g_boxAt.y - h ? g_boxAt.y - h : (pos.y > g_boxAt.y + h ? g_boxAt.y + h : pos.y);
+        const float nz = pos.z < g_boxAt.z - h ? g_boxAt.z - h : (pos.z > g_boxAt.z + h ? g_boxAt.z + h : pos.z);
+        if ((pos.x - nx) * (pos.x - nx) + (pos.y - ny) * (pos.y - ny) + (pos.z - nz) * (pos.z - nz) <= radius * radius) return true;
+    }
     for (int i = 0; i < g_nBody; ++i) {
         const FxBody *b = &g_body[i];
         const float dx = pos.x - b->pos.x, dz = pos.z - b->pos.z, reach = b->radius + radius;

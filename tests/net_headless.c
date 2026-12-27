@@ -239,7 +239,7 @@ int main(void)
             Check(NetProto_Decode(bb, nb, &back) && back.u.snap.remote[0].team == NET_TEAMS_MAX - 1, "the last team is fine");
         }
         printf("    (sizes: Hello %zu, Welcome %zu, Disconnect %zu, Input %zu, Snapshot with 3 others %zu, with none %zu bytes)\n", lens[0], lens[1], lens[2], lens[3], lens[4], lens[5]);
-        Check(lens[3] < 64 && lens[4] < 260 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
+        Check(lens[3] < 64 && lens[4] < 280 && lens[4] < NET_MTU, "an Input is small, and a full Snapshot is far under the datagram limit");
 
         int cut = 1;                                                       // every shorter prefix of every message is refused
         for (int i = 0; i < 6; ++i) {
@@ -285,7 +285,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 14 - 5 - 24, OWN_TORCH = NREM_AT - 14 - 5, OWN_AIM = NREM_AT - 14, OWN_SHIELD = NREM_AT - 1, N_ITEM = (int)lens[4] - 23, ITEM0_KIND = (int)lens[4] - 21;     // the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 14 - 5 - 24, OWN_TORCH = NREM_AT - 14 - 5, OWN_AIM = NREM_AT - 14, OWN_SHIELD = NREM_AT - 1, N_ITEM = (int)lens[4] - 24, ITEM0_KIND = (int)lens[4] - 22;     // (the swarm's count, 0 here, is the last byte of the packet) the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;

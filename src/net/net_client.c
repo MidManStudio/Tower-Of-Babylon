@@ -66,6 +66,7 @@ static void AddSnapshot(NetClient *c, const NetSnapshot *s, double nowMs)
     memcpy(e.m, s->monster, sizeof e.m);
     e.ni = s->nItem;
     memcpy(e.it, s->item, sizeof e.it);
+    e.hasSwarm = s->nSwarm == 1; e.swarm = s->swarm;
     int at = 0;                                                         // newest first, by tick
     while (at < c->snapCount && c->snaps[at].serverTick > e.serverTick) ++at;
     if (at < c->snapCount && c->snaps[at].serverTick == e.serverTick) return;       // a doubled datagram
@@ -500,6 +501,35 @@ int NetClient_MonsterViews(const NetClient *c, double nowMs, NetMonsterView *out
         out[n++] = v;
     }
     return n;
+}
+
+static Vector3 SwarmPos(const NetSwarmRec *r) { return (Vector3){ (float)r->px / 100.0f, (float)r->py / 100.0f, (float)r->pz / 100.0f }; }
+
+bool NetClient_SwarmSeen(const NetClient *c, double nowMs, NetSwarmSeen *out)
+{
+    if (c->snapCount == 0 || !out || !c->snaps[0].hasSwarm) return false;
+    const double est = (double)c->lastServerTick + (nowMs - c->lastSnapMs) / TICK_MS;
+    const double want = est - (double)NET_INTERP_TICKS;
+    const NetClientSnap *after = NULL, *before = NULL;
+    for (int i = 0; i < c->snapCount; ++i) {
+        if ((double)c->snaps[i].serverTick > want) after = &c->snaps[i];
+        else { before = &c->snaps[i]; break; }
+    }
+    const NetClientSnap *a = before ? before : after;
+    if (!a->hasSwarm) a = &c->snaps[0];
+    const NetClientSnap *b = (before && after && a == before && after->hasSwarm) ? after : NULL;
+    const NetSwarmRec *now = b ? &b->swarm : &a->swarm;       // what it is doing: the later of the two
+    out->state = (uint8_t)NET_SWARM_STATE(now->flags);
+    out->target = (int)NET_SWARM_TARGET(now->flags) - 1;
+    out->health = (float)now->health / 255.0f;
+    Vector3 core = SwarmPos(&a->swarm);
+    if (b) {
+        const float u = (float)((want - (double)a->serverTick) / ((double)b->serverTick - (double)a->serverTick));
+        const Vector3 pb = SwarmPos(&b->swarm);
+        core = (Vector3){ core.x + (pb.x - core.x) * u, core.y + (pb.y - core.y) * u, core.z + (pb.z - core.z) * u };
+    }
+    out->x = core.x; out->y = core.y; out->z = core.z;
+    return true;
 }
 
 bool NetClient_Link(const NetClient *c, NetLinkInfo *out)

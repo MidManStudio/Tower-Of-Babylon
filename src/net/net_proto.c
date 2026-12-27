@@ -192,6 +192,13 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
             const NetItem *it = &s->item[i];
             NetW_U8(&w, it->id); NetW_U8(&w, it->kind); NetW_U8(&w, it->count); NetW_I32(&w, it->px); NetW_I32(&w, it->pz);
         }
+        if (s->nSwarm > 1) return 0;
+        NetW_U8(&w, s->nSwarm);
+        if (s->nSwarm) {
+            const NetSwarmRec *sw = &s->swarm;
+            if (NET_SWARM_STATE(sw->flags) == 0 || NET_SWARM_TARGET(sw->flags) > NET_MAX_PLAYERS || (sw->flags & ~0x1F)) return 0;
+            NetW_U8(&w, sw->flags); NetW_U8(&w, sw->health); NetW_I16(&w, sw->px); NetW_I16(&w, sw->py); NetW_I16(&w, sw->pz);
+        }
         break; }
     default: return 0;
     }
@@ -281,6 +288,13 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
             NetItem *it = &s->item[i];
             it->id = NetR_U8(&r); it->kind = NetR_U8(&r); it->count = NetR_U8(&r); it->px = NetR_I32(&r); it->pz = NetR_I32(&r);
             if (it->kind > NET_ITEM_KIND_MAX) return false;
+        }
+        s->nSwarm = NetR_U8(&r);
+        if (s->nSwarm > 1) return false;
+        if (s->nSwarm) {
+            NetSwarmRec *sw = &s->swarm;
+            sw->flags = NetR_U8(&r); sw->health = NetR_U8(&r); sw->px = NetR_I16(&r); sw->py = NetR_I16(&r); sw->pz = NetR_I16(&r);
+            if (NET_SWARM_STATE(sw->flags) == 0 || NET_SWARM_TARGET(sw->flags) > NET_MAX_PLAYERS || (sw->flags & ~0x1F)) return false;
         }
         break; }
     default: return false;

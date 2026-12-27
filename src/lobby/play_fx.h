@@ -29,6 +29,8 @@ void PlayFx_SetBodies(const NetMonsterView *views, int n, uint32_t mapSeed, Vect
 float   PlayFx_Hurt(int monsterId);
 // How far, as a horizontal vector, to draw a hurt creature pushed back this frame (away from the viewer; about 20 cm at the first instant, eased out): the flinch.
 Vector3 PlayFx_HurtShift(int monsterId);
+// The worm swarm's health box as the screen is drawing it (there false: none, or dead): a tracer ends on it too.
+void PlayFx_SetSwarmBox(bool there, Vector3 core, float half);
 // A ProjectileHitFn: true when the sphere is inside one of those bodies (it adds nothing: no damage is done on a screen).
 bool PlayFx_BodyHit(Vector3 pos, float radius, float damage);
 

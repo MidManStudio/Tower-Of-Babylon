@@ -25,7 +25,7 @@
 typedef enum { NETC_IDLE = 0, NETC_HELLO, NETC_PLAYING, NETC_CLOSED } NetClientState;
 typedef NetCmd (*NetCmdFn)(void *user, uint32_t tick);       // the player's wishes for a tick
 
-typedef struct { uint32_t serverTick; double arrivedMs; int n; NetRemote r[NET_MAX_PLAYERS - 1]; int nm; NetMonster m[NET_MAX_MONSTERS]; int ni; NetItem it[NET_ITEMS_SENT]; } NetClientSnap;
+typedef struct { uint32_t serverTick; double arrivedMs; int n; NetRemote r[NET_MAX_PLAYERS - 1]; int nm; NetMonster m[NET_MAX_MONSTERS]; int ni; NetItem it[NET_ITEMS_SENT]; bool hasSwarm; NetSwarmRec swarm; } NetClientSnap;
 
 // A creature of the server's world as the screen draws it (NetClient_MonsterViews). health is 0 to 1.
 typedef struct { uint16_t id; uint8_t kind, variant, state; Vector3 pos; float yaw; float health; } NetMonsterView;
@@ -102,6 +102,9 @@ bool NetClient_Link(const NetClient *c, NetLinkInfo *out);
 // The creatures the server told us about, interpolated like the other players (shown NET_INTERP_TICKS behind the newest snapshot). A creature is shown once two
 // snapshots have it (or held where the newest one has it, when only one does); one that is gone from the newest snapshots goes at once. Returns how many were written.
 int  NetClient_MonsterViews(const NetClient *c, double nowMs, NetMonsterView *out, int max);
+
+// The floor's worm swarm, interpolated like the creatures (the box is shown NET_INTERP_TICKS behind). False when the newest snapshot has none.
+bool NetClient_SwarmSeen(const NetClient *c, double nowMs, NetSwarmSeen *out);
 
 Vector3 NetClient_ViewPos(const NetClient *c);
 // The flags (NET_REM_*) of another player in the newest snapshot that has them; 0 for one that is not there. Downed players are drawn lying and can be healed;

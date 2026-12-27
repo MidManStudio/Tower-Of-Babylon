@@ -80,6 +80,7 @@ typedef struct {
     PickupPool  items;               // the weapons lying on the floor (docs/items.md): the server's alone; each snapshot lists the nearest few to its player
     NetMonHistory mhist;             // and where each creature was, for the same reason: a punch is judged where the puncher saw the creature
     struct GvexWorld *gvex;          // the creatures of the game (src/gvex/gvex_world.h, docs/gvex_session.md): NULL in a build without TOWER_GVEX
+    struct NetSwarm *swarm;          // the floor's worm swarm (net_swarm.h, docs/swarm.md): NULL when the floor has none, or in a build without TOWER_GVEX
 } NetServer;
 
 void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber);                 // makes the floor from the seed, the way every client will (and, with TOWER_GVEX, the creatures)

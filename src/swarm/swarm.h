@@ -54,6 +54,10 @@ bool Swarm_SpawnAt(Swarm *s, const SwarmConfig *cfg, float x, float z, uint32_t 
 // arrivals, chosen from seed. When no place is far enough the farthest half is allowed. False when the floor has no open place.
 bool Swarm_Spawn(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, uint32_t seed);
 
+// The floor's own swarm, if it has one (one from first_floor, then every every_n_floors), from the floor's own seed: the same place every
+// time and on every machine. Empties the swarm first. False when this floor has none.
+bool Swarm_SpawnForFloor(Swarm *s, const SwarmConfig *cfg, const FloorMap *map, int floorNumber);
+
 // For drawing between fixed steps: remembers where every dot is. Call before each simulation step.
 void Swarm_BeginTick(Swarm *s);
 

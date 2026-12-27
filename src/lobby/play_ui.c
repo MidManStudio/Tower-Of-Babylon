@@ -15,6 +15,7 @@
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_modes.h"
+#include "../net/net_swarm.h"
 #include "../net/net_vitals.h"
 #include "../weapons/pickups.h"
 #include "../weapons/weapons.h"
@@ -215,6 +216,25 @@ static void DrawCreature(const NetMonsterView *m, uint32_t mapSeed, float dt)
     }
 }
 
+static NetSwarmView g_swarm;        // this screen's copy of the worm swarm's dots (net_swarm.h); cleared whenever the server has none
+
+// Crawls the copy on by the frame's time and draws it. The server says where the health box is, how hurt it is and whom it hunts.
+static void DrawSwarm(const NetClient *c, const Camera3D *cam, double nowMs, float dt)
+{
+    NetSwarmSeen seen;
+    const bool there = NetClient_SwarmSeen(c, nowMs, &seen);
+    SwarmTarget prey;
+    bool have = false;
+    if (there && seen.target >= 0 && seen.target < NET_MAX_PLAYERS) {
+        Vector3 pos = NetClient_ViewPos(c); float yaw;
+        have = seen.target == c->id || NetClient_RemoteView(c, (uint8_t)seen.target, nowMs, &pos, &yaw);
+        prey = (SwarmTarget){ pos, c->player.radius, c->player.height, true };
+    }
+    NetSwarmView_Update(&g_swarm, &c->map, c->floorNumber, there ? &seen : NULL, have ? &prey : NULL, dt);
+    Swarm_Draw(&g_swarm.s, cam->position, NetSwarmView_Alpha(&g_swarm));
+    PlayFx_SetSwarmBox(Swarm_Alive(&g_swarm.s), g_swarm.s.core, g_swarm.s.coreHalf);
+}
+
 void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const Flashlight *torch)
 {
     const NetClient *c = &s->client;
@@ -257,6 +277,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
         if (hypotf(creatures[i].pos.x - cam->position.x, creatures[i].pos.z - cam->position.z) > 40.0f) continue;
         DrawCreature(&creatures[i], c->map.seed, dt);
     }
+    DrawSwarm(c, cam, nowMs, dt);
 }
 
 void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs)
@@ -333,6 +354,7 @@ static void FillStatsView(const NetClient *c, const PlayerController *p, HudView
     hv->weaponWears = d->durability > 0; hv->durabilityLeft = (int)(((float)g->cond / 255.0f) * (float)d->durability + 0.5f);
     NetMonsterView seen[NET_MAX_MONSTERS];
     hv->enemies = NetClient_MonsterViews(c, GetTime() * 1000.0, seen, NET_MAX_MONSTERS);
+    { NetSwarmSeen sw; if (NetClient_SwarmSeen(c, GetTime() * 1000.0, &sw) && sw.state != NET_SWARM_DEAD) ++hv->enemies; }     // a living swarm counts as one, as in single play
     for (int i = 0; i < INV_SLOTS; ++i) if (c->bag.item[i] == ITEM_FLASHLIGHT && c->bag.count[i] > 0) hv->hasTorch = true;
     hv->torchOn = c->torch.on; hv->torchSecs = c->torch.charge;
     hv->torchLow = c->torch.charge < Flashlight_Config()->lowFraction * Flashlight_Config()->capacitySecs;

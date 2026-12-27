@@ -208,6 +208,21 @@ int main(void)
         Check(Impacts_Active() == 3, "a burst with no direction and a silly strength still makes its three sprays (and nothing is not-a-number)");
     }
 
+    printf("tracers end on the worm swarm's box\n");
+    {
+        InitProjectilesSystem(); PlayFx_Reset();
+        const Vector3 at = { 18.0f, 0.45f, 18.0f };
+        Check(!PlayFx_BodyHit(at, 0.05f, 0.0f), "with no swarm nothing is there");
+        PlayFx_SetSwarmBox(true, at, 0.45f);
+        Check(PlayFx_BodyHit(at, 0.05f, 0.0f) && PlayFx_BodyHit((Vector3){ 18.47f, 0.45f, 18.0f }, 0.05f, 0.0f), "the box's middle is a hit, and a face just touched");
+        Check(!PlayFx_BodyHit((Vector3){ 18.55f, 0.45f, 18.0f }, 0.05f, 0.0f) && !PlayFx_BodyHit((Vector3){ 18.0f, 1.0f, 18.0f }, 0.05f, 0.0f), "just clear of it, or over it, is not");
+        PlayFx_SetSwarmBox(false, at, 0.45f);
+        Check(!PlayFx_BodyHit(at, 0.05f, 0.0f), "a swarm that is gone or dead stops nothing");
+        PlayFx_SetSwarmBox(true, at, 0.45f);
+        PlayFx_Reset();
+        Check(!PlayFx_BodyHit(at, 0.05f, 0.0f), "and a new session starts without one");
+    }
+
     printf("the hit marker follows the server's counters\n");
     {
         PlayFx_Reset();

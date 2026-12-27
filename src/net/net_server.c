@@ -16,6 +16,7 @@
 #include "net_modes.h"
 #include "net_shoot.h"
 #include "net_shot.h"
+#include "net_swarm.h"
 #include "../weapons/gunfire.h"
 
 // The wire's limits are written without the weapon and pickup headers (net_proto.h); these say they still match them.
@@ -52,6 +53,7 @@ void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
     StockFloor(s);
 #if TOWER_GVEX
     s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
+    s->swarm = NetSwarm_Create(&s->map, floorNumber);                 // and its worm swarm, where single play would put it
 #endif
 }
 
@@ -59,8 +61,10 @@ void NetServer_Free(NetServer *s)
 {
 #if TOWER_GVEX
     GvexWorld_Destroy(s->gvex);
+    NetSwarm_Destroy(s->swarm);
 #endif
     s->gvex = NULL;
+    s->swarm = NULL;
 }
 
 bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 *pos, float *yaw)
@@ -98,6 +102,7 @@ bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
         if (!s->gvex) return false;
         bool any = false;
         for (int i = 0; i < NET_MAX_MONSTERS; ++i) if (GvexWorld_Damage(s->gvex, i, 1000000.0f)) any = true;      // (true: that one died)
+        if (s->swarm && NetSwarm_Damage(s->swarm, 1000000.0f)) any = true;                                          // and the swarm, as in single play
         return any;
     }
     case CHEAT_TP_CREATURE: {
@@ -366,6 +371,29 @@ static int StepCreatures(NetServer *s, NetMonster *out)
     }
     return n;
 }
+
+// The worm swarm's tick: it hunts the nearest player who is up, then bites whoever its dots are on, through the same gates as any other blow.
+static void StepSwarm(NetServer *s)
+{
+    if (!s->swarm) return;
+    SwarmTarget targets[NET_MAX_PLAYERS];
+    memset(targets, 0, sizeof targets);
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        const NetServerClient *cl = &s->c[i];
+        if (!cl->used || !cl->welcomed || !cl->started) continue;
+        const float body = cl->vit.status == NETV_AUDIENCE ? 0.0f : cl->player.radius;       // the audience is not in the world
+        targets[i] = (SwarmTarget){ cl->player.position, body, cl->player.height, cl->vit.status == NETV_ALIVE };
+    }
+    NetSwarm_Step(s->swarm, NET_TICK_SECS, &s->map, targets);
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        NetServerClient *cl = &s->c[i];
+        float damage; Vector3 from;
+        if (!NetSwarm_Bite(s->swarm, i, NET_TICK_SECS, &targets[i], &damage, &from)) continue;     // (an empty slot is not alive: its clock starts over)
+        if ((cl->cheat & NET_CHEAT_GOD) || cl->shieldT > 0.0f) continue;
+        if (!PlayerBlow(&cl->player, from)) continue;
+        NetVitals_Damage(&cl->vit, VitalsConfig_Get(), damage);
+    }
+}
 #endif
 
 // The player's hands for this tick: the fire button works the arsenal (the same timing as the single-player game: a windup, then the blow connects, then a
@@ -435,6 +463,7 @@ int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *o
 
 // The ids of the other players in a shot's list of bodies (and in what it hit): above any creature's (a creature's id is its spawn index, a few hundred at the most).
 #define NET_PVP_ID_BASE 0xFF00u
+#define NET_SWARM_ID    0xFE00u    // the swarm's box in that list
 
 // What a blow or a shot of player `by` did to player `victim` (who NetServer_CanHurt said it can reach): the extra health takes it first, then the health; a player at 0
 // health is downed, or out at once in a mode with no downed state (net_modes.h); one hit while downed is out. A god-mode victim takes nothing. A victim who was standing is
@@ -512,11 +541,16 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         NetFx_SetOrigin(f, plan.origin.x, plan.origin.y, plan.origin.z);
         for (int i = 0; i < f->n; ++i) { NetFx_SetDir(f, i, plan.dir[i].x, plan.dir[i].y, plan.dir[i].z); f->sp[i] = NetShoot_SpeedByte(pcfg, plan.speed[i]); }
     }
-    NetShootTarget targets[GVEX_MAX_CREATURES + NET_MAX_PLAYERS];
+    NetShootTarget targets[GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1];
     const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
-    const int np = NetServer_PlayerTargets(s, cl->id, cmd->viewLag, targets + n);                                       // the creatures and the other players are judged together: the nearest body wins
-    NetShootHit hits[GVEX_MAX_CREATURES + NET_MAX_PLAYERS];
-    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, n + np, hits, GVEX_MAX_CREATURES + NET_MAX_PLAYERS);
+    int nt = n + NetServer_PlayerTargets(s, cl->id, cmd->viewLag, targets + n);                                         // the creatures and the other players are judged together: the nearest body wins
+    if (s->swarm && Swarm_Alive(&s->swarm->s)) {                                                                        // and the swarm's health box, where the shooter saw it
+        const Vector3 core = NetSwarm_CoreAt(s->swarm, NetHistory_RewindTick(s->tick, cmd->viewLag));
+        const float half = s->swarm->s.coreHalf;
+        targets[nt++] = (NetShootTarget){ NET_SWARM_ID, { core.x, core.y - half, core.z }, half, 2.0f * half };
+    }
+    NetShootHit hits[GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1];
+    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, nt, hits, GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1);
     int landed = 0;
     for (int i = 0; i < nh; ++i) {
         if (hits[i].id >= NET_PVP_ID_BASE) {
@@ -525,6 +559,11 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
             const int r = HurtPlayer(s, cl, victim, hits[i].damage, def->knockback);
             if (r > 0) ++landed;
             if (r == 2) *killed += 1;
+            continue;
+        }
+        if (hits[i].id == NET_SWARM_ID) {
+            ++landed;
+            if (NetSwarm_Damage(s->swarm, hits[i].damage)) *killed += 1;
             continue;
         }
         if (!s->gvex) continue;
@@ -580,6 +619,14 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     for (int i = 0; i < nc; ++i) {
         if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) { ++killed; continue; }          // killed: gone
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
+    }
+    if (s->swarm) {   // the swarm's box, where the attacker saw it
+        const Vector3 seen = NetSwarm_CoreAt(s->swarm, NetHistory_RewindTick(s->tick, cmd->viewLag));
+        const bool was = Swarm_Alive(&s->swarm->s);
+        if (NetSwarm_Melee(s->swarm, seen, eye, sinf(cl->player.yaw), cosf(cl->player.yaw), ev.def->reach, ev.def->arcDeg, ev.def->damage)) {
+            ++n;
+            if (was && !Swarm_Alive(&s->swarm->s)) ++killed;
+        }
     }
     {   // and the other players it reaches (not a teammate, not one who is out)
         uint8_t slots[NET_MAX_PLAYERS];
@@ -712,6 +759,8 @@ void NetServer_Tick(NetServer *s, double nowMs)
 #if TOWER_GVEX
     NetMonster mons[NET_MAX_MONSTERS];
     const int nMons = StepCreatures(s, mons);
+    StepSwarm(s);
+    if (s->swarm) NetSwarm_Remember(s->swarm, T);
 #endif
     NetHistory_Begin(&s->hist, T);                                                          // where everyone is after this tick, for the shots of the next ones
 #if TOWER_GVEX
@@ -775,6 +824,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
 #if TOWER_GVEX
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);
         m.u.snap.nMonster = (uint8_t)nMons;
+        m.u.snap.nSwarm = NetSwarm_Wire(s->swarm, &m.u.snap.swarm) ? 1 : 0;
 #endif
         Send(&cl->tp, &m, false);
         ++s->snapshotsSent;

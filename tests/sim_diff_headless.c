@@ -28,6 +28,7 @@
 #include "net/local_session.h"
 #ifdef TOWER_GVEX
 #include "gvex/gvex_world.h"
+#include "net/net_swarm.h"
 #endif
 #include "net/net_proto.h"
 #include "obstacles/obstacles.h"
@@ -68,9 +69,9 @@ static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", 
 #define MAX_TICKS 320
 
 // ---- what is compared ------------------------------------------------------------------------------------------------
-enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_COUNT };
-static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand" };
-static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f };
+enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_SWARM_X, O_SWARM_Z, O_SWARM_HP, O_COUNT };
+static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand", "swarm x", "swarm z", "swarm health" };
+static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f, 0.002f, 0.002f, 0.01f };
 typedef struct { float v[O_COUNT]; } Obs;
 
 static float Flags(const PlayerController *p)
@@ -88,11 +89,13 @@ static void Fill(Obs *o, const PlayerController *p, float hp, float extra, const
     o->v[O_MEDKITS] = (float)Inventory_Count(inv, ITEM_MEDKIT);
     o->v[O_AIM] = p->aimBlend; o->v[O_LEAN] = p->leanBlend;
     o->v[O_HELD] = (float)a->current;
+    o->v[O_SWARM_X] = o->v[O_SWARM_Z] = o->v[O_SWARM_HP] = 0.0f;         // filled in the swarm script only (FillSwarm)
 }
+static void FillSwarm(Obs *o, const Swarm *s) { o->v[O_SWARM_X] = s->core.x; o->v[O_SWARM_Z] = s->core.z; o->v[O_SWARM_HP] = s->health; }
 
 // ---- the scripts: one NetCmd per tick (the wire's own rounding; GameSim is given the same rounded numbers) ---------------------
 typedef struct { const char *name; int ticks; void (*cmd)(int i, NetCmd *c); int prep; } Script;
-enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2 };   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
+enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2, PREP_SWARM = 3 };   // PREP_SWARM: the worm swarm is put 5 m from the start on both sides (the run with creatures only)   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
                                                             // scripts run with single play's creatures put out: the session of this build has none, and where the plan puts them depends on the floor generator)
 
 static NetCmd Cmd(float mx, float my, float yaw, float pitch, unsigned buttons) { return NetCmd_Make(mx, my, yaw, pitch, (uint16_t)buttons); }
@@ -123,6 +126,9 @@ static const Script SCRIPTS[] = {
     { "use a medkit when hurt", 90, S_medkit, PREP_HURT },
     { "put the gun away and back", 90, S_equip, PREP_NONE },
     { "stand beside a creature", 150, S_stand, PREP_CREATURE },
+#ifdef TOWER_GVEX
+    { "stand by the swarm",     240, S_stand,  PREP_SWARM },     // it wakes, crawls over, bites until the player falls (single play starts the run again 2.6 s later: not in the script)
+#endif
 };
 #define N_SCRIPTS ((int)(sizeof SCRIPTS / sizeof SCRIPTS[0]))
 
@@ -148,6 +154,7 @@ static LocalSession g_ls;
 static Obs g_a[MAX_TICKS], g_b[MAX_TICKS];       // single play, the session
 static Vector3 g_foe;                             // the creature beside the player in the creature script (single play's first)
 static int g_simEvents;                           // events single play posted over the script (the session posts none: WP7)
+static Vector3 g_swarmAt;                         // where the swarm script puts the swarm, on both sides
 
 typedef struct { PlayerController player; Arsenal arsenal; Inventory inv; Flashlight torch; float hp; } Start;
 static Start g_start;                             // single play's state at the start of a script: the session is given the same
@@ -186,6 +193,16 @@ static void RunSingle(const Script *sc)
             break;
         }
     } else GameSim_CheatKillAll(&g_sim);
+    Swarm_Clear(&g_sim.swarm);                                     // the worm swarm is only in its own script
+    if (sc->prep == PREP_SWARM) {
+        const Vector3 p = g_sim.player.position;
+        bool found = false;
+        for (int k = 0; k < 16 && !found; ++k) {
+            const float an = (float)k * 6.2831853f / 16.0f, x = p.x + sinf(an) * 5.0f, z = p.z + cosf(an) * 5.0f;
+            if (!EnemyWalk_Blocked(g_sim.map, x, z, 0.6f) && EnemyWalk_LineOfSight(g_sim.map, (Vector3){ p.x, 0, p.z }, (Vector3){ x, 0, z })) { g_swarmAt = (Vector3){ x, 0, z }; found = true; }
+        }
+        Check(found && Swarm_SpawnAt(&g_sim.swarm, SwarmConfig_Get(), g_swarmAt.x, g_swarmAt.z, 7u), "(set up: the swarm is put 5 m from the start, in sight)");
+    }
     g_start.player = g_sim.player; g_start.arsenal = g_sim.arsenal; g_start.inv = g_sim.inv; g_start.torch = g_sim.torch; g_start.hp = g_sim.vit.hp;
     SimEvent ev;
     while (GameSim_PopEvent(&g_sim, &ev)) {}
@@ -195,6 +212,7 @@ static void RunSingle(const Script *sc)
         GameSim_Step(&g_sim, ToSim(&c, &g_sim));
         while (GameSim_PopEvent(&g_sim, &ev)) ++g_simEvents;
         Fill(&g_a[i], &g_sim.player, g_sim.vit.hp, g_sim.vit.extra, &g_sim.arsenal, &g_sim.inv);
+        if (sc->prep == PREP_SWARM) FillSwarm(&g_a[i], &g_sim.swarm);
     }
 }
 
@@ -248,12 +266,25 @@ static bool RunSession(const Script *sc)
         if (sc->prep == PREP_CREATURE) for (int k = 0; k < n; ++k) { const float d = hypotf(rec[k].x - g_foe.x, rec[k].z - g_foe.z); if (d < best) { best = d; keep = k; } }
         for (int k = 0; k < n; ++k) if (k != keep) GvexWorld_Damage(g_ls.server.gvex, rec[k].id, 100000.0f);
     }
+    NetSwarm *sw = g_ls.server.swarm;                       // and its swarm, the same way: none, or the same one in the same place
+    if (sw) {
+        Swarm_Clear(&sw->s);
+        sw->target = sw->last = -1;
+        if (sc->prep == PREP_SWARM) {
+            Swarm_SpawnAt(&sw->s, SwarmConfig_Get(), g_swarmAt.x, g_swarmAt.z, 7u);
+            for (int k = 0; k < NET_MAX_PLAYERS; ++k) sw->bite[k] = sw->s.cfg.biteWindup;
+        }
+    }
+    if (sc->prep == PREP_SWARM && !sw) { LocalSession_Free(&g_ls); return false; }
 #endif
     for (int i = 0; i < sc->ticks; ++i) {
         const uint32_t want = feed.base + (uint32_t)i;                                         // the tick that ran command i of the script
         for (int guard = 0; guard < 4 && g_ls.server.tick < want; ++guard) LocalSession_NextTick(&g_ls, FeedCmd, &feed);
         if (g_ls.server.tick != want) { LocalSession_Free(&g_ls); return false; }
         Fill(&g_b[i], &cl->player, cl->vit.hp, cl->vit.extra, &cl->arsenal, &cl->inv);
+#ifdef TOWER_GVEX
+        if (sc->prep == PREP_SWARM) FillSwarm(&g_b[i], &g_ls.server.swarm->s);
+#endif
     }
     g_late = (int)(cl->cmdsLate + cl->ticksRepeated + cl->ticksNeutral);
     LocalSession_Free(&g_ls);
@@ -308,6 +339,14 @@ int main(void)
             else if (!differs && known) { ++closed; printf("  [FAIL] %s: no longer differs, take it off KNOWN_GAPS\n", OBS_NAME[o]); ++g_failures; ++g_checks; }
             else if (differs) printf("  [gap ] %s: from tick %d, by up to %.3f (single %.3f, session %.3f at the end)\n", OBS_NAME[o], first, worst, g_a[sc->ticks - 1].v[o], g_b[sc->ticks - 1].v[o]);
             else { ++g_checks; }
+        }
+        if (sc->prep == PREP_SWARM) {
+            float least = 1000.0f;
+            for (int i = 0; i < sc->ticks; ++i) if (g_a[i].v[O_HP] < least) least = g_a[i].v[O_HP];
+            Check(least < 99.0f, "(the swarm did reach the player and bite: the script compares something)");
+            bool again = false;
+            for (int i = 1; i < sc->ticks; ++i) if (g_a[i].v[O_HP] > g_a[i - 1].v[O_HP] + 50.0f) again = true;
+            Check(!again, "(set up: single play did not start the run again inside the script; a shorter script if the bites got stronger)");
         }
         printf("  events: single play posted %d, the session posts none (it derives them on the screen: WP7)\n", g_simEvents);
     }
