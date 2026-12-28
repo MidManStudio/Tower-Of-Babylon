@@ -559,3 +559,30 @@ void Spider_Step(Spider *s, const FloorMap *f, float dt, Vector3 want, float wan
     const float probe = s->pos.x + s->pos.y + s->pos.z + s->anchor.x + s->anchor.y + s->anchor.z;
     if (!isfinite(probe)) s->active = false;
 }
+
+void Spider_Follow(Spider *s, const FloorMap *f, float dt, Vector3 pos, Vector3 up, Vector3 fwd, float speed)
+{
+    if (!s->active || dt <= 0.0f) return;
+    if (dt > 0.05f) dt = 0.05f;
+    const Vector3 u = V3NormOr(up, s->up);
+    const Vector3 h = V3NormOr(V3OnPlane(fwd, u), s->fwd);
+    s->normal = u; s->up = u;
+    s->fwd = h; s->heading = h;
+    s->speed = speed;
+    s->pos = pos;
+    s->vel = V3(0.0f, 0.0f, 0.0f);
+    s->anchor = V3Mad(pos, u, -BODY_H);
+
+    const float speedN = speed / SIZE_REF;                       // the same gait as Spider_Step
+    const float freq = fminf(4.6f, 1.4f + 1.15f * speedN);
+    const float swingRatio = 0.36f + (0.50f - 0.36f) * ClampF(speedN / 1.5f, 0.0f, 1.0f);
+    if (speed > 0.05f) s->gaitPhase = FracF(s->gaitPhase + freq * dt);
+    UpdateLegs(s, f, dt, freq, swingRatio);
+    for (int i = 0; i < SPIDER_LEGS; ++i) SolveLegIK(s, i);
+}
+
+Color Spider_TintFor(uint32_t floorSeed, int k)
+{
+    const uint32_t h = SpiderHash32(floorSeed + (uint32_t)k * 0x9e3779b1U);
+    return (Color){ (unsigned char)(24 + h % 20), (unsigned char)(20 + (h >> 8) % 14), (unsigned char)(26 + (h >> 16) % 20), 255 };
+}

@@ -27,9 +27,9 @@ Spawn counts: cylinder enemies `6 + 2 * floor` up to 24, spiders `1 + floor / 4`
 **The melee rule (round 10):** `EnemyMelee_Reaches(eye, fx, fz, reach, arcDeg, pos, radius, height)`: the eye is within the creature's height (0.3 m of slack above and below), its surface is within `reach` (measured from the surface, not the centre), and it is inside the half-angle `arcDeg` of the facing, unless it is within half a metre of the surface. It was inside `EnemiesMeleeHit`; it is taken out so the server judges a punch in a session the same way (`gvex_session.md`, S3a). Tests in `enemies_headless.c`: ahead, the reach edge, behind, close behind, to the side, the arc edge, above and below, no reach.
 **Decisions:** header-only and `static inline`, because every test and program lists its sources and these need nothing but the floor; moved out of `enemy_manager.c` unchanged (the enemy, game-sim, sim, spider and swarm tests pass without a change), so there is one copy of the rules and a session cannot drift from the solo game. Rebased on the floors of any size (round R1a): the candidate list holds 2,048 and the walk reads `map->w` and `map->h`.
 
-### `monsters.mdix`: one set of numbers for the ghoul (merge WP4, first slice)
+### `monsters.mdix`: one set of numbers for the ghoul and the Aracnid
 
-`assets/config/monsters.mdix` holds the ghoul's numbers, and **both** creature systems read them: single play's cylinder enemy (`enemy_manager.c`) and a session's ghoul (`gvex_world.c`). Change a number there and both change. `monsters_config.c` has the built-in numbers (the same ones), `monsters_load.c` checks the file (each key needed, ranges, grades that do not get slower; a refused file changes nothing), the game and the server register it, and `node tools/mdix_bake.mjs` bakes it. They started as single play's numbers, which were the real ones; the session's were placeholders (windup 0.45 s, 15 damage, a wait of 1.0 s after each blow).
+`assets/config/monsters.mdix` holds the ghoul's numbers in `ghoul:` and the Aracnid's in `aracnid:` (below), read by single play and by a session, so a change there changes both. `monsters_config.c` has the built-in numbers (the same ones), `monsters_load.c` checks the file (each key needed, ranges, grades that do not get slower; a refused file changes nothing), the game and the server register it, and `node tools/mdix_bake.mjs` bakes it (the baker takes both tables). The ghoul's started as single play's numbers, which were the real ones; the session's were placeholders.
 
 | Number | Now | Read by |
 |---|---|---|
@@ -38,6 +38,12 @@ Spawn counts: cylinder enemies `6 + 2 * floor` up to 24, spiders `1 + floor / 4`
 | `chase_speed`, `chase_speed_step` | 3.6 m/s, +0.3 per tier | both |
 | `grade_slow`, `grade_medium`, `grade_runner` | 0.75, 1, 1.25 times the chase speed | the session (single play has no grades) |
 | `hit_slack`, `attack_hold` | 1.15, 1.35 times the reach | the session |
+
+| `aracnid:` | Now |
+|---|---|
+| `damage`, `windup_secs`, `cooldown_secs`, `reach` | 15, 0.45 s, 1.2 s from one bite to the next, 0.60 m past touching |
+| `chase_speed` | 4.4 m/s |
+| `health`, `health_per_tier` | 90, plus 30 per floor |
 
 **Creature blows and the grace.** A session's player now takes a creature's blow through `PlayerBlow`, as in single play: nothing lands during the 0.9 s after the last blow or during a dive's grace. A downed player has neither, and players shooting each other do not use it (every shot counts).
 
@@ -84,7 +90,7 @@ Not implemented from the memo: shifting the centre of mass toward support legs, 
 
 ### `spider_ai.c`
 
-The enemy system. It keeps a path-distance field from the player's tile (a breadth-first search, refreshed when the player changes tile or every 0.5 s) and chooses a wish each frame:
+The spiders' AI. All of a floor's state is in a `SpiderPack` (no other file-scope state but a scratch queue): single play keeps one behind the `Spiders_` functions, a session's server keeps its own, so the rules are one. It keeps a path-distance field from each prey's tile (a breadth-first search, refreshed when the prey changes tile or every 0.5 s). Each spider hunts the prey the fewest steps away among those near enough to notice, the standing before the downed, and stays with it until another is 2 steps nearer. It bites one prey at a time, and turning to another starts the wind-up again. Then it chooses a wish each frame:
 
 - Floor: head for the centre of the neighbouring tile closest to the player by path.
 - Ceiling: the same, unless the player is close or the ceiling ends ahead, in which case head for the nearest wall so a concave corner takes it down.
@@ -104,7 +110,7 @@ Cylinder enemies chase at `ENEMY_CHASE_SPEED_BASE` (3.6 m/s) plus 0.3 per tier (
 
 `EnemiesAttackPlayer(dt, playerPos, playerHeight, &damage, &from)` in `enemy_manager.c` advances every attack timer and reports at most one blow landing that frame, with its damage and where it came from (the player controller turns that into knockback). A cylinder is "in reach" when its state is `ENEMY_STATE_ATTACK` (within `attackRange`, 1.8 m) and the player's body overlaps its height, so a player on the stairs above it is safe. In reach it counts down `ENEMY_WINDUP_SECS` (0.35 s), strikes for `CYLINDER_DAMAGE` (10), then strikes again every `ENEMY_COOLDOWN_SECS` (1.1 s). Leaving reach resets the wind-up, and a fresh enemy starts in wind-up.
 
-`Spiders_AttackPlayer` in `spider_ai.c` does the same for spiders. A spider is touching when any of its three body spheres is within `SPIDER_REACH` (0.30 m) of the player's body, treated as a vertical capsule of radius 0.35 m. Wind-up `SPIDER_WINDUP_SECS` (0.30 s), damage `SPIDER_DAMAGE` (15), cooldown `SPIDER_COOLDOWN_SECS` (1.2 s). `EnemiesAttackPlayer` calls it, so `main.c` makes one call. The player has a 0.9 s grace period after any hit, so a crowd of enemies cannot stack blows within it.
+`Spiders_AttackPlayer` in `spider_ai.c` does the same for spiders (`SpiderPack_Attack` with one prey). A spider is touching when any of its three body spheres is within `reach` of the player's body, treated as a vertical capsule of radius 0.35 m; the numbers are `monsters.mdix`'s `aracnid:` table. `EnemiesAttackPlayer` calls it, so `main.c` makes one call. The player has a 0.9 s grace period after any hit, so a crowd of enemies cannot stack blows within it.
 
 ### Spider bite range and attack animation
 
@@ -123,6 +129,12 @@ Before a blow a cylinder crouches (10% shorter), swells (22% wider) and turns wa
 ### Melee hits
 
 `EnemiesMeleeHit(floorMap, eye, fx, fz, reach, arcDeg, damage, knockback)` is the player's melee blow (see `docs/weapons.md`). It hits every cylinder enemy within `reach` of its edge, inside `arcDeg` either side of the aim direction (anything within 0.5 m is hit whatever the angle), and level with the eye (the eye must be within its height plus 0.3 m, so a player on the stairs does not hit the floor below). Struck cylinders flash and stagger for 0.24 s and are pushed back `knockback` metres along the line from the player, one axis at a time so they slide along walls. `Spiders_MeleeHit` does the same for spiders but in 3D, since a spider can be on a wall or the ceiling: any of its three body spheres within reach counts, and a struck spider staggers for 0.35 s. Hits and kills go into the same `EnemyHitsLanded` and `EnemyKillsLanded` totals as shots, so the hit marker works for melee too.
+
+### `net_spiders.h` and `net_spiders.c`
+
+The Aracnids in a session (protocol 20). The server owns a `NetSpiders`: a `SpiderPack` spawned as single play spawns the floor's, every player in the game as prey (with the noise each makes; the audience is not there), bites through the same gates as a ghoul's blow. A shot sees each spider as its three body spheres under one id (`NetShoot_Judge` counts a body of several shapes once per pellet), a blow uses the melee rule, both **where the attacker's screen had the body** (64 ticks kept). KILL ALL kills them.
+
+The snapshot carries 18 bytes per living spider: slot, hurt, health, rear, lunge, speed, the body's centre (cm), its up and facing. **Legs are not sent.** Each screen keeps its own copies (`NetSpidersView`) and moves their legs under the told body with `Spider_Follow` (the same gait and joints as `Spider_Step`, no steering), so feet differ between phones. A copy more than 1.5 m from the told place is made again there. Tracers end on the drawn spheres (`PlayFx_SetSpheres`). A screen has no spider sounds of its own yet, as before.
 
 ### `projectiles.h` and `projectiles.c`
 

@@ -67,6 +67,7 @@ static void AddSnapshot(NetClient *c, const NetSnapshot *s, double nowMs)
     e.ni = s->nItem;
     memcpy(e.it, s->item, sizeof e.it);
     e.hasSwarm = s->nSwarm == 1; e.swarm = s->swarm;
+    e.ns = s->nSpider; memcpy(e.spider, s->spider, sizeof e.spider);
     int at = 0;                                                         // newest first, by tick
     while (at < c->snapCount && c->snaps[at].serverTick > e.serverTick) ++at;
     if (at < c->snapCount && c->snaps[at].serverTick == e.serverTick) return;       // a doubled datagram
@@ -530,6 +531,39 @@ bool NetClient_SwarmSeen(const NetClient *c, double nowMs, NetSwarmSeen *out)
     }
     out->x = core.x; out->y = core.y; out->z = core.z;
     return true;
+}
+
+static const NetSpiderRec *SpiderIn(const NetClientSnap *s, uint8_t id)
+{
+    for (int i = 0; s && i < s->ns; ++i) if (s->spider[i].id == id) return &s->spider[i];
+    return NULL;
+}
+
+int NetClient_SpidersSeen(const NetClient *c, double nowMs, NetSpiderSeen *out, int max)
+{
+    if (c->snapCount == 0 || !out) return 0;
+    const double est = (double)c->lastServerTick + (nowMs - c->lastSnapMs) / TICK_MS;
+    const double want = est - (double)NET_INTERP_TICKS;
+    const NetClientSnap *after = NULL, *before = NULL;
+    for (int i = 0; i < c->snapCount; ++i) {
+        if ((double)c->snaps[i].serverTick > want) after = &c->snaps[i];
+        else { before = &c->snaps[i]; break; }
+    }
+    int n = 0;
+    const NetClientSnap *newest = &c->snaps[0];
+    for (int i = 0; i < newest->ns && n < max; ++i) {
+        const uint8_t id = newest->spider[i].id;
+        const NetSpiderRec *a = SpiderIn(before, id), *b = SpiderIn(after, id);
+        if (!a) a = b ? b : &newest->spider[i];
+        if (!b || !before || a != SpiderIn(before, id)) b = a;
+        float u = 0.0f;
+        if (b != a) u = (float)((want - (double)before->serverTick) / ((double)after->serverTick - (double)before->serverTick));
+        #define MIX(f, k) ((float)a->f / (k) + ((float)b->f / (k) - (float)a->f / (k)) * u)
+        out[n++] = (NetSpiderSeen){ id, (b->flags & NET_SPIDER_HURT) != 0, (float)b->health / 255.0f, MIX(rear, 255.0f), (float)b->lunge / 255.0f, (float)b->speed / 32.0f,
+                                    MIX(px, 100.0f), MIX(py, 100.0f), MIX(pz, 100.0f), MIX(ux, 127.0f), MIX(uy, 127.0f), MIX(uz, 127.0f), MIX(fx, 127.0f), MIX(fy, 127.0f), MIX(fz, 127.0f) };
+        #undef MIX
+    }
+    return n;
 }
 
 bool NetClient_Link(const NetClient *c, NetLinkInfo *out)

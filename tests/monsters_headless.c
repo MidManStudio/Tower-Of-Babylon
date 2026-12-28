@@ -39,7 +39,9 @@ static int Same(const MonstersConfig *a, const MonstersConfig *b)
     return a->alertSecs == b->alertSecs && a->sightRange == b->sightRange && a->attackRange == b->attackRange && a->windupSecs == b->windupSecs &&
            a->cooldownSecs == b->cooldownSecs && a->damage == b->damage && a->chaseSpeed == b->chaseSpeed && a->chaseSpeedStep == b->chaseSpeedStep &&
            a->gradeSpeed[0] == b->gradeSpeed[0] && a->gradeSpeed[1] == b->gradeSpeed[1] && a->gradeSpeed[2] == b->gradeSpeed[2] &&
-           a->hitSlack == b->hitSlack && a->attackHold == b->attackHold;
+           a->hitSlack == b->hitSlack && a->attackHold == b->attackHold &&
+           a->spiderDamage == b->spiderDamage && a->spiderWindupSecs == b->spiderWindupSecs && a->spiderCooldownSecs == b->spiderCooldownSecs &&
+           a->spiderReach == b->spiderReach && a->spiderSpeed == b->spiderSpeed && a->spiderHealth == b->spiderHealth && a->spiderHealthPerTier == b->spiderHealthPerTier;
 }
 
 int main(void)
@@ -91,6 +93,24 @@ int main(void)
     Check(!MonstersConfig_LoadFrom(NULL, err, sizeof err), "no document is refused");
     Reset(); Put("ghoul.damage", 'f', "-1");
     Check(!Load(NULL, 0) && Same(MonstersConfig_Get(), &d), "a caller that does not want the message is answered all the same");
+
+    printf("\nThe Aracnid's table\n");
+    Check(d.spiderDamage == 15.0f && d.spiderWindupSecs == 0.45f && d.spiderCooldownSecs == 1.20f && d.spiderReach == 0.60f && d.spiderSpeed == 4.4f && d.spiderHealth == 90.0f && d.spiderHealthPerTier == 30.0f,
+          "single play's numbers: 15 damage, 0.45 s windup, 1.2 s between bites, 0.6 m reach, 4.4 m/s, 90 health and 30 a floor");
+    static const char *const SPIDER_KEYS[] = { "damage", "windup_secs", "cooldown_secs", "reach", "chase_speed", "health", "health_per_tier" };
+    static const char *const SPIDER_BAD[] = { "-1", "0", "0", "9", "0", "0", "-1" };
+    int needed = 1, ranged = 1;
+    for (int k = 0; k < 7; ++k) {
+        char path[64]; snprintf(path, sizeof path, "aracnid.%s", SPIDER_KEYS[k]);
+        Reset(); Del(path);
+        if (Load(err, sizeof err) || !strstr(err, path) || !Same(MonstersConfig_Get(), &d)) needed = 0;
+        Reset(); Put(path, 'f', SPIDER_BAD[k]);
+        if (Load(err, sizeof err) || !strstr(err, path) || !Same(MonstersConfig_Get(), &d)) ranged = 0;
+    }
+    Check(needed, "each of its keys is needed, and the message names it");
+    Check(ranged, "and each has a range");
+    Reset(); Put("aracnid.damage", 'f', "40");
+    Check(Load(err, sizeof err) && MonstersConfig_Get()->spiderDamage == 40.0f && MonstersConfig_Get()->damage == 10.0f, "a change to it is read, and the ghoul's stays");
 
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);
     return g_failures ? 1 : 0;

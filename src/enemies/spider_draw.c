@@ -19,13 +19,15 @@ static Color Lerp3(Color a, Color b, float t)
 static float g_alpha = 1.0f;
 void Spiders_SetRenderAlpha(float alpha) { g_alpha = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha); }
 
-void Spiders_Draw(Vector3 viewer)
+void Spiders_Draw(Vector3 viewer) { Spiders_DrawSet(Spiders_Get(0), MAX_SPIDERS, viewer, g_alpha); }
+
+void Spiders_DrawSet(const Spider *set, int count, Vector3 viewer, float alpha)
 {
     const float time = (float)GetTime();
 
-    for (int n = 0; n < MAX_SPIDERS; ++n) {
-        const Spider *s = Spiders_Get(n);
-        if (!s || !s->active) continue;
+    for (int n = 0; n < count; ++n) {
+        const Spider *s = &set[n];
+        if (!s->active) continue;
         if (hypotf(s->pos.x - viewer.x, s->pos.z - viewer.z) > SPIDER_DRAW_RANGE) continue;
 
         // Animation. All of it is drawing only; the locomotion code never sees it.
@@ -35,7 +37,7 @@ void Spiders_Draw(Vector3 viewer)
         const float rear = s->rear, lunge = s->lunge;
         const float hurt = s->hurtTimer > 0.0f ? s->hurtTimer / SPIDER_HURT_SECS : 0.0f;
         // Drawn between two steps: the body is where it was at the start of the last step, moved part of the way to where it is now.
-        const Vector3 off = V3Scale(V3Sub(s->pos, s->prevPos), g_alpha - 1.0f);        // from where it is now, back by the part of the step not yet shown
+        const Vector3 off = V3Scale(V3Sub(s->pos, s->prevPos), alpha - 1.0f);        // from where it is now, back by the part of the step not yet shown
         const Vector3 shudder = V3Scale(V3Cross(s->fwd, s->up), sinf(time * 90.0f) * 0.05f * hurt);
         const Vector3 shift = V3Add(V3Add(V3Scale(s->fwd, lunge * 0.55f - rear * 0.10f), V3Scale(s->up, rear * 0.28f)), shudder);
 

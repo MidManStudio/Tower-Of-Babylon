@@ -77,6 +77,9 @@ const MONSTERS_FIELDS = {
   alert_secs: ["float"], sight_range: ["float"], attack_range: ["float"], windup_secs: ["float"], cooldown_secs: ["float"], damage: ["float"],
   chase_speed: ["float"], chase_speed_step: ["float"], grade_slow: ["float"], grade_medium: ["float"], grade_runner: ["float"], hit_slack: ["float"], attack_hold: ["float"],
 };
+const ARACNID_FIELDS = {
+  damage: ["float"], windup_secs: ["float"], cooldown_secs: ["float"], reach: ["float"], chase_speed: ["float"], health: ["float"], health_per_tier: ["float"],
+};
 const VITALS_FIELDS = {
   max_health: ["float"], max_extra: ["float"], start_extra: ["float"], regen_delay: ["float"], regen_rate: ["float"],
   bleed_secs: ["float"], revive_secs: ["float"], revive_health: ["float"], revive_range: ["float"],
@@ -109,7 +112,7 @@ const FILES = [
   { file: "vitals.mdix", array: "vitals", symbol: "g_bakedVitals", shape: "object" },
   { file: "items.mdix", array: "items", symbol: "g_bakedItems", shape: "array" },
   { file: "modes.mdix", array: "modes", symbol: "g_bakedModes", shape: "array" },
-  { file: "monsters.mdix", array: "ghoul", symbol: "g_bakedMonsters", shape: "object" },
+  { file: "monsters.mdix", array: "ghoul", also: ["aracnid"], symbol: "g_bakedMonsters", shape: "object" },   // also: more tables of the same file
 ];
 
 // ---- helpers -----------------------------------------------------------------------------------------------
@@ -193,6 +196,7 @@ for (const f of FILES) {
   const entries = [];
   if (f.shape === "array") walk(db, f.array, (p, t, v) => entries.push({ p, t, v }));
   else walkObject(db, f.array, (p, t, v) => entries.push({ p, t, v }));
+  for (const t2 of f.also ?? []) walkObject(db, t2, (p, t, v) => entries.push({ p, t, v }));
   entries.sort((a, b) => (a.p < b.p ? -1 : a.p > b.p ? 1 : 0));   // same order as C's strcmp for plain ASCII
   baked.push({ ...f, hash: fnv1a(bytes), entries });
 }
@@ -267,6 +271,7 @@ if (dbs.vitals) {
 if (dbs.ghoul) {
   // The ranges and the order of the grades are checked by the C loader (src/enemies/monsters_load.c), which tests/monsters_headless.c runs on this very table.
   checkFields(dbs.ghoul, "ghoul", MONSTERS_FIELDS);
+  checkFields(dbs.ghoul, "aracnid", ARACNID_FIELDS);
 }
 
 if (dbs.modes) {

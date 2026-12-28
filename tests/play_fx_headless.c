@@ -208,6 +208,21 @@ int main(void)
         Check(Impacts_Active() == 3, "a burst with no direction and a silly strength still makes its three sprays (and nothing is not-a-number)");
     }
 
+    printf("tracers end on an Aracnid's body\n");
+    {
+        InitProjectilesSystem(); PlayFx_Reset();
+        const Vector3 at[2] = { { 18.0f, 0.5f, 18.0f }, { 18.0f, 0.5f, 18.6f } };
+        const float r[2] = { 0.2f, 0.28f };
+        PlayFx_SetSpheres(at, r, 2);
+        Check(PlayFx_BodyHit(at[0], 0.05f, 0.0f) && PlayFx_BodyHit((Vector3){ 18.0f, 0.5f, 18.9f }, 0.05f, 0.0f), "any of its spheres stops one");
+        Check(!PlayFx_BodyHit((Vector3){ 18.4f, 0.5f, 18.0f }, 0.05f, 0.0f), "beside it does not");
+        PlayFx_SetSpheres(at, r, 0);
+        Check(!PlayFx_BodyHit(at[0], 0.05f, 0.0f), "none drawn, nothing there");
+        PlayFx_SetSpheres(at, r, 2);
+        PlayFx_Reset();
+        Check(!PlayFx_BodyHit(at[0], 0.05f, 0.0f), "and a new session starts without one");
+    }
+
     printf("tracers end on the worm swarm's box\n");
     {
         InitProjectilesSystem(); PlayFx_Reset();

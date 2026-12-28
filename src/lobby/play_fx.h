@@ -31,6 +31,8 @@ float   PlayFx_Hurt(int monsterId);
 Vector3 PlayFx_HurtShift(int monsterId);
 // The worm swarm's health box as the screen is drawing it (there false: none, or dead): a tracer ends on it too.
 void PlayFx_SetSwarmBox(bool there, Vector3 core, float half);
+// The Aracnids' body spheres as the screen is drawing them (at most 12; n 0: none).
+void PlayFx_SetSpheres(const Vector3 *centers, const float *radii, int n);
 // A ProjectileHitFn: true when the sphere is inside one of those bodies (it adds nothing: no damage is done on a screen).
 bool PlayFx_BodyHit(Vector3 pos, float radius, float damage);
 

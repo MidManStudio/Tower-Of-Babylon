@@ -16,6 +16,8 @@ typedef struct {
     float chaseSpeed, chaseSpeedStep;
     float gradeSpeed[3];            // slow, medium, runner: times the chase speed
     float hitSlack, attackHold;     // the session's: how far past attack_range a blow still lands, and how far it takes to make it leave the attack
+    // The Aracnid (spider_ai.c), the same in single play and in a session.
+    float spiderDamage, spiderWindupSecs, spiderCooldownSecs, spiderReach, spiderSpeed, spiderHealth, spiderHealthPerTier;
 } MonstersConfig;
 
 const MonstersConfig *MonstersConfig_Get(void);

@@ -285,7 +285,7 @@ int main(void)
         buf[NREM_AT] = 9;
         Check(!NetProto_Decode(buf, lens[4], &o), "more remote players than there are slots is refused"); memcpy(buf, save, lens[4]);
         {
-            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 14 - 5 - 24, OWN_TORCH = NREM_AT - 14 - 5, OWN_AIM = NREM_AT - 14, OWN_SHIELD = NREM_AT - 1, N_ITEM = (int)lens[4] - 24, ITEM0_KIND = (int)lens[4] - 22;     // (the swarm's count, 0 here, is the last byte of the packet) the owner's first weapon and the one in hand; the item count; the first item's kind
+            const int OWN_W0 = NREM_AT - OWN_BAG_BYTES - 9, OWN_CUR = NREM_AT - OWN_BAG_BYTES - 7, OWN_CHEAT = NREM_AT - OWN_BAG_BYTES - 4, OWN_AMMO = NREM_AT - OWN_BAG_BYTES - 3, OWN_STIM = NREM_AT - OWN_BAG_BYTES, OWN_BAG = NREM_AT - 14 - 5 - 24, OWN_TORCH = NREM_AT - 14 - 5, OWN_AIM = NREM_AT - 14, OWN_SHIELD = NREM_AT - 1, N_ITEM = (int)lens[4] - 25, ITEM0_KIND = (int)lens[4] - 23;     // (the swarm's and the Aracnids' counts, both 0 here, are the last two bytes) the owner's first weapon and the one in hand; the item count; the first item's kind
             buf[OWN_W0] = NET_GEAR_MAX_ID + 1;
             Check(!NetProto_Decode(buf, lens[4], &o), "a weapon id that does not exist is refused (held)"); memcpy(buf, save, lens[4]);
             buf[OWN_CUR] = NET_GEAR_MAX_ID + 1;

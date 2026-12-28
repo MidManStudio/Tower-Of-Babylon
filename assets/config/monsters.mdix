@@ -36,4 +36,18 @@
     grade_runner     = 1.25f,
     hit_slack        = 1.15f,
     attack_hold      = 1.35f
+
+  // The Aracnid (the eight-legged one that walks walls and ceilings), the same in single play and in a session.
+  //   damage, windup_secs, cooldown_secs   its bite: what it takes, the rear-up before the first, and from one bite to the next
+  //   reach             how far past touching it bites, metres
+  //   chase_speed       metres a second
+  //   health, health_per_tier              health = health + health_per_tier * floor
+  aracnid:
+    damage          = 15.0f,
+    windup_secs     = 0.45f,
+    cooldown_secs   = 1.20f,
+    reach           = 0.60f,
+    chase_speed     = 4.4f,
+    health          = 90.0f,
+    health_per_tier = 30.0f
 )

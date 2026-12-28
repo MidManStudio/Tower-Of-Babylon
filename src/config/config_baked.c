@@ -1457,8 +1457,15 @@ static const MdixBakedEntry k_modes[] = {
 };
 const MdixBaked g_bakedModes = { "modes.mdix", 0xc5752e57u, k_modes, (int)(sizeof k_modes / sizeof k_modes[0]) };
 
-// monsters.mdix   FNV-1a 0xc303ffcc
+// monsters.mdix   FNV-1a 0xcbc5396c
 static const MdixBakedEntry k_ghoul[] = {
+    { "aracnid.chase_speed", 'f', "4.4" },
+    { "aracnid.cooldown_secs", 'f', "1.2" },
+    { "aracnid.damage", 'f', "15" },
+    { "aracnid.health", 'f', "90" },
+    { "aracnid.health_per_tier", 'f', "30" },
+    { "aracnid.reach", 'f', "0.6" },
+    { "aracnid.windup_secs", 'f', "0.45" },
     { "ghoul.alert_secs", 'f', "3" },
     { "ghoul.attack_hold", 'f', "1.35" },
     { "ghoul.attack_range", 'f', "1.8" },
@@ -1473,4 +1480,4 @@ static const MdixBakedEntry k_ghoul[] = {
     { "ghoul.sight_range", 'f', "14" },
     { "ghoul.windup_secs", 'f', "0.35" },
 };
-const MdixBaked g_bakedMonsters = { "monsters.mdix", 0xc303ffccu, k_ghoul, (int)(sizeof k_ghoul / sizeof k_ghoul[0]) };
+const MdixBaked g_bakedMonsters = { "monsters.mdix", 0xcbc5396cu, k_ghoul, (int)(sizeof k_ghoul / sizeof k_ghoul[0]) };

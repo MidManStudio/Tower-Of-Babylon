@@ -156,4 +156,17 @@ The differential test now also runs with the session's creature world (`gvex_che
 
 **The swarm is in the server's world** (protocol 19; `swarm.md`, "net_swarm.h and net_swarm.c"). The differential test has a fourteenth script, "stand by the swarm" (run with the creatures, `gvex_check.sh`): the swarm is put 5 m from the player on both sides, and for 240 ticks, through the waking, the crawl, every bite and the player falling, the swarm's box and health and everything about the player are the same in both programs. The one difference it found while being written: single play keeps the dots out of a dead player's body and the server did not; the server now does.
 
-Still to do in WP4: the Aracnid in the server's world, and the deletion of `enemy_manager`, `spider` and the file-scope enemy state.
+**The Aracnid is in the server's world** (protocol 20; `enemies.md`, "net_spiders.h and net_spiders.c"), so every creature of single play is now in a session. It was not rewritten on Flecs, as the package above said it would be: its state became an object (`SpiderPack`) that both programs own, which keeps one rule with nothing copied. Before and after that change single play's spiders are identical bit for bit (12 floors, 1200 ticks each, with bites and damage). The differential test has a fifteenth script, "stand by the spider": 240 ticks with no difference.
+
+WP4 is done except the deletion of `enemy_manager` and the file-scope enemy state, which single play still uses: that goes with WP8.
+
+## What is left (after WP4)
+
+| Package | What is left | Size (opinion) | Waits for |
+|---|---|---|---|
+| WP5 floors | the server runs a `FloorRun` (already an instance), the door sequence, the floor change for everyone, the wire and the screen | the largest: 2 to 3 deliveries | your floor work, or your word that it is free to build on |
+| WP6 shots, pickups, props | props in the server's world; one pickup path; travelling bullets (single play) or judged shots (a session): **one of the two has to win** | 1 to 2 | - |
+| WP7 events | sounds, toasts and markers posted by the server instead of guessed by the screen | 1 | - |
+| WP8 the switch | single play runs as a local session; cheats merge; `GameSim`, `FloorGame` and the old enemy code are deleted; their tests move | 2 | all of the above, and your phone check |
+
+Done: WP0, WP3, WP4, and WP2's creatures and swarm for several players. In effort that is about half.

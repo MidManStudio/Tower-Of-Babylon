@@ -6,6 +6,7 @@
 #define SPIDER_MATH_H
 
 #include <math.h>
+#include <stdint.h>
 
 #include "raylib.h"
 
@@ -61,5 +62,14 @@ static inline float V3SignedAngle(Vector3 a, Vector3 b, Vector3 n)
 
 static inline float ClampF(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline float FracF(float x) { return x - floorf(x); }
+
+// The hash the spiders' places, facings and colours come from.
+static inline uint32_t SpiderHash32(uint32_t x)
+{
+    x ^= x >> 16; x *= 0x7feb352dU;
+    x ^= x >> 15; x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
 
 #endif

@@ -15,6 +15,7 @@
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_modes.h"
+#include "../net/net_spiders.h"
 #include "../net/net_swarm.h"
 #include "../net/net_vitals.h"
 #include "../weapons/pickups.h"
@@ -216,6 +217,20 @@ static void DrawCreature(const NetMonsterView *m, uint32_t mapSeed, float dt)
     }
 }
 
+static NetSpidersView g_spiders;     // this screen's copies of the Aracnids (net_spiders.h)
+
+static void DrawSpiders(const NetClient *c, const Camera3D *cam, double nowMs, float dt)
+{
+    NetSpiderSeen seen[NET_SPIDERS_SENT];
+    const int n = NetClient_SpidersSeen(c, nowMs, seen, NET_SPIDERS_SENT);
+    NetSpidersView_Update(&g_spiders, &c->map, seen, n, dt);
+    Spiders_DrawSet(g_spiders.s, MAX_SPIDERS, cam->position, 1.0f);
+    Vector3 at[3 * MAX_SPIDERS]; float r[3 * MAX_SPIDERS];
+    int m = 0;
+    for (int k = 0; k < MAX_SPIDERS; ++k) if (g_spiders.s[k].active) { Spider_BodySpheres(&g_spiders.s[k], &at[m], &r[m]); m += 3; }
+    PlayFx_SetSpheres(at, r, m);
+}
+
 static NetSwarmView g_swarm;        // this screen's copy of the worm swarm's dots (net_swarm.h); cleared whenever the server has none
 
 // Crawls the copy on by the frame's time and draws it. The server says where the health box is, how hurt it is and whom it hunts.
@@ -277,6 +292,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
         if (hypotf(creatures[i].pos.x - cam->position.x, creatures[i].pos.z - cam->position.z) > 40.0f) continue;
         DrawCreature(&creatures[i], c->map.seed, dt);
     }
+    DrawSpiders(c, cam, nowMs, dt);
     DrawSwarm(c, cam, nowMs, dt);
 }
 
@@ -354,6 +370,7 @@ static void FillStatsView(const NetClient *c, const PlayerController *p, HudView
     hv->weaponWears = d->durability > 0; hv->durabilityLeft = (int)(((float)g->cond / 255.0f) * (float)d->durability + 0.5f);
     NetMonsterView seen[NET_MAX_MONSTERS];
     hv->enemies = NetClient_MonsterViews(c, GetTime() * 1000.0, seen, NET_MAX_MONSTERS);
+    { NetSpiderSeen sp[NET_SPIDERS_SENT]; hv->enemies += NetClient_SpidersSeen(c, GetTime() * 1000.0, sp, NET_SPIDERS_SENT); }
     { NetSwarmSeen sw; if (NetClient_SwarmSeen(c, GetTime() * 1000.0, &sw) && sw.state != NET_SWARM_DEAD) ++hv->enemies; }     // a living swarm counts as one, as in single play
     for (int i = 0; i < INV_SLOTS; ++i) if (c->bag.item[i] == ITEM_FLASHLIGHT && c->bag.count[i] > 0) hv->hasTorch = true;
     hv->torchOn = c->torch.on; hv->torchSecs = c->torch.charge;

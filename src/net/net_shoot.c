@@ -69,9 +69,14 @@ int NetShoot_Judge(const FloorMap *map, const ShotPlan *plan, const ProjectileCo
             while (at > 0 && ts[at - 1] > t) { ts[at] = ts[at - 1]; idx[at] = idx[at - 1]; --at; }
             ts[at] = t; idx[at] = i;
         }
-        for (int k = 0; k < m && k < allowed; ++k) {
+        int taken = 0;
+        for (int k = 0; k < m && taken < allowed; ++k) {
             const float dmg = Projectile_FalloffDamage(cfg, damage, ts[k]);
             const uint16_t id = targets[idx[k]].id;
+            int earlier = 0;                                          // several shapes may make up one body: a pellet counts it once
+            while (earlier < k && targets[idx[earlier]].id != id) ++earlier;
+            if (earlier < k) continue;
+            ++taken;
             int j = 0;
             while (j < nOut && out[j].id != id) ++j;
             if (j == nOut) { if (nOut >= max) continue; out[nOut++] = (NetShootHit){ id, 0.0f, 0 }; }

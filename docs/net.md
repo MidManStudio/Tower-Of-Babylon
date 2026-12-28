@@ -316,3 +316,7 @@ Builds mid-net (the Rust library) from the mid-engine checkout (`MID_ENGINE`, or
 ## Protocol 19: the worm swarm
 
 The snapshot ends with a count (0 or 1) and, when 1, the swarm's `NetSwarmRec` (8 bytes). Full details are in `swarm.md`. A build of protocol 18 and one of 19 do not join each other, as with every version change.
+
+## Protocol 20: the Aracnids
+
+The snapshot ends with a count of living Aracnids and an 18-byte `NetSpiderRec` for each (`enemies.md`). Builds of different protocol versions do not join each other.

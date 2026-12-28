@@ -7,7 +7,8 @@
 # The creatures of a session (docs/gvex_session.md, slice S1): builds Flecs (third_party/flecs, a custom build: about ten seconds), then compiles
 # tests/gvex_test.c (the server's world: spawns, senses, walking, two worlds in one process, hurting) and tests/net_gvex_test.c (two clients
 # over a link with latency, jitter and loss: the same creatures on both screens, the wire format, a kill) and tests/net_swarm_test.c (the worm swarm in a
-# session: docs/swarm.md) with the build line in each file's own header,
+# session: docs/swarm.md) and tests/net_spider_test.c
+# (the Aracnids in a session: docs/enemies.md) with the build line in each file's own header,
 # under the address and undefined-behaviour sanitizers (which also report memory that was never freed), and runs them. Exits 77 (run_tests.sh reports
 # SKIP) when there is no C compiler that takes -std=gnu99. About 20 seconds.
 cd "$(dirname "$0")/.." || exit 1
@@ -20,7 +21,7 @@ san=""
 echo 'int main(void){return 0;}' > "$dir/s.c"
 "$cc" -fsanitize=address,undefined "$dir/s.c" -o "$dir/s" 2>/dev/null && "$dir/s" 2>/dev/null && san="-fsanitize=address,undefined -fno-omit-frame-pointer"
 rc=0
-for t in gvex_test net_gvex_test net_swarm_test; do
+for t in gvex_test net_gvex_test net_swarm_test net_spider_test; do
   line=$(grep -m1 -E '^//   cc ' "tests/$t.c" | sed 's|^//   ||')
   [ -n "$line" ] || { echo "no build line in tests/$t.c"; exit 1; }
   line=${line/cc -O1 -std=c99/$cc -O1 -g -std=c99 -Wall -Wextra -Wno-unused-function $san}
@@ -38,7 +39,7 @@ done
 # tests/sim_diff_headless.c builds the session without creatures, this one puts single play's ghoul beside the session's.
 line=$(grep -m1 -E '^//   cc ' tests/sim_diff_headless.c | sed 's|^//   ||')
 line=${line/-DSIM_DIFF_HEADLESS_TEST/-DSIM_DIFF_HEADLESS_TEST -DTOWER_GVEX=1 -Ithird_party/flecs}
-line=${line/src\/net\/local_session.c/src/net/local_session.c src/gvex/gvex_world.c $dir/tob_flecs.o src/net/net_shot.c src/net/net_shoot.c src/net/net_swarm.c}
+line=${line/src\/net\/local_session.c/src/net/local_session.c src/gvex/gvex_world.c $dir/tob_flecs.o src/net/net_shot.c src/net/net_shoot.c src/net/net_swarm.c src/net/net_spiders.c}
 line=${line/cc -O2 -std=c99/$cc -O1 -g -std=c99 $san}
 line=${line//-o */-o $dir/sim_diff_gvex}
 eval "$line" 2>"$dir/cc_diff.txt" || { echo "the differential test with creatures did not build"; grep -m12 -E "error|undefined" "$dir/cc_diff.txt"; exit 1; }

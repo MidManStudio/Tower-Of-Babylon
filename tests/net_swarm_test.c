@@ -5,7 +5,7 @@
 // The worm swarm in a session (src/net/net_swarm.c): the server's rules (waking, hunting, bites, shots, blows, death), what the snapshot says
 // of it, and the copy each screen crawls. The floor's ghouls are put out first, so only the swarm acts.
 // Build and run from the project root (tests/gvex_check.sh builds it; the raylib sources are only read for their headers):
-//   cc -O1 -std=c99 -DNET_SWARM_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_swarm_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_swarm.c src/swarm/swarm.c src/swarm/swarm_config.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_swarm_test
+//   cc -O1 -std=c99 -DNET_SWARM_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_swarm_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_swarm.c src/net/net_spiders.c src/enemies/spider.c src/enemies/spider_ai.c src/swarm/swarm.c src/swarm/swarm_config.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_swarm_test
 #ifdef NET_SWARM_HEADLESS_TEST
 #include <math.h>
 #include <stdio.h>
@@ -21,6 +21,7 @@
 #include "net/net_loopback.h"
 #include "net/net_server.h"
 #include "net/net_swarm.h"
+#include "net/net_spiders.h"
 #include "swarm/swarm_config.h"
 
 void DrawCube(Vector3 p, float w, float h, float l, Color c) { (void)p; (void)w; (void)h; (void)l; (void)c; }
@@ -98,6 +99,7 @@ static void World(float latency, float jitter, float loss)
         NetClient_Init(&g_cl[k], NetLoopback_End(&g_lb[k], 0), k == 0 ? "steve" : "brou", g_now);
     }
     KillGhouls();
+    NetSpiders_Destroy(g_s.spiders); g_s.spiders = NULL;       // the Aracnids have their own test (net_spider_test.c)
     Run(1200.0);
 }
 static void Finish(void) { NetServer_Free(&g_s); }
@@ -458,7 +460,7 @@ int main(void)
         Check(n > 0 && NetProto_Decode(buf, n, &back) && back.u.snap.nSwarm == 1 && back.u.snap.swarm.flags == m.u.snap.swarm.flags && back.u.snap.swarm.health == 200
               && back.u.snap.swarm.px == 25599 && back.u.snap.swarm.py == 45 && back.u.snap.swarm.pz == -3, "the swarm's record comes back as it went");
         uint8_t bad[NET_MTU];
-        const size_t flagsAt = n - 8, countAt = n - 9;
+        const size_t flagsAt = n - 9, countAt = n - 10;          // (the Aracnids' count, 0 here, is the last byte)
         memcpy(bad, buf, n); bad[flagsAt] = NET_SWARM_FLAGS(0, 0);
         Check(!NetProto_Decode(bad, n, &back), "a state of none is refused");
         memcpy(bad, buf, n); bad[flagsAt] = NET_SWARM_FLAGS(NET_SWARM_HUNTING, 5);

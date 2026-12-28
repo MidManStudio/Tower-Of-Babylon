@@ -199,6 +199,16 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
             if (NET_SWARM_STATE(sw->flags) == 0 || NET_SWARM_TARGET(sw->flags) > NET_MAX_PLAYERS || (sw->flags & ~0x1F)) return 0;
             NetW_U8(&w, sw->flags); NetW_U8(&w, sw->health); NetW_I16(&w, sw->px); NetW_I16(&w, sw->py); NetW_I16(&w, sw->pz);
         }
+        if (s->nSpider > NET_SPIDERS_SENT) return 0;
+        NetW_U8(&w, s->nSpider);
+        for (int i = 0; i < s->nSpider; ++i) {
+            const NetSpiderRec *sp = &s->spider[i];
+            if (sp->id >= NET_SPIDERS_SENT || (sp->flags & ~NET_SPIDER_HURT)) return 0;
+            NetW_U8(&w, sp->id); NetW_U8(&w, sp->flags); NetW_U8(&w, sp->health); NetW_U8(&w, sp->rear); NetW_U8(&w, sp->lunge); NetW_U8(&w, sp->speed);
+            NetW_I16(&w, sp->px); NetW_I16(&w, sp->py); NetW_I16(&w, sp->pz);
+            NetW_U8(&w, (uint8_t)sp->ux); NetW_U8(&w, (uint8_t)sp->uy); NetW_U8(&w, (uint8_t)sp->uz);
+            NetW_U8(&w, (uint8_t)sp->fx); NetW_U8(&w, (uint8_t)sp->fy); NetW_U8(&w, (uint8_t)sp->fz);
+        }
         break; }
     default: return 0;
     }
@@ -295,6 +305,16 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
             NetSwarmRec *sw = &s->swarm;
             sw->flags = NetR_U8(&r); sw->health = NetR_U8(&r); sw->px = NetR_I16(&r); sw->py = NetR_I16(&r); sw->pz = NetR_I16(&r);
             if (NET_SWARM_STATE(sw->flags) == 0 || NET_SWARM_TARGET(sw->flags) > NET_MAX_PLAYERS || (sw->flags & ~0x1F)) return false;
+        }
+        s->nSpider = NetR_U8(&r);
+        if (s->nSpider > NET_SPIDERS_SENT) return false;
+        for (int i = 0; i < s->nSpider; ++i) {
+            NetSpiderRec *sp = &s->spider[i];
+            sp->id = NetR_U8(&r); sp->flags = NetR_U8(&r); sp->health = NetR_U8(&r); sp->rear = NetR_U8(&r); sp->lunge = NetR_U8(&r); sp->speed = NetR_U8(&r);
+            sp->px = NetR_I16(&r); sp->py = NetR_I16(&r); sp->pz = NetR_I16(&r);
+            sp->ux = (int8_t)NetR_U8(&r); sp->uy = (int8_t)NetR_U8(&r); sp->uz = (int8_t)NetR_U8(&r);
+            sp->fx = (int8_t)NetR_U8(&r); sp->fy = (int8_t)NetR_U8(&r); sp->fz = (int8_t)NetR_U8(&r);
+            if (sp->id >= NET_SPIDERS_SENT || (sp->flags & ~NET_SPIDER_HURT)) return false;
         }
         break; }
     default: return false;

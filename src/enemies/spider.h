@@ -76,7 +76,49 @@ void Spider_Step(Spider *s, const FloorMap *f, float dt, Vector3 want, float wan
 // Head, thorax and abdomen spheres, used for pushing out of terrain, hit tests and drawing.
 void Spider_BodySpheres(const Spider *s, Vector3 centers[3], float radii[3]);
 
-// ---- Enemy system ----------------------------------------------------------
+// Moves the legs of a spider whose body is placed from outside (a session's screen, told where the server's is): no steering, no surface
+// switching, only the gait and the joints.
+void Spider_Follow(Spider *s, const FloorMap *f, float dt, Vector3 pos, Vector3 up, Vector3 fwd, float speed);
+
+// The colour of the k-th spider of a floor: the same on every machine.
+Color Spider_TintFor(uint32_t floorSeed, int k);
+
+// ---- One floor's spiders as an object --------------------------------------
+// Single play keeps one (behind the Spiders_ functions below); a session's server keeps its own (net/net_spiders.h). One set of rules.
+#define SPIDER_PREY_MAX 4
+
+// Someone to hunt. present false: not there. downed: picked only when nobody standing is there.
+typedef struct { Vector3 pos; float height, noise; bool present, downed; } SpiderPrey;
+
+// A bite that landed on one prey in a call of SpiderPack_Attack.
+typedef struct { bool landed; float damage; Vector3 from; } SpiderBlow;
+
+typedef struct {
+    Spider  s[MAX_SPIDERS];
+    bool    descend[MAX_SPIDERS];                       // latched: once the prey is close the spider keeps coming down
+    int8_t  after[MAX_SPIDERS];                         // the prey each one hunts, -1 none
+    int8_t  biting[MAX_SPIDERS];                        // the prey its bite is winding up for, -1 none
+    int16_t nav[SPIDER_PREY_MAX][MAP_MAX * MAP_MAX];    // steps over open tiles to each prey, row by row of the floor's width
+    int     navTX[SPIDER_PREY_MAX], navTZ[SPIDER_PREY_MAX];
+    float   navAge[SPIDER_PREY_MAX];
+} SpiderPack;
+
+void SpiderPack_Clear(SpiderPack *p);
+void SpiderPack_Spawn(SpiderPack *p, const FloorMap *f, int tier);
+// One spider in slot k, standing on the floor at anchor, with a floor's health for this tier.
+void SpiderPack_Place(SpiderPack *p, const FloorMap *f, int k, Vector3 anchor, Vector3 normal, Vector3 heading, int tier);
+void SpiderPack_Update(SpiderPack *p, float dt, const FloorMap *f, const SpiderPrey *prey, int n);
+// Advances the bites. A spider bites one prey at a time; turning to another starts its wind-up again. out has SPIDER_PREY_MAX entries.
+void SpiderPack_Attack(SpiderPack *p, float dt, const SpiderPrey *prey, int n, SpiderBlow *out);
+bool SpiderPack_Damage(SpiderPack *p, int k, float damage, float hurtSecs);     // true when this killed it
+int  SpiderPack_MeleeHit(SpiderPack *p, Vector3 eye, float fx, float fz, float reach, float arcDeg, float damage);
+int  SpiderPack_Count(const SpiderPack *p);
+
+// Draws a set of spiders within 40 m of viewer. alpha: 0 the start of the last step, 1 its end.
+void Spiders_DrawSet(const Spider *set, int n, Vector3 viewer, float alpha);
+
+// ---- Enemy system (single play's pack) -------------------------------------
+SpiderPack *Spiders_Pack(void);
 void Spiders_Init(void);
 void Spiders_SpawnForFloor(const FloorMap *f, int tier);
 void Spiders_Update(float dt, Vector3 playerPos, const FloorMap *f);

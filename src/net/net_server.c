@@ -16,6 +16,7 @@
 #include "net_modes.h"
 #include "net_shoot.h"
 #include "net_shot.h"
+#include "net_spiders.h"
 #include "net_swarm.h"
 #include "../weapons/gunfire.h"
 
@@ -54,6 +55,7 @@ void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
 #if TOWER_GVEX
     s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
     s->swarm = NetSwarm_Create(&s->map, floorNumber);                 // and its worm swarm, where single play would put it
+    s->spiders = NetSpiders_Create(&s->map, floorNumber);             // and its Aracnids
 #endif
 }
 
@@ -62,9 +64,11 @@ void NetServer_Free(NetServer *s)
 #if TOWER_GVEX
     GvexWorld_Destroy(s->gvex);
     NetSwarm_Destroy(s->swarm);
+    NetSpiders_Destroy(s->spiders);
 #endif
     s->gvex = NULL;
     s->swarm = NULL;
+    s->spiders = NULL;
 }
 
 bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 *pos, float *yaw)
@@ -103,6 +107,7 @@ bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
         bool any = false;
         for (int i = 0; i < NET_MAX_MONSTERS; ++i) if (GvexWorld_Damage(s->gvex, i, 1000000.0f)) any = true;      // (true: that one died)
         if (s->swarm && NetSwarm_Damage(s->swarm, 1000000.0f)) any = true;                                          // and the swarm, as in single play
+        for (int i = 0; s->spiders && i < MAX_SPIDERS; ++i) if (SpiderPack_Damage(&s->spiders->pack, i, 1000000.0f, 0.0f)) any = true;
         return any;
     }
     case CHEAT_TP_CREATURE: {
@@ -330,6 +335,34 @@ float NetServer_Noise(const NetServerClient *cl)
 }
 
 #if TOWER_GVEX
+// A creature's blow on a player. God mode and a respawn's protection stop it. A player who is up takes it as single play's does (PlayerBlow):
+// nothing during the grace after the last one or during a dive's, and the shove away from the creature. A downed player has no grace: the blow that
+// ends them lands where they lie, with no shove. (Players hitting each other do not use the grace: every shot counts.)
+static void CreatureBlow(NetServerClient *cl, Vector3 from, float damage)
+{
+    if (!cl->used || !cl->welcomed || !cl->started) return;
+    if ((cl->cheat & NET_CHEAT_GOD) || cl->shieldT > 0.0f) return;
+    if (cl->vit.status == NETV_ALIVE && !PlayerBlow(&cl->player, from)) return;
+    NetVitals_Damage(&cl->vit, VitalsConfig_Get(), damage);
+}
+
+// The Aracnids' tick: every player in the game is there to be hunted (the standing before the downed, as the ghouls have it), then the bites.
+static void StepSpiders(NetServer *s)
+{
+    if (!s->spiders) return;
+    SpiderPrey prey[SPIDER_PREY_MAX];
+    memset(prey, 0, sizeof prey);
+    for (int i = 0; i < NET_MAX_PLAYERS && i < SPIDER_PREY_MAX; ++i) {
+        const NetServerClient *cl = &s->c[i];
+        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE) continue;
+        prey[i] = (SpiderPrey){ cl->player.position, cl->player.height, NetServer_Noise(cl), true, cl->vit.status == NETV_DOWNED };
+    }
+    SpiderPack_Update(&s->spiders->pack, NET_TICK_SECS, &s->map, prey, SPIDER_PREY_MAX);
+    SpiderBlow blows[SPIDER_PREY_MAX];
+    SpiderPack_Attack(&s->spiders->pack, NET_TICK_SECS, prey, SPIDER_PREY_MAX, blows);
+    for (int i = 0; i < NET_MAX_PLAYERS && i < SPIDER_PREY_MAX; ++i) if (blows[i].landed) CreatureBlow(&s->c[i], blows[i].from, blows[i].damage);
+}
+
 // The creatures' tick: they sense the players that are in the game (started, with the noise each makes) and move; what they are after it goes to the clients.
 static int StepCreatures(NetServer *s, NetMonster *out)
 {
@@ -348,14 +381,7 @@ static int StepCreatures(NetServer *s, NetMonster *out)
     for (int k = 0; k < nHits; ++k) {
         if (hits[k].target >= NET_MAX_PLAYERS) continue;
         NetServerClient *cl = &s->c[hits[k].target];
-        if (!cl->used || !cl->welcomed || !cl->started) continue;
-        if (cl->cheat & NET_CHEAT_GOD) continue;                                       // god mode: the blow does nothing
-        if (cl->shieldT > 0.0f) continue;                                              // and so does a respawn's protection
-        // A player who is up takes a creature's blow as single play's does (PlayerBlow): nothing during the grace after the last one or during a dive's, and the
-        // shove away from the creature. (A downed player has no grace: the blow that ends them lands where they lie, with no shove. Players hitting each
-        // other do not use the grace: every shot counts.)
-        if (cl->vit.status == NETV_ALIVE && !PlayerBlow(&cl->player, (Vector3){ hits[k].fromX, cl->player.position.y, hits[k].fromZ })) continue;
-        NetVitals_Damage(&cl->vit, VitalsConfig_Get(), hits[k].damage);
+        CreatureBlow(cl, (Vector3){ hits[k].fromX, cl->player.position.y, hits[k].fromZ }, hits[k].damage);
     }
     GvexRecord recs[NET_MAX_MONSTERS];
     const int n = GvexWorld_Records(s->gvex, recs, NET_MAX_MONSTERS);
@@ -464,6 +490,8 @@ int NetServer_ShotTargets(const NetServer *s, uint8_t viewLag, NetShootTarget *o
 // The ids of the other players in a shot's list of bodies (and in what it hit): above any creature's (a creature's id is its spawn index, a few hundred at the most).
 #define NET_PVP_ID_BASE 0xFF00u
 #define NET_SWARM_ID    0xFE00u    // the swarm's box in that list
+#define NET_SPIDER_ID   0xFD00u    // + slot: an Aracnid (three shapes under one id)
+#define NET_SHOT_SHAPES (GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1 + 3 * MAX_SPIDERS)
 
 // What a blow or a shot of player `by` did to player `victim` (who NetServer_CanHurt said it can reach): the extra health takes it first, then the health; a player at 0
 // health is downed, or out at once in a mode with no downed state (net_modes.h); one hit while downed is out. A god-mode victim takes nothing. A victim who was standing is
@@ -541,7 +569,7 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         NetFx_SetOrigin(f, plan.origin.x, plan.origin.y, plan.origin.z);
         for (int i = 0; i < f->n; ++i) { NetFx_SetDir(f, i, plan.dir[i].x, plan.dir[i].y, plan.dir[i].z); f->sp[i] = NetShoot_SpeedByte(pcfg, plan.speed[i]); }
     }
-    NetShootTarget targets[GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1];
+    NetShootTarget targets[NET_SHOT_SHAPES];
     const int n = NetServer_ShotTargets(s, cmd->viewLag, targets, GVEX_MAX_CREATURES);
     int nt = n + NetServer_PlayerTargets(s, cl->id, cmd->viewLag, targets + n);                                         // the creatures and the other players are judged together: the nearest body wins
     if (s->swarm && Swarm_Alive(&s->swarm->s)) {                                                                        // and the swarm's health box, where the shooter saw it
@@ -549,8 +577,9 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         const float half = s->swarm->s.coreHalf;
         targets[nt++] = (NetShootTarget){ NET_SWARM_ID, { core.x, core.y - half, core.z }, half, 2.0f * half };
     }
-    NetShootHit hits[GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1];
-    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, nt, hits, GVEX_MAX_CREATURES + NET_MAX_PLAYERS + 1);
+    if (s->spiders) nt += NetSpiders_ShotTargets(s->spiders, NetHistory_RewindTick(s->tick, cmd->viewLag), NET_SPIDER_ID, targets + nt, NET_SHOT_SHAPES - nt);
+    NetShootHit hits[NET_SHOT_SHAPES];
+    const int nh = NetShoot_Judge(&s->map, &plan, pcfg, def->damage, targets, nt, hits, NET_SHOT_SHAPES);
     int landed = 0;
     for (int i = 0; i < nh; ++i) {
         if (hits[i].id >= NET_PVP_ID_BASE) {
@@ -564,6 +593,11 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         if (hits[i].id == NET_SWARM_ID) {
             ++landed;
             if (NetSwarm_Damage(s->swarm, hits[i].damage)) *killed += 1;
+            continue;
+        }
+        if (hits[i].id >= NET_SPIDER_ID && hits[i].id < NET_SPIDER_ID + MAX_SPIDERS) {
+            ++landed;
+            if (SpiderPack_Damage(&s->spiders->pack, (int)(hits[i].id - NET_SPIDER_ID), hits[i].damage, SPIDER_HURT_SECS)) *killed += 1;
             continue;
         }
         if (!s->gvex) continue;
@@ -620,6 +654,8 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
         if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) { ++killed; continue; }          // killed: gone
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
     }
+    if (s->spiders)   // the Aracnids, where the attacker saw them
+        n += NetSpiders_Melee(s->spiders, NetHistory_RewindTick(s->tick, cmd->viewLag), eye, sinf(cl->player.yaw), cosf(cl->player.yaw), ev.def->reach, ev.def->arcDeg, ev.def->damage, &killed);
     if (s->swarm) {   // the swarm's box, where the attacker saw it
         const Vector3 seen = NetSwarm_CoreAt(s->swarm, NetHistory_RewindTick(s->tick, cmd->viewLag));
         const bool was = Swarm_Alive(&s->swarm->s);
@@ -759,6 +795,8 @@ void NetServer_Tick(NetServer *s, double nowMs)
 #if TOWER_GVEX
     NetMonster mons[NET_MAX_MONSTERS];
     const int nMons = StepCreatures(s, mons);
+    StepSpiders(s);
+    if (s->spiders) NetSpiders_Remember(s->spiders, T);
     StepSwarm(s);
     if (s->swarm) NetSwarm_Remember(s->swarm, T);
 #endif
@@ -825,6 +863,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
         memcpy(m.u.snap.monster, mons, sizeof(NetMonster) * (size_t)nMons);
         m.u.snap.nMonster = (uint8_t)nMons;
         m.u.snap.nSwarm = NetSwarm_Wire(s->swarm, &m.u.snap.swarm) ? 1 : 0;
+        m.u.snap.nSpider = (uint8_t)NetSpiders_Wire(s->spiders, m.u.snap.spider, NET_SPIDERS_SENT);
 #endif
         Send(&cl->tp, &m, false);
         ++s->snapshotsSent;
