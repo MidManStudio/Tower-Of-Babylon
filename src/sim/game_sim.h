@@ -11,6 +11,7 @@
 #include "raylib.h"
 #include "../dungeon/dungeon_types.h"
 #include "../dungeon/floor_window.h"
+#include "../floor/floor_game.h"
 #include "../dungeon/staircase.h"
 #include "../player/player_controller.h"
 #include "../net/net_vitals.h"
@@ -26,8 +27,9 @@
 // GameSim_Step 30 times a second (docs/sim.md). It draws nothing, plays nothing and reads no clock: commands go in (SimCmd, plus
 // where the player is looking, which the host sets on the player before the step), events come out (SimEvent).
 //
-// The monsters, shots, pickups, props and the stair clock still keep their state at file scope in their own modules, so there is
-// ONE simulation per process until those become part of this struct (docs/sim.md, "Not verified" and "For multiplayer").
+// The monsters, shots, pickups and props still keep their state at file scope in their own modules, so there is ONE simulation
+// per process until those become part of this struct (docs/sim.md, "Not verified" and "For multiplayer"). The floors and the
+// stair clock are members (floorGame, window): merge WP1's floor half.
 
 #define SIM_STEP_SECS (1.0f / 30.0f)
 #define SIM_MAX_STEPS_PER_FRAME 5
@@ -48,6 +50,7 @@ typedef enum { SEQ_NONE = 0, SEQ_OPENING, SEQ_FADING } DoorSeq;
 typedef struct GameSim {
     FloorWindow window;              // three floors live here, in this struct
     FloorMap *map;                   // the floor the player is on (one of the three)
+    FloorGame floorGame;             // the stair clock of that floor: console, generator, elevator, portals, collapse
     PlayerController player;
     NetVitals vit;                   // the player's health: the one model, the same a session has (docs/vitals.md); the mode is the SOLO row of modes.mdix
     Inventory inv;

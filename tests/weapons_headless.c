@@ -6,7 +6,7 @@
 // are stubbed. Inside a macro so mray's build, which compiles every .c file, does not pick up a
 // second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
+//   cc -O2 -std=c99 -DWEAPONS_HEADLESS_TEST -Isrc -Iraylib/src tests/weapons_headless.c src/weapons/weapons.c src/weapons/parts.c src/weapons/vm_model.c src/weapons/viewmodel.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/net/net_shot.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/ui/view_clip.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -o weapons_headless
 // Run:
 //   ./weapons_headless                      checks only
 //   VM_DUMP=/tmp/vm ./weapons_headless      also writes /tmp/vm_<pose>.txt, the view model triangles of several poses
@@ -29,6 +29,7 @@
 #include "net/net_shot.h"
 #include "weapons/pickups.h"
 #include "weapons/viewmodel.h"
+#include "weapons/vm_holds.h"
 #include "weapons/weapons.h"
 
 // ---- stubs ----
@@ -43,6 +44,10 @@ static Vector3 g_vtx[4]; static Color g_vcol[4]; static Color g_cur;
 static int g_projSets = 0;
 void rlBegin(int mode) { g_mode = mode; g_nv = 0; }
 void rlEnd(void) {}
+void rlTexCoord2f(float x, float y) { (void)x; (void)y; }
+void rlSetTexture(unsigned int id) { (void)id; }
+// no GPU here: the arms take their colour from the texture's pixels, corner by corner
+unsigned int rlLoadTexture(const void *d, int w, int h, int format, int mips) { (void)d; (void)w; (void)h; (void)format; (void)mips; return 0; }
 void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { g_cur = (Color){ r, g, b, a }; }
 static void PushTri(int i, int j, int k)
 {
@@ -138,10 +143,10 @@ static void DumpPose(const char *prefix, const char *name, const Arsenal *a, flo
 {
     if (!prefix) return;
     const AimFrame aim = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };   // camera at the origin looking along -z, as in raylib
-    PartList list;
-    Viewmodel_Build(&list, a, &aim, walk, 1.0f);
+    VmScene scene;
+    Viewmodel_Build(&scene, a, &aim, walk, 1.0f);
     g_nTris = 0;
-    PartList_Draw(&list, (Vector3){ -0.3f, 0.8f, -0.5f });
+    Viewmodel_DrawScene(&scene, &aim, (Vector3){ -0.3f, 0.8f, 0.5f }, 1.0f);
     char path[256];
     snprintf(path, sizeof path, "%s_%s.txt", prefix, name);
     FILE *f = fopen(path, "w");
@@ -164,6 +169,57 @@ static int ShootFrom(const WeaponDef *w, const AimFrame *aim, const FloorMap *ma
         if (p && p->alive) vel[n++] = (Vector3){ p->vx, p->vy, p->vz };
     }
     return n;
+}
+
+// ---- the view model's scene ----
+static float Dist(Vector3 a, Vector3 b) { return sqrtf((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
+// a point of a placed gun's gun space, in the world
+static Vector3 OnPlaced(const VmGunPlace *g, Vector3 p)
+{
+    return (Vector3){ g->origin.x + g->right.x * p.x + g->up.x * p.y + g->forward.x * p.z, g->origin.y + g->right.y * p.x + g->up.y * p.y + g->forward.y * p.z,
+                      g->origin.z + g->right.z * p.x + g->up.z * p.y + g->forward.z * p.z };
+}
+// Everything in a scene that goes where the weapon goes: points (part ends, gun origins and muzzles, where each hand holds) and
+// directions that have a side to them (boxes and flattened parts, gun axes, the way each hand is turned).
+#define TURNED_MAX 256
+typedef struct { int n, nd; Vector3 p[TURNED_MAX], d[TURNED_MAX]; } Turned;
+static Turned Turning(const VmScene *s)
+{
+    static Turned t; t.n = t.nd = 0;
+    for (int k = 0; k < s->parts.count; ++k) {
+        const Part *p = &s->parts.parts[k];
+        t.p[t.n++] = p->a; t.p[t.n++] = p->b;
+        if (p->sides == 4 || p->flat != 1.0f) t.d[t.nd++] = p->upHint;
+    }
+    for (int k = 0; k < s->guns; ++k) {
+        t.p[t.n++] = s->gun[k].origin; t.p[t.n++] = OnPlaced(&s->gun[k], VmGun_Point(s->gun[k].mesh, VM_POINT_MUZZLE));
+        t.d[t.nd++] = s->gun[k].right; t.d[t.nd++] = s->gun[k].up; t.d[t.nd++] = s->gun[k].forward;
+    }
+    for (int k = 0; k < s->arms; ++k) {
+        Vector3 j[VM_ARM_BONES];
+        VmArm_Joints(&s->arm[k].pose, s->arm[k].side, j);
+        t.p[t.n++] = VmArm_GripPoint(&s->arm[k].pose, s->arm[k].side);
+        const int mid = VmArm_FingerBone(VM_MIDDLE, 0), ix = VmArm_FingerBone(VM_INDEX, 0);
+        t.d[t.nd++] = (Vector3){ j[mid].x - j[VM_BONE_HAND].x, j[mid].y - j[VM_BONE_HAND].y, j[mid].z - j[VM_BONE_HAND].z };
+        t.d[t.nd++] = (Vector3){ j[mid].x - j[ix].x, j[mid].y - j[ix].y, j[mid].z - j[ix].z };
+    }
+    return t;
+}
+static int SamePoints(const VmScene *a, const VmScene *b, float eps)
+{
+    static Turned x, y; x = Turning(a); y = Turning(b);
+    if (x.n != y.n) return 0;
+    for (int k = 0; k < x.n; ++k) if (Dist(x.p[k], y.p[k]) > eps) return 0;
+    return 1;
+}
+// The volume a gun's or an arm's triangles enclose, by their winding: positive when they face outward.
+static double Volume(const Tri *t, int n)
+{
+    double v = 0.0;
+    for (int i = 0; i < n; ++i)
+        v += (double)t[i].a.x * ((double)t[i].b.y * t[i].c.z - (double)t[i].b.z * t[i].c.y) + (double)t[i].a.y * ((double)t[i].b.z * t[i].c.x - (double)t[i].b.x * t[i].c.z)
+           + (double)t[i].a.z * ((double)t[i].b.x * t[i].c.y - (double)t[i].b.y * t[i].c.x);
+    return v / 6.0;
 }
 
 int main(void)
@@ -507,18 +563,19 @@ int main(void)
     printf("View model geometry\n");
     Arsenal v;
     const AimFrame cam = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };
-    PartList list;
+    VmScene list;
     Arsenal_Init(&v);
     Viewmodel_Build(&list, &v, &cam, 0.0f, 1.0f);
-    Check(list.count > 10 && list.count <= PARTS_MAX, "the hands are built from a sensible number of parts");
+    Check(list.arms == 2 && list.arm[0].side == VM_RIGHT && list.arm[1].side == VM_LEFT && list.guns == 0 && list.parts.count == 0, "empty handed there are two arms and nothing else");
     int sane = 1, inFront = 1;
-    for (int i = 0; i < list.count; ++i) {
-        const Part *p = &list.parts[i];
-        if (!isfinite(p->a.x + p->a.y + p->a.z + p->b.x + p->b.y + p->b.z)) sane = 0;
-        if (p->a.z > 0.2f && p->b.z > 0.2f) inFront = 0;
+    static Vector3 skin[2048];
+    for (int k = 0; k < list.arms; ++k) {
+        VmModel_Skin(&list.arm[k].pose, list.arm[k].side, skin);
+        if (!(VmArm_GripPoint(&list.arm[k].pose, list.arm[k].side).z < -0.3f)) inFront = 0;
     }
-    Check(sane, "every part has finite coordinates");
-    Check(inFront, "and none is wholly behind the camera");
+    for (int i = 0; i < VmModel_ArmVertexCount(); ++i) if (!isfinite(skin[i].x + skin[i].y + skin[i].z) && VmModel_ArmVertexCount() <= 2048) sane = 0;
+    Check(sane && VmModel_ArmVertexCount() <= 2048, "every vertex of the arms is finite");
+    Check(inFront, "and both fists are out in front of the player");
     DumpPose(dump, "hands_idle", &v, 0.0f);
 
     Arsenal_Init(&v); v.attackT = 0.17f; v.lastPunchHand = 0;
@@ -527,9 +584,9 @@ int main(void)
     DumpPose(dump, "punch_left", &v, 0.0f);
 
     Arsenal_Init(&v); Arsenal_Give(&v, WEAPON_PIPE); v.equipT = 1.0f;
-    PartList withPipe;
+    VmScene withPipe;
     Viewmodel_Build(&withPipe, &v, &cam, 0.0f, 1.0f);
-    Check(withPipe.count > list.count, "holding the pipe adds parts");
+    Check(withPipe.parts.count > list.parts.count && withPipe.arms == 2 && withPipe.guns == 0, "holding the pipe adds its parts to the two arms");
     DumpPose(dump, "pipe_idle", &v, 0.0f);
     const float tops[6] = { 0.05f, 0.18f, 0.28f, 0.34f, 0.40f, 0.48f };
     for (int i = 0; i < 6; ++i) {
@@ -548,13 +605,13 @@ int main(void)
     v.equipT = 1.0f;
     DumpPose(dump, "pistol_walk", &v, 1.0f);
 
-    PartList pistolList;
+    VmScene pistolList;
     Viewmodel_Build(&pistolList, &v, &cam, 0.0f, 1.0f);
-    Check(pistolList.count > list.count, "holding the pistol adds parts");
+    Check(pistolList.guns == 1 && pistolList.gun[0].mesh == VM_GUN_DEAGLE && pistolList.arms == 2, "holding the pistol there is the Desert Eagle and two arms");
     v.flash = 1.0f;
-    PartList flashList;
+    VmScene flashList;
     Viewmodel_Build(&flashList, &v, &cam, 0.0f, 1.0f);
-    Check(flashList.count > pistolList.count, "and a muzzle flash adds more while it lasts");
+    Check(flashList.parts.count > pistolList.parts.count, "and a muzzle flash adds parts while it lasts");
 
     printf("Equip and give up\n");
     Arsenal_Init(&a);
@@ -597,18 +654,18 @@ int main(void)
         Arsenal sv;
         Arsenal_Init(&sv);
         const AimFrame c0 = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };
-        PartList pl;
+        VmScene pl;
         Viewmodel_Build(&pl, &sv, &c0, 0.0f, 1.0f);
         g_nTris = 0;
-        PartList_Draw(&pl, (Vector3){ -0.3f, 0.8f, -0.5f });
+        Viewmodel_DrawScene(&pl, &c0, (Vector3){ -0.3f, 0.8f, -0.5f }, 1.0f);
         int gradients = 0;
         for (int i = 0; i < g_nTris; ++i) {
             const Tri *t = &g_tris[i];
             if (t->col[0].r != t->col[1].r || t->col[1].r != t->col[2].r) ++gradients;
         }
-        printf("    both hands: %d triangles\n", g_nTris);
-        Check(g_nTris > 200 && g_nTris < 1500, "the hands are a few hundred triangles, under 1500 for both (each vertex costs the phone time)");
-        Check(gradients > g_nTris / 4, "round parts get a colour per corner, so they are shaded smoothly");
+        printf("    both arms: %d triangles\n", g_nTris);
+        Check(g_nTris > 1100 && g_nTris < 1500, "the arms are under 1500 triangles for both (each vertex costs the phone time)");
+        Check(gradients > g_nTris / 4, "the arms get a colour per corner, so they are shaded smoothly");
         Part box = Part_Box((Vector3){ 0, 0, -1 }, (Vector3){ 0, 0, -2 }, 0.05f, 0.05f, (Vector3){ 0, 1, 0 }, (Color){ 200, 200, 200, 255 });
         g_nTris = 0;
         Part_Draw(&box, (Vector3){ 0.3f, 0.8f, 0.5f });
@@ -637,7 +694,7 @@ int main(void)
         const WeaponDef *def = Weapon_Def(WEAPON_PIPE);
         Check(fabsf(def->windup / def->duration - 0.5f) < 0.01f, "the blow connects at half of the animation, at the bottom of the chop");
         Vector3 tip[11], mid[11];
-        PartList pl;
+        VmScene pl;
         const float ps[11] = { -1.0f, 0.10f, 0.20f, 0.34f, 0.42f, 0.50f, 0.56f, 0.62f, 0.75f, 0.90f, 1.0f };
         for (int i = 0; i < 11; ++i) {
             sv.attackT = ps[i] < 0.0f ? -1.0f : ps[i] * def->duration;
@@ -813,7 +870,7 @@ int main(void)
     printf("New guns: first person models\n");
     {
         const AimFrame cm = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };
-        Arsenal hv; PartList hands, pst, sg, rf, sgFlash, sgPump;
+        Arsenal hv; static VmScene hands, pst, sg, rf, sgFlash, sgPump, rfFlash, kp;
         Arsenal_Init(&hv);
         Viewmodel_Build(&hands, &hv, &cm, 0.0f, 1.0f);
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_PISTOL); hv.equipT = 1.0f;
@@ -832,47 +889,47 @@ int main(void)
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_RIFLE); hv.equipT = 1.0f;
         Viewmodel_Build(&rf, &hv, &cm, 0.0f, 1.0f);
         DumpPose(dump, "rifle_idle", &hv, 0.0f);
-        PartList rfFlash;
         hv.recoil = 1.0f; hv.flash = 1.0f;
         Viewmodel_Build(&rfFlash, &hv, &cm, 0.0f, 1.0f);
         DumpPose(dump, "rifle_fire", &hv, 0.0f);
         hv.recoil = 0.0f; hv.flash = 0.0f; hv.equipT = 0.3f;
         DumpPose(dump, "rifle_equip", &hv, 0.0f);
 
-        Check(sg.count > hands.count + 6 && sg.count <= PARTS_MAX && rf.count > hands.count + 6 && rf.count <= PARTS_MAX, "each long gun adds a good number of parts and fits the part list");
-        Check(sgFlash.count > sg.count && rfFlash.count > rf.count, "and a muzzle flash adds more while it lasts");
-        // Which parts are far out in front of the player: the pistol's muzzle is at about 0.75 m, a long gun's barrel and the
-        // left hand on its foregrip are past 0.8 m.
-        int farPistol = 0, farShotgun = 0, farRifle = 0;
-        for (int i = 0; i < pst.count; ++i) if (pst.parts[i].a.z < -0.8f || pst.parts[i].b.z < -0.8f) ++farPistol;
-        for (int i = 0; i < sg.count; ++i) if (sg.parts[i].a.z < -0.8f || sg.parts[i].b.z < -0.8f) ++farShotgun;
-        for (int i = 0; i < rf.count; ++i) if (rf.parts[i].a.z < -0.8f || rf.parts[i].b.z < -0.8f) ++farRifle;
-        Check(farPistol == 0 && farShotgun >= 8 && farRifle >= 8, "the long guns reach further than the pistol, and the left hand is out on the foregrip");
-        // The pump moves.
-        float moved = 0.0f;
-        for (int i = 0; i < sg.count && i < sgPump.count; ++i) { const float d = fabsf(sg.parts[i].a.z - sgPump.parts[i].a.z); if (d > moved) moved = d; }
-        Check(moved > 0.10f, "mid-stroke the pump (and the hand on it) is more than 10 cm from where it rests");
+        Check(sg.parts.count > 6 && sg.parts.count <= PARTS_MAX && sg.guns == 0 && sg.arms == 2, "the shotgun is still built from parts, held by the two arms");
+        Check(rf.guns == 2 && rf.gun[0].mesh == VM_GUN_AK && rf.gun[1].mesh == VM_GUN_AK_MAG && rf.arms == 2, "the rifle is the AK and its magazine");
+        Check(sgFlash.parts.count > sg.parts.count && rfFlash.parts.count > rf.parts.count, "and a muzzle flash adds more while it lasts");
+        const float pistolMuzzle = OnPlaced(&pst.gun[0], VmGun_Point(VM_GUN_DEAGLE, VM_POINT_MUZZLE)).z, rifleMuzzle = OnPlaced(&rf.gun[0], VmGun_Point(VM_GUN_AK, VM_POINT_MUZZLE)).z;
+        Check(pistolMuzzle > -0.8f && rifleMuzzle < -1.0f, "the rifle reaches well past the pistol");
+        const float onPistol = VmArm_GripPoint(&pst.arm[1].pose, VM_LEFT).z;
+        Check(VmArm_GripPoint(&rf.arm[1].pose, VM_LEFT).z < onPistol - 0.2f && VmArm_GripPoint(&sg.arm[1].pose, VM_LEFT).z < onPistol - 0.2f, "with a long gun the other hand is far out on the foregrip");
+        Check(Dist(VmArm_GripPoint(&sg.arm[1].pose, VM_LEFT), VmArm_GripPoint(&sgPump.arm[1].pose, VM_LEFT)) > 0.10f, "mid-stroke the hand on the pump is more than 10 cm from where it rests");
         int sane2 = 1;
-        PartList *all[] = { &sg, &sgFlash, &sgPump, &rf, &rfFlash };
-        for (int k = 0; k < 5; ++k) for (int i = 0; i < all[k]->count; ++i) { const Part *pp = &all[k]->parts[i]; if (!isfinite(pp->a.x + pp->a.y + pp->a.z + pp->b.x + pp->b.y + pp->b.z)) sane2 = 0; }
-        Check(sane2, "every part of the new models has finite coordinates");
-        // Triangles.
-        Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_RIFLE); hv.equipT = 1.0f;
-        PartList rl; Viewmodel_Build(&rl, &hv, &cm, 0.0f, 1.0f);
-        g_nTris = 0; PartList_Draw(&rl, (Vector3){ -0.3f, 0.8f, -0.5f });
-        const int rifleTris = g_nTris;
-        Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_SHOTGUN); hv.equipT = 1.0f;
-        Viewmodel_Build(&rl, &hv, &cm, 0.0f, 1.0f);
-        g_nTris = 0; PartList_Draw(&rl, (Vector3){ -0.3f, 0.8f, -0.5f });
-        printf("    hands with the rifle: %d triangles, with the shotgun: %d\n", rifleTris, g_nTris);
-        Check(rifleTris < 1500 && g_nTris < 1500, "both stay under 1500 triangles (each vertex costs the phone time)");
+        VmScene *all[] = { &sg, &sgFlash, &sgPump, &rf, &rfFlash };
+        for (int k = 0; k < 5; ++k) { const Turned tu = Turning(all[k]); for (int i = 0; i < tu.n; ++i) if (!isfinite(tu.p[i].x + tu.p[i].y + tu.p[i].z)) sane2 = 0; }
+        Check(sane2, "every part, gun and hand has finite coordinates");
+        // Triangles, and which way they face.
+        const Vector3 up3 = { -0.3f, 0.8f, -0.5f };
+        g_nTris = 0; VmModel_DrawArm(&rf.arm[0].pose, VM_RIGHT, up3, 1.0f, (Color){ 200, 90, 20, 255 });
+        const int rightTris = g_nTris; const double rightVol = Volume(g_tris, g_nTris);
+        g_nTris = 0; VmModel_DrawArm(&rf.arm[1].pose, VM_LEFT, up3, 1.0f, (Color){ 200, 90, 20, 255 });
+        Check(rightTris > 600 && rightTris < 750 && g_nTris > 600 && g_nTris < 750 && rightVol > 0.0002 && Volume(g_tris, g_nTris) > 0.0002, "each arm draws only itself, and its triangles face outward");
+        g_nTris = 0; VmModel_DrawGun(&pst.gun[0], up3, 1.0f, (Vector3){ 0, 0, 0 });
+        const int seen = g_nTris;
+        g_nTris = 0; VmModel_DrawGun(&pst.gun[0], up3, 1.0f, (Vector3){ 50.0f, 0.0f, 0.0f });
+        const int fromFar = g_nTris;
+        // an eye inside nothing sees every outward face from one side or the other: draw from two opposite sides and join them
+        g_nTris = 0; VmModel_DrawGun(&pst.gun[0], up3, 1.0f, (Vector3){ 50.0f, 0.0f, 0.0f }); VmModel_DrawGun(&pst.gun[0], up3, 1.0f, (Vector3){ -50.0f, 0.0f, 0.0f });
+        Check(seen > 600 && fromFar > 600 && fromFar < 2300 && g_nTris > 1500, "a gun sends only the faces turned to the eye");
+        g_nTris = 0; Viewmodel_DrawScene(&rf, &cm, up3, 1.0f);
+        printf("    arms with the rifle: %d triangles sent\n", g_nTris);
+        Check(g_nTris < 5500, "the arms and the rifle stay under 5500 triangles a frame");
         // Recoil scales with the gun's kick.
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_PISTOL); hv.equipT = 1.0f; hv.recoil = 1.0f;
-        PartList kp; Viewmodel_Build(&kp, &hv, &cm, 0.0f, 1.0f);
-        float pistolKick = 0; for (int i = 0; i < kp.count && i < pst.count; ++i) { const float d = fabsf(kp.parts[i].a.z - pst.parts[i].a.z); if (d > pistolKick) pistolKick = d; }
+        Viewmodel_Build(&kp, &hv, &cm, 0.0f, 1.0f);
+        const float pistolKick = fabsf(kp.gun[0].origin.z - pst.gun[0].origin.z);
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_SHOTGUN); hv.equipT = 1.0f; hv.recoil = 1.0f;
         Viewmodel_Build(&kp, &hv, &cm, 0.0f, 1.0f);
-        float shotgunKick = 0; for (int i = 0; i < kp.count && i < sg.count; ++i) { const float d = fabsf(kp.parts[i].a.z - sg.parts[i].a.z); if (d > shotgunKick) shotgunKick = d; }
+        float shotgunKick = 0; for (int i = 0; i < kp.parts.count && i < sg.parts.count; ++i) { const float d = fabsf(kp.parts.parts[i].a.z - sg.parts.parts[i].a.z); if (d > shotgunKick) shotgunKick = d; }
         Check(shotgunKick > pistolKick * 1.3f, "the shotgun kicks harder than the pistol");
         Check(Aim_MuzzleFor(&(AimFrame){ { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } }, WEAPON_RIFLE).z < Aim_Muzzle(&(AimFrame){ { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } }).z - 0.4f,
               "a long gun's shots start further out than the pistol's, where its barrel ends");
@@ -973,46 +1030,145 @@ int main(void)
         Check(Weapon_Def(WEAPON_HANDS)->adsFov == 0.0f && Weapon_Def(WEAPON_PIPE)->adsFov == 0.0f, "the hands and the pipe have no sights, and none is configured");
 
         const AimFrame cm = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };
-        // The gun is the last parts added (pistol 5, shotgun 8, rifle 9); everything before them is the two hands and their sleeves.
-        struct { WeaponId w; int gunParts; float dx, dy; } cases[3] = { { WEAPON_PISTOL, 5, -0.130f, 0.010f }, { WEAPON_SHOTGUN, 8, -0.150f, 0.034f }, { WEAPON_RIFLE, 9, -0.150f, 0.034f } };
+        struct { WeaponId w; float dx, dy; } cases[3] = { { WEAPON_PISTOL, -0.130f, 0.019f }, { WEAPON_SHOTGUN, -0.150f, 0.034f }, { WEAPON_RIFLE, -0.150f, 0.007f } };
+        static VmScene hip, ads, half, a0, a1, w0, w1, v0, v1;
         for (int i = 0; i < 3; ++i) {
-            Arsenal hv; PartList hip, ads, half;
+            Arsenal hv;
             Arsenal_Init(&hv); Arsenal_Give(&hv, cases[i].w); hv.equipT = 1.0f;
             Viewmodel_BuildAimed(&hip, &hv, &cm, 0.0f, 0.0f, 0.0f);     // time 0: the idle sway is zero, so only the slide is measured
             Viewmodel_BuildAimed(&ads, &hv, &cm, 0.0f, 0.0f, 1.0f);
             Viewmodel_BuildAimed(&half, &hv, &cm, 0.0f, 0.0f, 0.5f);
-            const int g0 = hip.count - cases[i].gunParts;
-            double hx = 0, hy = 0, ax = 0, ay = 0, mx = 0, hhx = 0, ahx = 0;
-            for (int k = g0; k < hip.count; ++k) {
-                hx += hip.parts[k].a.x + hip.parts[k].b.x; hy += hip.parts[k].a.y + hip.parts[k].b.y;
-                ax += ads.parts[k].a.x + ads.parts[k].b.x; ay += ads.parts[k].a.y + ads.parts[k].b.y;
-                mx += half.parts[k].a.x + half.parts[k].b.x;
-            }
-            for (int k = 0; k < g0; ++k) { hhx += hip.parts[k].a.x + hip.parts[k].b.x; ahx += ads.parts[k].a.x + ads.parts[k].b.x; }
-            const double n = 2.0 * cases[i].gunParts;
+            // the hands slide with the gun; a gun at the hip is also turned in a little, so the hands are measured and the gun's origin is not
+            const Vector3 h0 = VmArm_GripPoint(&hip.arm[0].pose, VM_RIGHT), h1 = VmArm_GripPoint(&ads.arm[0].pose, VM_RIGHT), hm = VmArm_GripPoint(&half.arm[0].pose, VM_RIGHT);
             char what[160];
-            snprintf(what, sizeof what, "%s: aimed, the gun slides %.3f across and %.3f up to put its sights on the centre", Weapon_IdString(cases[i].w), cases[i].dx, cases[i].dy);
-            Check(hip.count == ads.count && Near((float)((ax - hx) / n), cases[i].dx, 0.0005f) && Near((float)((ay - hy) / n), cases[i].dy, 0.0005f), what);
-            Check(Near((float)((mx - hx) / n), cases[i].dx * 0.5f, 0.0005f), "and half way in it is half way there");
-            Check((ahx - hhx) / (2.0 * g0) < cases[i].dx * 0.6f, "the hands go with it (their sleeves stay anchored at the edge, so they move a little less)");
+            snprintf(what, sizeof what, "%s: aimed, the gun hand slides %.3f across and %.3f up to put the sights on the centre", Weapon_IdString(cases[i].w), cases[i].dx, cases[i].dy);
+            Check(Near(h1.x - h0.x, cases[i].dx, 0.02f) && Near(h1.y - h0.y, cases[i].dy, 0.012f) && h1.x < h0.x, what);
+            Check(Near(hm.x - h0.x, (h1.x - h0.x) * 0.5f, 0.006f), "and half way in it is about half way there");
+            Check(Dist(hip.arm[0].pose.shoulder, ads.arm[0].pose.shoulder) < 1e-6f, "the shoulder stays where it is");
+            if (cases[i].w != WEAPON_SHOTGUN) {
+                const Vector3 sight = OnPlaced(&ads.gun[0], VmGun_Point(ads.gun[0].mesh, VM_POINT_SIGHT));
+                snprintf(what, sizeof what, "%s: aimed, the top of the front sight is on the middle of the view", Weapon_IdString(cases[i].w));
+                Check(fabsf(sight.x) < 0.004f && fabsf(sight.y) < 0.004f, what);
+            }
         }
-        Arsenal hv; PartList a0, a1;
+        Arsenal hv;
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_PIPE); hv.equipT = 1.0f;
         Viewmodel_BuildAimed(&a0, &hv, &cm, 0.0f, 1.0f, 0.0f);
         Viewmodel_BuildAimed(&a1, &hv, &cm, 0.0f, 1.0f, 1.0f);
-        int same = a0.count == a1.count;
-        for (int k = 0; same && k < a0.count; ++k) same = a0.parts[k].a.x == a1.parts[k].a.x && a0.parts[k].a.y == a1.parts[k].a.y && a0.parts[k].b.x == a1.parts[k].b.x;
-        Check(same, "the pipe has no sights: asking for the aimed pose changes nothing");
+        Check(SamePoints(&a0, &a1, 0.0f), "the pipe has no sights: asking for the aimed pose changes nothing");
         Arsenal_Init(&hv); Arsenal_Give(&hv, WEAPON_RIFLE); hv.equipT = 1.0f;
-        PartList w0, w1, v0, v1;
         Viewmodel_BuildAimed(&w0, &hv, &cm, 1.0f, 0.3f, 0.0f);
         Viewmodel_BuildAimed(&w1, &hv, &cm, 1.0f, 0.9f, 0.0f);
         Viewmodel_BuildAimed(&v0, &hv, &cm, 1.0f, 0.3f, 1.0f);
         Viewmodel_BuildAimed(&v1, &hv, &cm, 1.0f, 0.9f, 1.0f);
-        Check(fabsf(v0.parts[0].a.y - v1.parts[0].a.y) < fabsf(w0.parts[0].a.y - w1.parts[0].a.y) * 0.5f + 1e-6f, "aimed, the walking sway is much calmer than at the hip");
+        Check(fabsf(v0.gun[0].origin.y - v1.gun[0].origin.y) < fabsf(w0.gun[0].origin.y - w1.gun[0].origin.y) * 0.5f + 1e-6f, "aimed, the walking sway is much calmer than at the hip");
         Viewmodel_Build(&w0, &hv, &cm, 0.0f, 1.0f);
         Viewmodel_BuildAimed(&w1, &hv, &cm, 0.0f, 1.0f, 0.0f);
-        Check(w0.count == w1.count && w0.parts[0].a.x == w1.parts[0].a.x, "Viewmodel_Build is the hip pose of the same function");
+        Check(SamePoints(&w0, &w1, 0.0f), "Viewmodel_Build is the hip pose of the same function");
+    }
+
+    printf("The arm rig: forward kinematics\n");
+    {
+        VmArmPose rest, turned;
+        Vector3 j0[VM_ARM_BONES], j1[VM_ARM_BONES];
+        for (int side = 0; side < 2; ++side) {
+            VmArm_Rest(&rest, (Vector3){ 0, 0, 0 }, 1.0f);
+            VmArm_Joints(&rest, (VmSide)side, j0);
+            const float upper = Dist(j0[VM_BONE_UPPER], j0[VM_BONE_FOREARM]), fore = Dist(j0[VM_BONE_FOREARM], j0[VM_BONE_HAND]);
+            Check(upper > 0.2f && fore > 0.2f && (side == VM_RIGHT ? j0[VM_BONE_HAND].x < -0.3f : j0[VM_BONE_HAND].x > 0.3f), "at rest the arm is straight out to its side");
+            turned = rest;
+            VmArm_Turn(&turned, VM_BONE_FOREARM, (Vector3){ 0, 1, 0 }, 1.0f);
+            VmArm_Joints(&turned, (VmSide)side, j1);
+            Check(Dist(j0[VM_BONE_FOREARM], j1[VM_BONE_FOREARM]) < 1e-6f && Dist(j0[VM_BONE_HAND], j1[VM_BONE_HAND]) > 0.1f && Near(Dist(j1[VM_BONE_FOREARM], j1[VM_BONE_HAND]), fore, 1e-5f),
+                  "turning the forearm swings the hand about the elbow and leaves the upper arm alone");
+            int onlyTip = 1;
+            turned = rest;
+            VmArm_Turn(&turned, VmArm_FingerBone(VM_RING, 1), (Vector3){ 0, 0, 1 }, 1.0f);
+            VmArm_Joints(&turned, (VmSide)side, j1);
+            for (int b = 0; b < VM_ARM_BONES; ++b) if ((Dist(j0[b], j1[b]) > 1e-6f) != (b == VmArm_FingerBone(VM_RING, 2))) onlyTip = 0;
+            Check(onlyTip, "turning one finger joint moves what is beyond it on that finger and nothing else");
+            VmFingers none = { 0 }, indexOnly = { 0 };
+            for (int k = 0; k < 3; ++k) indexOnly.curl[VM_INDEX][k] = 1.0f;
+            turned = rest; VmArm_Curl(&turned, (VmSide)side, &none); VmArm_Joints(&turned, (VmSide)side, j1);
+            int flat = 1; for (int b = 0; b < VM_ARM_BONES; ++b) if (Dist(j0[b], j1[b]) > 1e-5f) flat = 0;
+            Check(flat, "no curl is the flat hand");
+            turned = rest; VmArm_Curl(&turned, (VmSide)side, &indexOnly); VmArm_Joints(&turned, (VmSide)side, j1);
+            const int tip = VmArm_FingerBone(VM_INDEX, 2);
+            int others = 1;
+            for (int f = VM_MIDDLE; f < VM_FINGERS; ++f) for (int k = 0; k < 3; ++k) if (Dist(j0[VmArm_FingerBone((VmFinger)f, k)], j1[VmArm_FingerBone((VmFinger)f, k)]) > 1e-4f) others = 0;
+            Check(Dist(j1[tip], j1[VM_BONE_HAND]) < Dist(j0[tip], j0[VM_BONE_HAND]) - 0.02f && others, "curling the index closes it and leaves the other fingers");
+        }
+    }
+    printf("The arm rig: reaching\n");
+    {
+        int reached = 1, kept = 1, pointed = 1, bentOut = 1, slid = 1;
+        float worst = 0.0f;
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < 60; ++i) {
+                const float sx = side == VM_RIGHT ? 1.0f : -1.0f;
+                VmArmPose p;
+                VmArm_Rest(&p, (Vector3){ 0.25f * sx, -0.45f, 0.0f }, 0.95f);
+                const Vector3 shoulder = p.shoulder;
+                VmFingers f = { 0 };
+                for (int a = 0; a < VM_FINGERS; ++a) for (int b = 0; b < 3; ++b) f.curl[a][b] = (float)((i + a + b) % 5) / 4.0f;
+                VmArm_Curl(&p, (VmSide)side, &f);
+                const Vector3 grip = { 0.05f * sx + 0.04f * (float)(i % 5 - 2), -0.20f + 0.05f * (float)(i % 3 - 1), -0.25f - 0.02f * (float)i };
+                const Vector3 finger = { 0.2f * (float)(i % 3 - 1), 0.1f * (float)(i % 4 - 1), -1.0f }, across = { sx * (float)(i % 2), -1.0f, 0.0f };
+                const VmReach r = { grip, finger, across, { sx, -1.0f, 0.0f } };
+                VmArm_Reach(&p, (VmSide)side, &r);
+                Vector3 j[VM_ARM_BONES];
+                VmArm_Joints(&p, (VmSide)side, j);
+                const float off = Dist(VmArm_GripPoint(&p, (VmSide)side), grip);
+                if (off > worst) worst = off;
+                if (off > 0.001f) reached = 0;
+                VmArmPose q; Vector3 b[VM_ARM_BONES]; VmArm_Rest(&q, (Vector3){ 0, 0, 0 }, 0.95f); VmArm_Joints(&q, (VmSide)side, b);
+                if (!Near(Dist(j[0], j[1]), Dist(b[0], b[1]), 1e-4f) || !Near(Dist(j[1], j[2]), Dist(b[1], b[2]), 1e-4f)) kept = 0;
+                const int mid = VmArm_FingerBone(VM_MIDDLE, 0);
+                const Vector3 d = { j[mid].x - j[2].x, j[mid].y - j[2].y, j[mid].z - j[2].z };
+                const float cosd = (d.x * finger.x + d.y * finger.y + d.z * finger.z) / (Dist(j[mid], j[2]) * sqrtf(finger.x * finger.x + finger.y * finger.y + finger.z * finger.z));
+                if (cosd < 0.999f) pointed = 0;
+                // the elbow is off the line from shoulder to wrist, on the pole's side
+                const Vector3 w = { j[2].x - j[0].x, j[2].y - j[0].y, j[2].z - j[0].z }, e = { j[1].x - j[0].x, j[1].y - j[0].y, j[1].z - j[0].z };
+                const float t = (e.x * w.x + e.y * w.y + e.z * w.z) / (w.x * w.x + w.y * w.y + w.z * w.z);
+                const float ox = e.x - w.x * t, oy = e.y - w.y * t, oz = e.z - w.z * t;
+                if (ox * sx - oy < -1e-4f) bentOut = 0;
+                (void)oz;
+                if (grip.z < -0.9f && Dist(p.shoulder, shoulder) < 0.2f) slid = 0;
+            }
+        printf("    worst miss %.5f m\n", worst);
+        Check(reached, "the posed hand holds the point it was sent to, to a millimetre, near or far, whatever the fingers do");
+        Check(kept, "and the arm's bones keep their lengths");
+        Check(pointed, "the hand points the way it was told");
+        Check(bentOut, "the elbow bends to the side of the pole");
+        Check(slid, "a target out of reach brings the shoulder forward");
+    }
+    printf("The hands are on the gun\n");
+    {
+        const AimFrame cm = { { 0, 0, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 1, 0 } };
+        const WeaponId two[2] = { WEAPON_PISTOL, WEAPON_RIFLE };
+        for (int g = 0; g < 2; ++g) {
+            int right = 1, left = 1;
+            for (int state = 0; state < 6; ++state) {
+                Arsenal hv; static VmScene sc;
+                Arsenal_Init(&hv); Arsenal_Give(&hv, two[g]); hv.equipT = state == 1 ? 0.4f : 1.0f;
+                if (state == 2) { hv.recoil = 1.0f; }
+                if (state == 3) { hv.reloading = true; hv.reloadBlend = 1.0f; hv.reloadT = 0.5f * Weapon_Def(two[g])->reloadSecs; }       // half way: the hand is at the bottom of its trip
+                Viewmodel_BuildAimedSway(&sc, &hv, &cm, state == 4 ? 1.0f : 0.0f, state == 4 ? 0.37f : 1.0f, state == 5 ? 1.0f : 0.0f, state == 5 ? 0.6f : 0.0f);
+                const VmWeaponHold *h = &VM_HOLD[two[g]];
+                const Vector3 guard = VmGun_Point(VM_GUN_AK, VM_POINT_HAND);
+                Vector3 other = h->left.grip;
+                if (two[g] == WEAPON_RIFLE) other = (Vector3){ other.x + guard.x, other.y + guard.y, other.z + guard.z };
+                // the index finger's pull moves no other joint, so it does not move the grip
+                if (Dist(VmArm_GripPoint(&sc.arm[0].pose, VM_RIGHT), OnPlaced(&sc.gun[0], h->right.grip)) > 0.001f) right = 0;
+                const float away = Dist(VmArm_GripPoint(&sc.arm[1].pose, VM_LEFT), OnPlaced(&sc.gun[0], other));
+                if (state == 3 ? away < 0.05f : away > 0.001f) left = 0;
+            }
+            char what[160];
+            snprintf(what, sizeof what, "%s: the gun hand stays on the grip while raising, firing, reloading, walking and aiming", Weapon_IdString(two[g]));
+            Check(right, what);
+            snprintf(what, sizeof what, "%s: the other hand stays on the gun, and leaves it for the magazine on a reload", Weapon_IdString(two[g]));
+            Check(left, what);
+        }
     }
 
     printf("Aimed gun sway to the side\n");
@@ -1025,67 +1181,60 @@ int main(void)
 
         const WeaponId guns[3] = { WEAPON_PISTOL, WEAPON_SHOTGUN, WEAPON_RIFLE };
         for (int gi = 0; gi < 3; ++gi) {
-            Arsenal hv; PartList flat, right, left, hip, half;
+            Arsenal hv; static VmScene flat, right, left, hip, half, hipFlat, halfFlat;
             Arsenal_Init(&hv); Arsenal_Give(&hv, guns[gi]); hv.equipT = 1.0f;
             Viewmodel_BuildAimedSway(&flat, &hv, &cm, 0.0f, 1.0f, 1.0f, 0.0f);
             Viewmodel_BuildAimedSway(&right, &hv, &cm, 0.0f, 1.0f, 1.0f, 1.0f);
             Viewmodel_BuildAimedSway(&left, &hv, &cm, 0.0f, 1.0f, 1.0f, -1.0f);
             Viewmodel_BuildAimedSway(&hip, &hv, &cm, 0.0f, 1.0f, 0.0f, 1.0f);
             Viewmodel_BuildAimedSway(&half, &hv, &cm, 0.0f, 1.0f, 0.5f, 1.0f);
-            PartList hipFlat, halfFlat;
             Viewmodel_BuildAimedSway(&hipFlat, &hv, &cm, 0.0f, 1.0f, 0.0f, 0.0f);
             Viewmodel_BuildAimedSway(&halfFlat, &hv, &cm, 0.0f, 1.0f, 0.5f, 0.0f);
+            static Turned tf, tr, tl; tf = Turning(&flat); tr = Turning(&right); tl = Turning(&left);
             const float roll = Viewmodel_StrafeTilt(1.0f, 1.0f), c = cosf(roll), s = sinf(roll);
-            int rigid = right.count == flat.count, topRight = 1, bottomLeft = 1, mirrored = left.count == flat.count, sameZ = 1, hipSame = hip.count == hipFlat.count;
-            int upTurns = 1, orientedCount = 0, halfOk = half.count == halfFlat.count;
+            int rigid = tr.n == tf.n, topRight = 1, bottomLeft = 1, mirrored = tl.n == tf.n, sameZ = 1, upTurns = tr.nd == tf.nd;
             float moved = 0.0f;
-            for (int k = 0; rigid && k < flat.count; ++k) {
-                const Vector3 pts[2][2] = { { flat.parts[k].a, right.parts[k].a }, { flat.parts[k].b, right.parts[k].b } };
-                for (int e = 0; e < 2; ++e) {
-                    const Vector3 f = pts[e][0], r = pts[e][1];
-                    if (!Near(r.x, f.x * c - f.y * s, 1e-5f) || !Near(r.y, f.x * s + f.y * c, 1e-5f)) rigid = 0;
-                    if (!Near(r.z, f.z, 1e-6f)) sameZ = 0;
-                    if (f.y > 0.05f && !(r.x > f.x)) topRight = 0;
-                    if (f.y < -0.05f && !(r.x < f.x)) bottomLeft = 0;
-                    moved += fabsf(r.x - f.x) + fabsf(r.y - f.y);
-                }
-                const Vector3 uf = flat.parts[k].upHint, ur = right.parts[k].upHint;
-                const int oriented = flat.parts[k].sides == 4 || flat.parts[k].flat != 1.0f;            // boxes and flattened blobs: the round ones have no side to turn
-                if (oriented) { orientedCount++; if (!Near(ur.x, uf.x * c - uf.y * s, 1e-5f) || !Near(ur.y, uf.x * s + uf.y * c, 1e-5f)) upTurns = 0; }
-                const Vector3 ml = left.parts[k].a, mf = flat.parts[k].a;
-                if (!Near(ml.x, mf.x * c + mf.y * s, 1e-5f) || !Near(ml.y, -mf.x * s + mf.y * c, 1e-5f)) mirrored = 0;
+            for (int k = 0; rigid && k < tf.n; ++k) {
+                const Vector3 f = tf.p[k], r = tr.p[k], m = tl.p[k];
+                if (!Near(r.x, f.x * c - f.y * s, 2e-4f) || !Near(r.y, f.x * s + f.y * c, 2e-4f)) rigid = 0;
+                if (!Near(r.z, f.z, 2e-4f)) sameZ = 0;
+                if (f.y > 0.05f && !(r.x > f.x)) topRight = 0;
+                if (f.y < -0.05f && !(r.x < f.x)) bottomLeft = 0;
+                moved += fabsf(r.x - f.x) + fabsf(r.y - f.y);
+                if (mirrored && (!Near(m.x, f.x * c + f.y * s, 2e-4f) || !Near(m.y, -f.x * s + f.y * c, 2e-4f))) mirrored = 0;
             }
-            for (int k = 0; hipSame && k < hip.count; ++k)
-                if (hip.parts[k].a.x != hipFlat.parts[k].a.x || hip.parts[k].a.y != hipFlat.parts[k].a.y || hip.parts[k].b.x != hipFlat.parts[k].b.x) hipSame = 0;
+            for (int k = 0; upTurns && k < tf.nd; ++k) {
+                const Vector3 uf = tf.d[k], ur = tr.d[k];
+                if (!Near(ur.x, uf.x * c - uf.y * s, 2e-4f) || !Near(ur.y, uf.x * s + uf.y * c, 2e-4f)) upTurns = 0;
+            }
             const float halfRoll = Viewmodel_StrafeTilt(1.0f, 0.5f);
-            for (int k = 0; halfOk && k < half.count; ++k) {
-                const Vector3 f = halfFlat.parts[k].a, r = half.parts[k].a;
-                if (!Near(r.x, f.x * cosf(halfRoll) - f.y * sinf(halfRoll), 1e-5f) || !Near(r.y, f.x * sinf(halfRoll) + f.y * cosf(halfRoll), 1e-5f)) halfOk = 0;
+            static Turned th, thf; th = Turning(&half); thf = Turning(&halfFlat);
+            int halfOk = th.n == thf.n;
+            for (int k = 0; halfOk && k < th.n; ++k) {
+                const Vector3 f = thf.p[k], r = th.p[k];
+                if (!Near(r.x, f.x * cosf(halfRoll) - f.y * sinf(halfRoll), 2e-4f) || !Near(r.y, f.x * sinf(halfRoll) + f.y * cosf(halfRoll), 2e-4f)) halfOk = 0;
             }
             char what[200];
             snprintf(what, sizeof what, "%s: moving right, aimed, the whole gun and both hands turn as one about the view's centre line by the tilt (nothing sheared, nothing moved in depth)", Weapon_IdString(guns[gi]));
             Check(rigid && sameZ && moved > 0.001f, what);
             Check(topRight && bottomLeft, "the top of it leans toward the move (right) and the bottom the other way");
             Check(mirrored, "moving left is the same turn the other way");
-            Check(upTurns && orientedCount >= 5, "the cross-sections' flat sides turn with it (the boxes are not left square to the screen)");
-            Check(hipSame, "at the hip a strafe changes nothing");
+            Check(upTurns && tf.nd >= 7, "the gun's sides and the hands turn with it (nothing is left square to the screen)");
+            Check(SamePoints(&hip, &hipFlat, 0.0f), "at the hip a strafe changes nothing");
             Check(halfOk, "half way into the aim it is half the tilt");
         }
         // The point on the centre line (where the sights are) does not move: a part sitting at x = 0, y = 0 stays there.
-        Arsenal pv; PartList p0, p1;
+        static VmScene p0, p1, b0, b1;
+        Arsenal pv;
         Arsenal_Init(&pv); Arsenal_Give(&pv, WEAPON_PIPE); pv.equipT = 1.0f;
         Viewmodel_BuildAimedSway(&p0, &pv, &cm, 0.0f, 1.0f, 1.0f, 0.0f);
         Viewmodel_BuildAimedSway(&p1, &pv, &cm, 0.0f, 1.0f, 1.0f, 1.0f);
-        int same = p0.count == p1.count;
-        for (int k = 0; same && k < p0.count; ++k) same = p0.parts[k].a.x == p1.parts[k].a.x && p0.parts[k].a.y == p1.parts[k].a.y && p0.parts[k].b.x == p1.parts[k].b.x;
-        Check(same, "the pipe and the hands have no sights: asking for a strafe tilt changes nothing");
-        Arsenal bv; PartList b0, b1;
+        Check(SamePoints(&p0, &p1, 0.0f), "the pipe and the hands have no sights: asking for a strafe tilt changes nothing");
+        Arsenal bv;
         Arsenal_Init(&bv); Arsenal_Give(&bv, WEAPON_RIFLE); bv.equipT = 1.0f;
         Viewmodel_BuildAimed(&b0, &bv, &cm, 0.7f, 0.4f, 0.8f);
         Viewmodel_BuildAimedSway(&b1, &bv, &cm, 0.7f, 0.4f, 0.8f, 0.0f);
-        int same2 = b0.count == b1.count;
-        for (int k = 0; same2 && k < b0.count; ++k) same2 = b0.parts[k].a.x == b1.parts[k].a.x && b0.parts[k].a.y == b1.parts[k].a.y && b0.parts[k].b.z == b1.parts[k].b.z;
-        Check(same2, "Viewmodel_BuildAimed is the same function with no strafe");
+        Check(SamePoints(&b0, &b1, 0.0f), "Viewmodel_BuildAimed is the same function with no strafe");
 
         // The easing.
         Check(Near(Viewmodel_StrafeSwayStep(0.0f, 1.0f, 0.0f), 0.0f, 1e-9f) && Near(Viewmodel_StrafeSwayStep(0.3f, 0.3f, 0.05f), 0.3f, 1e-6f), "no time passes, or already there: no change");

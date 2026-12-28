@@ -27,7 +27,7 @@ B is less work and less risk: the server already has the multi-player parts, and
 | Shots | `Gunfire_Plan`, `projectiles`, enemy hit tests | `Gunfire_Plan` + `NetShot` seeds + lag compensation | planner shared; target finding and applying a hit are **two** |
 | **Creatures** | `enemy_manager` + `spider` (file-scope state), the `Swarm` | `gvex_world` on Flecs (the ghoul only) | **two** |
 | Pickups | `pickups.c` + `pickups_solo.c` (file scope) | `pickups.c` placed and owned by the server (`PICKUPS_SESSION`) | partly shared |
-| **Floors**: stairs, the stair clock, portals, generator, elevator, doors that change the floor | `FloorGame` (adapter, file scope) around `FloorRun` (pure rules) and `GameSim`'s door sequence | **one floor per server**; no clock, no portals, no generator, no elevator | single play only |
+| **Floors**: stairs, the stair clock, portals, generator, elevator, doors that change the floor | `FloorGame` (adapter, an instance since WP1) around `FloorRun` (pure rules) and `GameSim`'s door sequence | **one floor per server**; no clock, no portals, no generator, no elevator | single play only |
 | Props / obstacles | `obstacles` (file scope) | none | single play only |
 | Cheats | `GameSim_Cheat*` + the solo panel (13 ops) | server cheat operations + the session panel (`NET_CHEAT_*`) | **two** sets |
 | Death and coming back | fade, then the start of the floor after 2.6 s | modes: downed, audience, respawn after `respawn_secs` | **two** |
@@ -57,7 +57,7 @@ Each package ends with the suite green and the game playable, so the work can st
 
 **WP0. A safety net before anything moves** (me, first). (a) The suite is green again: `net_play_headless` (the DIVE check) and 12 checks in the gvex test fail on the current upstream (they passed before your last sync; the ghoul placement, the medkit / flashlight timings and the pellet-through-wall checks look floor related). (b) A **standing differential test**: the same scripted command streams (walk, sprint, shoot, reload, pick up, use items, die) are played through `GameSim` and through a one-player `LocalSession`, and the observables compared (position, health, ammo, bag, events). `sim.md` records the one-off differential test that moved `SimTick` out of `main.c`; this one stays until `GameSim` is deleted, and is the proof that single play did not change. *Done when:* the suite is green, and the differential test runs the scripts through the old path and reports the differences that exist today (so we know the starting gap). **Done: see "WP0: the local session and the differential test" below.**
 
-**WP1. Instances instead of file-scope state** (you for floors / stairs / the clock / doors; me for the rest if you want). `enemy_manager`, `projectiles`, `pickups`, `obstacles`, `FloorGame` become structs that a `GameWorld` owns; the functions take the pointer. *Done when:* a test can create two worlds in one process and run both without either seeing the other.
+**WP1. Instances instead of file-scope state** (you for floors / stairs / the clock / doors; me for the rest if you want). `enemy_manager`, `projectiles`, `pickups`, `obstacles`, `FloorGame` become structs that a `GameWorld` owns; the functions take the pointer. *Done when:* a test can create two worlds in one process and run both without either seeing the other. **Floor half done: see "WP1: the floor side" at the end.**
 
 **WP2. Several players in the rules** (me). The creatures, the swarm and the stair clock take the nearest / every player. `GameWorld_Step` takes `NetCmd[]`. The per-player state (bag, arsenal, torch, vitals) is already per client in `NetServer`: it moves into `GameWorld`.
 
@@ -88,7 +88,7 @@ Each package ends with the suite green and the game playable, so the work can st
 3. **Pause:** the single-play menu pauses by not stepping the local server; hosted sessions never pause. *Confirmed.*
 4. **Cheats:** in a hosted session the host's setting decides (as `cheats.md` says now). The cheat panel of the merged game is the **single-play one** (`hud/solo_cheats.h`), because it has more features: the session panel is retired and its cheats become server operations the single-play panel sends (WP8). *Confirmed.*
 5. **Saves:** the game has none today; nothing in the merge adds or removes one.
-6. **The look is untouched** by the merge (the renderer does not touch the rules, `parity.md`): the new gun and arm models, the atmosphere work and the characters can go on beside it. The models in `models.md` wait for the view-model step after WP8, or can come earlier if you want them sooner: they only change how the hands are drawn.
+6. **The look is untouched** by the merge (the renderer does not touch the rules, `parity.md`): the new gun and arm models, the atmosphere work and the characters can go on beside it. The arm and gun models in `models.md` came earlier, at the owner's word (`weapons.md`, "vm_model.h and vm_model.c"): they only change how the hands are drawn, in single play and in a session.
 
 ## Risks and how each is held
 
@@ -164,9 +164,25 @@ WP4 is done except the deletion of `enemy_manager` and the file-scope enemy stat
 
 | Package | What is left | Size (opinion) | Waits for |
 |---|---|---|---|
-| WP5 floors | the server runs a `FloorRun` (already an instance), the door sequence, the floor change for everyone, the wire and the screen | the largest: 2 to 3 deliveries | your floor work, or your word that it is free to build on |
+| WP5 floors | the server runs a `FloorRun` (already an instance), the door sequence, the floor change for everyone, the wire and the screen | the largest: 2 to 3 deliveries | nothing: the floor side of WP1 is done (below), so it is free to build on |
 | WP6 shots, pickups, props | props in the server's world; one pickup path; travelling bullets (single play) or judged shots (a session): **one of the two has to win** | 1 to 2 | - |
 | WP7 events | sounds, toasts and markers posted by the server instead of guessed by the screen | 1 | - |
 | WP8 the switch | single play runs as a local session; cheats merge; `GameSim`, `FloorGame` and the old enemy code are deleted; their tests move | 2 | all of the above, and your phone check |
 
-Done: WP0, WP3, WP4, and WP2's creatures and swarm for several players. In effort that is about half.
+Done: WP0, WP1's floor side, WP3, WP4, and WP2's creatures and swarm for several players. In effort that is about half.
+
+## WP1: the floor side (done)
+
+The floors were already instances (`FloorWindow`, `FloorMap`). The stair clock was not: `floor_game.c` kept 16 variables at file scope. It is now a `FloorGame` struct that its owner holds (`GameSim.floorGame`), with the console, the generator, the elevator, the portals and the collapse; every `FloorGame_` function takes it, and a zeroed one is a floor with no clock. The clock also stopped reaching into other modules' globals:
+
+| It used to call | Now | What the host does |
+|---|---|---|
+| `Enemies_SpawnAt` | `FloorGameOut.monsters[]` | spawns them in **its** creature world, hunting, at the floor's tier |
+| `Enemies_SetRage` | `FloorGame_Rage(f)` | hands it to its creatures after `NewFloor` and after each tick |
+| `SimOut_Sound` / `SimOut_Toast` (a bound, process-wide queue) | the queue passed in `FloorGameIn.events` | `SimOut_*` is deleted: the clock was its only user |
+
+**Single play did not change.** A trace of every step (player, clock, monsters, events) through the terminal, the generator, an elevator ride, a portal, a collapse death and two restarts, on four seeds and three floor sizes (8501 steps each), is identical byte for byte before and after. The trace was run once and is not kept. `floor_game_headless.c` runs two clocks on two floors turn about and compares each with its own run alone; `game_sim_headless.c` checks the spawning, the tier, the speed and that a restart does not replay the monster places. Broken one change at a time, 8 of 8 were noticed.
+
+**What this does not give yet.** Two whole `GameSim`s still cannot share a process: `enemy_manager`, `spider`, `projectiles`, `pickups` and `obstacles` are file scope. Floor generation uses static scratch buffers: fine for many worlds on one thread, not for two threads.
+
+**For WP2 and WP5.** `FloorGameIn` still carries one player, so "the stair clock takes every player" (WP2) changes `floor_game.c`, a floor-side file. WP5 is then: `NetServer` owns a `FloorGame` and a `FloorWindow`, spawns `monsters[]` through `gvex_world`, and the door sequence (`GameSim.seq`, `seqDoor`, `fadeOut`) moves out of `GameSim` into a module both call.

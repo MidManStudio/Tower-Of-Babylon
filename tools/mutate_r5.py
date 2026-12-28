@@ -46,7 +46,7 @@ M = [
  ("portal", "src/dungeon/stair_collision.c", "fabsf(lz - PORTAL_Z) < PORTAL_W * 0.5f + 0.4f", "fabsf(lz - PORTAL_Z) < PORTAL_W * 2.5f", STAIR + ["game_sim", "floor_game"]),
  ("portal", "src/dungeon/stair_collision.c", "lx < ALC_X0 + 2.0f", "lx < ALC_X0 + 12.0f", STAIR + ["game_sim", "floor_game"]),
  ("portal", "src/dungeon/stair_collision.c", "if (!Stair_InBay(f, c, p.x, p.z, 0.0f)) continue;\n        const float lx = LX(f, c, p.x), lz = LZ(f, c, p.z);\n        if (lx < ALC_X0", "const float lx = LX(f, c, p.x), lz = LZ(f, c, p.z);\n        if (lx < ALC_X0", STAIR + ["game_sim", "floor_game"]),
- ("portal", "src/sim/game_sim.c", "s->player.alive && FloorGame_PortalOpen()) {", "s->player.alive) {", ["game_sim"]),
+ ("portal", "src/sim/game_sim.c", "s->player.alive && FloorGame_PortalOpen(&s->floorGame)) {", "s->player.alive) {", ["game_sim"]),
  ("portal", "src/sim/game_sim.c", "(open && Floor_StairActive(s->map, c)) ? 1.0f : 0.0f", "open ? 1.0f : 0.0f", ["game_sim"]),
  ("portal", "src/floor/floor_run.c", "for (int i = 0; i < r->doorCount; ++i) if (hypotf(x - r->doorsX[i]", "for (int i = 0; i < 1; ++i) if (hypotf(x - r->doorsX[i]", RUN),
  ("portal", "src/floor/floor_run.c", "if (count > 4) count = 4;", "if (count > 2) count = 2;", RUN),
@@ -105,7 +105,7 @@ M = [
  ("rails", "src/dungeon/staircase.c", "if (!brokenRail[b->rail]) BaseCuboid", "if (1) BaseCuboid", STAIR),
  ("arrival", "src/floor/floor_run.c", "if (inside > 0) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS;", "if (0) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS;", RUN),
  ("arrival", "src/floor/floor_run.c", "{ if (r->elev == ELEV_LOCKED) r->elevT = FLOOR_RUN_ARRIVE_OPEN_SECS; }", "{ (void)r; }", RUN),
- ("arrival", "src/floor/floor_game.c", "if (viaElevator) FloorRun_ArriveByElevator(&g_run);", "if (0) FloorRun_ArriveByElevator(&g_run);", RUN),
+ ("arrival", "src/floor/floor_game.c", "if (viaElevator) FloorRun_ArriveByElevator(&f->run);", "if (0) FloorRun_ArriveByElevator(&f->run);", RUN),
  ("equiv-arrival", "src/sim/game_sim.c", "Floor_ElevatorDoorSet(map, true);        // the car's door is open on arrival", "", ["game_sim"]),
  # ---- the follow-up: the mezzanine of the small floors
  ("mezz", "src/floorgen/fg_levels.h", "return s->margin ? s->margin : HOLE_MARGIN_TILES;", "return HOLE_MARGIN_TILES;", MEZZ),

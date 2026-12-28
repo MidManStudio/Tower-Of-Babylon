@@ -7,12 +7,12 @@
 #include <math.h>
 
 #include "rlgl.h"
+#include "vm_holds.h"
 #include "../ui/view_clip.h"
 
 static Vector3 V(float x, float y, float z) { return (Vector3){ x, y, z }; }
 static Vector3 Lerp3(Vector3 a, Vector3 b, float t) { return V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t); }
 
-static const Color VM_SKIN   = { 224, 172, 138, 255 };
 static const Color VM_SLEEVE = { 206, 92, 22, 255 };
 static const Color VM_STEEL  = { 118, 122, 130, 255 };
 static const Color VM_TAPE   = { 30, 30, 34, 255 };
@@ -20,7 +20,6 @@ static const Color VM_RED    = { 170, 30, 30, 255 };
 static const Color VM_DARK   = { 74, 78, 90, 255 };
 static const Color VM_WOOD   = { 78, 58, 44, 255 };
 static const Color VM_FLASH  = { 255, 238, 150, 255 };
-static const Color VM_POLY   = { 44, 46, 52, 255 };      // rifle furniture
 
 // ---- Pose: a rotation about a pivot, then a shift, in the hand's own space -----------------
 typedef struct { Vector3 pivot; float roll, pitch, yaw; Vector3 t; } Xf;
@@ -41,8 +40,8 @@ static Vector3 XfApply(const Xf *x, Vector3 p)
 // sway to the side. Its sine and cosine are kept so every point is turned the same way.
 typedef struct { const AimFrame *cam; PartList *list; float rollSin, rollCos; } Ctx;
 
-// The hands are authored once, around a wrist at WRIST, then lifted a little into view. Rest() does
-// that, so every part of a hand or held item goes through it first.
+// The hands and what they hold are authored once, around a wrist at WRIST, then lifted a little into view. Rest() does
+// that, so every part of a held item and every grip point goes through it first.
 #define HAND_SCALE 1.00f
 static const Vector3 WRIST = { 0.20f, -0.22f, 0.40f };
 static const Vector3 REST_SHIFT = { -0.070f, 0.100f, 0.000f };
@@ -77,35 +76,55 @@ static Vector3 UpHint(const Ctx *c)
 static Vector3 g_pipeTip, g_pipeMid;
 static bool    g_pipeInHand = false;
 
-// ---- One hand and forearm -------------------------------------------------------------------
-// Rest pose: a loose fist low in the corner of the view, knuckles forward. The forearm runs back
-// from the wrist to a fixed elbow that is off screen, so it stretches when the hand moves.
-// The fist is made of rounded blobs (a palm, a row of knuckles, two joints per finger and a thumb) that
-// are smooth shaded and closed, so it reads as a fist from any angle. The first versions were boxes and
-// thin cylinders, which looked like shards at the size the hands have on the phone.
-static void AddHand(const Ctx *c, int side, const Xf *xf)
+// ---- The arms ------------------------------------------------------------------------------------
+// The shoulders are off screen, low on each side, and stay put while the hands move. The elbows bend down and out.
+#define ARM_SCALE   0.95f
+static const Vector3 SHOULDER_R = {  0.250f, -0.430f, 0.030f };
+static const Vector3 SHOULDER_L = { -0.310f, -0.500f, -0.010f };    // the other arm reaches further (a long gun's handguard): from lower and further back
+static const Vector3 ELBOW_OUT  = { 0.800f, -1.000f, 0.000f };
+
+static Vector3 ViewDir(const AimFrame *c, Vector3 v)
 {
-    #define P(q) World(c, side, XfApply(xf, Rest(q)))
-    const Vector3 up = UpHint(c);
+    return V(c->right.x * v.x + c->up.x * v.y + c->forward.x * v.z, c->right.y * v.x + c->up.y * v.y + c->forward.y * v.z,
+             c->right.z * v.x + c->up.z * v.y + c->forward.z * v.z);
+}
 
-    const Vector3 elbow = World(c, side, V(0.36f, -0.66f, -0.10f));
-    const Vector3 wrist = P(V(0.20f, -0.22f, 0.40f));
-    const Vector3 sleeveEnd = Lerp3(elbow, wrist, 0.80f);
-    PartList_Add(c->list, Part_Cyl(elbow, sleeveEnd, 0.092f, 0.060f, 8, VM_SLEEVE));
-    PartList_Add(c->list, Part_Cyl(sleeveEnd, wrist, 0.040f, 0.031f, 8, VM_SKIN));
+// A point, and a direction, of a hand's space moved by its pose. mirror is -1 to reflect what was written for a right hand.
+static Vector3 Point(const Ctx *c, int mirror, const Xf *xf, Vector3 p) { return World(c, mirror, XfApply(xf, p)); }
+static Vector3 Direction(const Ctx *c, int mirror, const Xf *xf, Vector3 d)
+{
+    const Vector3 a = Point(c, mirror, xf, xf->pivot), b = Point(c, mirror, xf, V(xf->pivot.x + d.x, xf->pivot.y + d.y, xf->pivot.z + d.z));
+    return V(b.x - a.x, b.y - a.y, b.z - a.z);
+}
 
-    // Back of the hand
-    PartList_Add(c->list, Part_Blob(P(V(0.20f, -0.224f, 0.455f)), P(V(0.20f, -0.222f, 0.520f)), 0.053f, 0.84f, up, VM_SKIN));
-    for (int i = 0; i < 4; ++i) {
-        const float fx = 0.20f + (-0.0375f + 0.025f * (float)i);
-        // knuckle, then the finger curling forward and down, then the tip tucked under
-        PartList_Add(c->list, Part_BlobLow(P(V(fx, -0.204f, 0.504f)), P(V(fx, -0.204f, 0.520f)), 0.0150f, 1.0f, up, VM_SKIN));
-        PartList_Add(c->list, Part_BlobLow(P(V(fx, -0.216f, 0.530f)), P(V(fx, -0.226f, 0.556f)), 0.0142f, 1.0f, up, VM_SKIN));
-        PartList_Add(c->list, Part_BlobLow(P(V(fx, -0.248f, 0.549f)), P(V(fx, -0.268f, 0.543f)), 0.0134f, 1.0f, up, VM_SKIN));
-    }
-    // Thumb along the side, over the first fingers
-    PartList_Add(c->list, Part_Blob(P(V(0.166f, -0.212f, 0.478f)), P(V(0.176f, -0.205f, 0.532f)), 0.0185f, 1.0f, up, VM_SKIN));
-    #undef P
+// One arm reaching to hold what is at grip (world), turned the way finger and across (world) say.
+static void AddArm(const Ctx *c, VmScene *scene, VmSide side, Vector3 grip, Vector3 finger, Vector3 across, const VmFingers *fingers)
+{
+    if (scene->arms >= 2) return;
+    VmArmPlace *a = &scene->arm[scene->arms++];
+    a->side = side;
+    const float sx = side == VM_RIGHT ? 1.0f : -1.0f;
+    const Vector3 s = ViewDir(c->cam, side == VM_RIGHT ? SHOULDER_R : SHOULDER_L);
+    VmArm_Rest(&a->pose, V(c->cam->eye.x + s.x, c->cam->eye.y + s.y, c->cam->eye.z + s.z), ARM_SCALE);
+    VmArm_Curl(&a->pose, side, fingers);
+    const VmReach reach = { grip, finger, across, ViewDir(c->cam, V(ELBOW_OUT.x * sx, ELBOW_OUT.y, ELBOW_OUT.z)) };
+    VmArm_Reach(&a->pose, side, &reach);
+}
+
+// The middle of a gun's own grip, in the right hand's space before Rest(): every gun's gun space starts here.
+static const Vector3 GUN_GRIP = { 0.20f, -0.245f, 0.445f };
+static Vector3 OnGun(Vector3 p) { return Rest(V(GUN_GRIP.x + p.x, GUN_GRIP.y + p.y, GUN_GRIP.z + p.z)); }
+
+// A baked gun mesh in the right hand, moved by shift within gun space.
+static void AddGunMesh(const Ctx *c, VmScene *scene, const Xf *xf, int mesh, Vector3 shift)
+{
+    if (scene->guns >= 2) return;
+    VmGunPlace *g = &scene->gun[scene->guns++];
+    g->mesh = mesh;
+    g->origin = Point(c, 1, xf, OnGun(shift));
+    g->right = Direction(c, 1, xf, V(1, 0, 0));
+    g->up = Direction(c, 1, xf, V(0, 1, 0));
+    g->forward = Direction(c, 1, xf, V(0, 0, 1));
 }
 
 // ---- Held items (right hand space, same transform as the right hand) -------------------------
@@ -121,18 +140,6 @@ static void AddPipe(const Ctx *c, const Xf *xf)
     g_pipeTip = P(V(0.2535f, 0.1185f, 0.6985f));
     g_pipeMid = P(V(0.235f, -0.05f, 0.620f));
     g_pipeInHand = true;
-    #undef P
-}
-
-static void AddPistol(const Ctx *c, const Xf *xf)
-{
-    #define P(q) World(c, 1, XfApply(xf, Rest(q)))
-    const Vector3 up = UpHint(c);
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.20f, 0.45f)), P(V(0.20f, -0.30f, 0.43f)), 0.022f, 0.026f, up, VM_WOOD));       // grip
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.150f, 0.38f)), P(V(0.20f, -0.150f, 0.68f)), 0.024f, 0.030f, up, VM_DARK));    // slide
-    PartList_Add(c->list, Part_Cyl(P(V(0.20f, -0.155f, 0.68f)), P(V(0.20f, -0.155f, 0.74f)), 0.014f, 0.014f, 8, VM_TAPE));      // muzzle
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.114f, 0.65f)), P(V(0.20f, -0.114f, 0.668f)), 0.004f, 0.007f, up, VM_STEEL));   // front sight
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.197f, 0.455f)), P(V(0.20f, -0.215f, 0.54f)), 0.006f, 0.004f, up, VM_DARK));    // trigger guard
     #undef P
 }
 
@@ -165,23 +172,6 @@ static void AddShotgun(const Ctx *c, const Xf *xf, float pump)
     PartList_Add(c->list, Part_Box(P(V(0.20f, -0.190f, 0.72f + pump)), P(V(0.20f, -0.190f, 0.92f + pump)), 0.025f, 0.027f, up, VM_WOOD));   // the pump
     PartList_Add(c->list, Part_Box(P(V(0.20f, -0.118f, 0.96f)), P(V(0.20f, -0.118f, 0.975f)), 0.004f, 0.006f, up, VM_STEEL));     // bead sight
     PartList_Add(c->list, Part_Box(P(V(0.20f, -0.197f, 0.455f)), P(V(0.20f, -0.215f, 0.54f)), 0.006f, 0.004f, up, VM_DARK));      // trigger guard
-    #undef P
-}
-
-// The assault rifle: a polymer body with a handguard, a curved-looking magazine, a stock, sights and a muzzle brake.
-static void AddRifle(const Ctx *c, const Xf *xf)
-{
-    #define P(q) World(c, 1, XfApply(xf, Rest(q)))
-    const Vector3 up = UpHint(c);
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.20f, 0.46f)), P(V(0.20f, -0.29f, 0.43f)), 0.022f, 0.026f, up, VM_POLY));           // grip
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.150f, 0.36f)), P(V(0.20f, -0.150f, 0.70f)), 0.028f, 0.034f, up, VM_DARK));        // receiver
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.152f, 0.70f)), P(V(0.20f, -0.152f, 0.98f)), 0.026f, 0.028f, up, VM_POLY));        // handguard
-    PartList_Add(c->list, Part_Cyl(P(V(0.20f, -0.148f, 0.98f)), P(V(0.20f, -0.148f, 1.08f)), 0.0105f, 0.0105f, 8, VM_STEEL));     // barrel
-    PartList_Add(c->list, Part_Cyl(P(V(0.20f, -0.148f, 1.08f)), P(V(0.20f, -0.148f, 1.13f)), 0.0165f, 0.0165f, 8, VM_TAPE));      // muzzle brake
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.180f, 0.58f)), P(V(0.20f, -0.310f, 0.545f)), 0.018f, 0.026f, up, VM_POLY));       // magazine
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.114f, 1.02f)), P(V(0.20f, -0.114f, 1.04f)), 0.004f, 0.012f, up, VM_STEEL));       // front sight
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.108f, 0.40f)), P(V(0.20f, -0.108f, 0.43f)), 0.012f, 0.008f, up, VM_STEEL));       // rear sight
-    PartList_Add(c->list, Part_Box(P(V(0.20f, -0.197f, 0.455f)), P(V(0.20f, -0.215f, 0.54f)), 0.006f, 0.004f, up, VM_DARK));       // trigger guard
     #undef P
 }
 
@@ -226,12 +216,14 @@ static void SlashPose(float p, float *pitch, float *roll, float *yaw, Vector3 *t
 }
 
 // How far the gun and hands slide, at full ADS, to put the sights on the centre of the view (the sight line at the hip is a little right of
-// it and, for the long guns that sit lower, a little below it), in the hands' space after Rest().
+// it and a little above or below it, by how tall the gun's sights are), in the hands' space after Rest().
 #define ADS_SLIDE_X_PISTOL   -0.130f
-#define ADS_SLIDE_Y_PISTOL    0.010f
+#define ADS_SLIDE_Y_PISTOL    0.019f      // the Desert Eagle's front sight
 #define ADS_SLIDE_X_LONG     -0.150f
-#define ADS_SLIDE_Y_LONG      0.034f
+#define ADS_SLIDE_Y_SHOTGUN   0.034f      // the shotgun's bead
+#define ADS_SLIDE_Y_RIFLE     0.007f      // the AK's front post (the long guns sit 3 cm low at the hip)
 #define ADS_SWAY_LEFT         0.30f      // the share of the sway left when aimed
+#define GUN_HIP_YAW           0.14f      // radians (8 degrees)
 #define ADS_STRAFE_TILT       0.08f      // radians (4.6 degrees) the aimed gun tilts at a full strafe
 #define VIEWMODEL_STRAFE_EASE_SECS 0.10f // the tilt's time to follow the move
 
@@ -250,25 +242,27 @@ float Viewmodel_StrafeSwayStep(float current, float target, float dt)
     return current + (target - current) * (1.0f - expf(-dt / VIEWMODEL_STRAFE_EASE_SECS));
 }
 
-void Viewmodel_Build(PartList *out, const Arsenal *a, const AimFrame *cam, float walk01, float t)
+void Viewmodel_Build(VmScene *out, const Arsenal *a, const AimFrame *cam, float walk01, float t)
 {
     Viewmodel_BuildAimed(out, a, cam, walk01, t, 0.0f);
 }
 
-void Viewmodel_BuildAimed(PartList *out, const Arsenal *a, const AimFrame *cam, float walk01, float t, float ads01)
+void Viewmodel_BuildAimed(VmScene *out, const Arsenal *a, const AimFrame *cam, float walk01, float t, float ads01)
 {
     Viewmodel_BuildAimedSway(out, a, cam, walk01, t, ads01, 0.0f);
 }
 
-void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *cam, float walk01, float t, float ads01, float strafe01)
+void Viewmodel_BuildAimedSway(VmScene *out, const Arsenal *a, const AimFrame *cam, float walk01, float t, float ads01, float strafe01)
 {
-    PartList_Clear(out);
+    PartList_Clear(&out->parts);
+    out->arms = out->guns = 0;
     g_pipeInHand = false;
     const WeaponDef *def = Weapon_Def(a->current);
     const float p = a->attackT >= 0.0f ? Clamp01(a->attackT / def->duration) : -1.0f;
     const float ads = def->kind == WEAPON_KIND_GUN ? Clamp01(ads01) : 0.0f;       // only guns have sights
     const float roll = Viewmodel_StrafeTilt(strafe01, ads);                       // 0 at the hip and for what has no sights
-    const Ctx ctx = { cam, out, sinf(roll), cosf(roll) };
+    const Ctx ctx = { cam, &out->parts, sinf(roll), cosf(roll) };
+    const VmWeaponHold *hold = &VM_HOLD[a->current >= 0 && a->current < WEAPON_COUNT ? a->current : WEAPON_HANDS];
 
     // Sway and bob, shared by both hands. Aimed, they steady.
     const float phase = t * 8.5f;
@@ -279,8 +273,9 @@ void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *c
 
     Xf right = { Rest(WRIST), 0.0f, 0.0f, 0.0f, V(sway.x, sway.y - raise, 0.0f) };
     Xf left  = { Rest(WRIST), 0.0f, 0.0f, 0.0f, V(sway.x * 0.8f - 0.01f, sway.y * 1.1f - raise - 0.03f, -0.04f) };
-    Xf pipeXf = right;                                                   // the pipe turns by more than the hand does
+    Xf pipeXf = right;                                                   // the pipe turns by more than the wrist would
 
+    float punch = 0.0f;                                                  // how far the punching fist is out
     if (def->kind == WEAPON_KIND_UNARMED && p >= 0.0f) {
         Xf *fist = a->lastPunchHand == 0 ? &right : &left;
         const float e = PunchCurve(p);
@@ -289,10 +284,11 @@ void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *c
         fist->t.y += 0.06f * e;
         fist->yaw = -0.22f * e;
         fist->pitch = 0.10f * e;
+        punch = Clamp01(e);
     }
 
     if (def->kind == WEAPON_KIND_MELEE) {
-        // Both the hand and the pipe turn about the middle of the grip, so the pipe never slides in the fist.
+        // The hand holds the pipe, so it goes wherever the pipe goes: both turn about the middle of the grip.
         right.pivot = Rest(V(0.20f, -0.25f, 0.46f));
         pipeXf = right;
         if (p >= 0.0f) {
@@ -301,27 +297,20 @@ void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *c
             SlashPose(p, &pitch, &roll, &yaw, &d);
             right.t = V(right.t.x + d.x, right.t.y + d.y, right.t.z + d.z);
             pipeXf.t = right.t;
-            pipeXf.pitch = pitch;  pipeXf.roll = roll;  pipeXf.yaw = yaw;      // the pipe takes the whole turn
-            right.pitch = pitch * 0.45f;  right.roll = roll * 0.55f;  right.yaw = yaw * 0.55f;   // the fist only part of it
+            pipeXf.pitch = pitch;  pipeXf.roll = roll;  pipeXf.yaw = yaw;
         } else {
-            pipeXf.roll = right.roll = -0.10f;                          // rests leaning a little outward
+            pipeXf.roll = -0.10f;                                        // rests leaning a little outward
         }
         left.t.x -= 0.02f;
     }
 
-    float pump = 0.0f;
+    float pump = 0.0f, reload = 0.0f, reloadHand = 0.0f, kick = 0.0f;
     if (def->kind == WEAPON_KIND_GUN) {
         // How hard it kicks: the pistol's 1.0 is the reference; heavier guns kick further, lighter ones less.
         const float k = powf(def->kick, 0.7f);
         const bool twoHanded = a->current == WEAPON_SHOTGUN || a->current == WEAPON_RIFLE;
-        if (!twoHanded) {
-            // The left hand cups the right under the grip.
-            left.pivot = Rest(WRIST);
-            left.t = V(-0.30f + sway.x * 0.8f, -0.05f + sway.y - raise, 0.05f);
-            left.yaw = -0.55f;
-        } else {
-            // A long gun sits a little lower and to the right so the barrel stays out of the crosshair, and the left hand
-            // goes out to the foregrip (the rifle's handguard, the shotgun's pump), under the barrel.
+        if (twoHanded) {
+            // A long gun sits a little lower and to the right so the barrel stays out of the crosshair.
             right.t.x += 0.02f;
             right.t.y -= 0.03f;
             if (a->current == WEAPON_SHOTGUN && p >= 0.0f) {
@@ -329,9 +318,6 @@ void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *c
                 const float u = Clamp01((p - 0.25f) / 0.60f);
                 pump = -0.15f * sinf(3.14159265f * u);
             }
-            left.pivot = Rest(WRIST);
-            left.t = V(-0.28f + sway.x * 0.8f, -0.05f + sway.y * 1.1f - raise, 0.34f + pump);
-            left.yaw = 0.0f;
         }
         // Recoil: the gun kicks back and up, and both hands go with it. A long gun's receiver is close to the lens, so it
         // turns and moves back less than the pistol does for the same kick.
@@ -339,36 +325,90 @@ void Viewmodel_BuildAimedSway(PartList *out, const Arsenal *a, const AimFrame *c
         right.t.z -= back * k * a->recoil;
         right.t.y += 0.015f * k * a->recoil;
         right.pitch = tilt * k * a->recoil;
-        left.t.z -= 0.035f * k * a->recoil;
+        kick = a->recoil;
+        right.yaw = -GUN_HIP_YAW * (1.0f - ads);                       // at the hip the muzzle points in a little, so the gun's side shows
 
-        // A reload: the gun drops and tips up toward the eye, and the off hand goes down and back for the magazine (a tube-fed gun holds
+        // A reload: the gun drops and tips up toward the eye, and the off hand goes for the magazine (a tube-fed gun holds
         // the pose and the hand bobs once per shell). reloadBlend eases it in and out, so the pose never pops.
         if (a->reloadBlend > 0.0f) {
-            const float b = EaseInOut(a->reloadBlend);
+            reload = EaseInOut(a->reloadBlend);
             const float f = Arsenal_ReloadFraction(a);
-            const float hand = def->reloadPerRound ? 0.5f - 0.5f * cosf(6.2831853f * f) : sinf(3.14159265f * Clamp01((f - 0.2f) / 0.6f));
-            right.t.y -= 0.07f * b;
-            right.t.z -= 0.03f * b;
-            right.pitch += 0.30f * b;
-            left.t.y -= (0.06f + 0.08f * hand) * b;
-            left.t.z -= (twoHanded ? 0.10f : 0.04f) * b;
+            reloadHand = def->reloadPerRound ? 0.5f - 0.5f * cosf(6.2831853f * f) : sinf(3.14159265f * Clamp01((f - 0.2f) / 0.6f));
+            right.t.y -= 0.07f * reload;
+            right.t.z -= 0.03f * reload;
+            right.pitch += 0.30f * reload;
         }
     }
 
     // Aimed down the sights: the gun and both hands move together to the middle of the view.
     if (ads > 0.0f) {
         const bool longGun = a->current == WEAPON_SHOTGUN || a->current == WEAPON_RIFLE;
-        const float dx = (longGun ? ADS_SLIDE_X_LONG : ADS_SLIDE_X_PISTOL) * ads, dy = (longGun ? ADS_SLIDE_Y_LONG : ADS_SLIDE_Y_PISTOL) * ads;
+        const float dx = (longGun ? ADS_SLIDE_X_LONG : ADS_SLIDE_X_PISTOL) * ads;
+        const float dy = (a->current == WEAPON_RIFLE ? ADS_SLIDE_Y_RIFLE : (a->current == WEAPON_SHOTGUN ? ADS_SLIDE_Y_SHOTGUN : ADS_SLIDE_Y_PISTOL)) * ads;
         right.t.x += dx; right.t.y += dy;
-        left.t.x  -= dx; left.t.y  += dy;                     // (the left hand is the right one mirrored: its x runs the other way)
     }
 
-    AddHand(&ctx, -1, &left);
-    AddHand(&ctx, 1, &right);
+    // The arms. The right one first.
+    if (def->kind == WEAPON_KIND_GUN) {
+        VmFingers trigger = hold->right.fingers;
+        for (int j = 0; j < 3; ++j) trigger.curl[VM_INDEX][j] += 0.25f * kick;           // the finger pulls
+        AddArm(&ctx, out, VM_RIGHT, Point(&ctx, 1, &right, OnGun(hold->right.grip)), Direction(&ctx, 1, &right, hold->right.finger),
+               Direction(&ctx, 1, &right, hold->right.across), &trigger);
+
+        // The other hand holds the gun too, so it is placed on the gun. A reload takes it to the magazine and down.
+        Vector3 at = hold->left.grip, mag = at;
+        if (a->current == WEAPON_RIFLE) {
+            const Vector3 guard = VmGun_Point(VM_GUN_AK, VM_POINT_HAND);
+            at = V(at.x + guard.x, at.y + guard.y, at.z + guard.z);
+            mag = VmGun_Point(VM_GUN_AK, VM_POINT_MAG);
+        } else if (a->current == WEAPON_PISTOL) {
+            mag = VmGun_Point(VM_GUN_DEAGLE, VM_POINT_MAG);
+        } else {
+            at.z += pump;
+            mag = V(-0.01f, 0.06f, 0.10f);                                             // the loading port
+        }
+        const float drop = (a->current == WEAPON_SHOTGUN ? 0.06f : 0.12f) * reloadHand * reload;
+        at = V(at.x + (mag.x - at.x) * reload, at.y + (mag.y - at.y) * reload - drop, at.z + (mag.z - at.z) * reload);
+        AddArm(&ctx, out, VM_LEFT, Point(&ctx, 1, &right, OnGun(at)), Direction(&ctx, 1, &right, hold->left.finger),
+               Direction(&ctx, 1, &right, hold->left.across), &hold->left.fingers);
+
+        if (a->current == WEAPON_PISTOL) AddGunMesh(&ctx, out, &right, VM_GUN_DEAGLE, V(0, 0, 0));
+        if (a->current == WEAPON_RIFLE) {
+            AddGunMesh(&ctx, out, &right, VM_GUN_AK, V(0, 0, 0));
+            AddGunMesh(&ctx, out, &right, VM_GUN_AK_MAG, V(0, -drop, 0));              // the magazine leaves with the hand
+        }
+    } else {
+        const Xf *held = def->kind == WEAPON_KIND_MELEE ? &pipeXf : &right;
+        const float flat = a->lastPunchHand == 0 ? punch : 0.0f, flatLeft = a->lastPunchHand == 1 ? punch : 0.0f;
+        const VmHold *h = &hold->right;
+        // a punching fist turns palm down as it goes out
+        AddArm(&ctx, out, VM_RIGHT, Point(&ctx, 1, held, Rest(h->grip)), Direction(&ctx, 1, held, h->finger),
+               Direction(&ctx, 1, held, Lerp3(h->across, V(1.0f, -0.10f, 0.0f), flat)), &h->fingers);
+        h = &hold->left;
+        AddArm(&ctx, out, VM_LEFT, Point(&ctx, -1, &left, Rest(h->grip)), Direction(&ctx, -1, &left, h->finger),
+               Direction(&ctx, -1, &left, Lerp3(h->across, V(1.0f, -0.10f, 0.0f), flatLeft)), &h->fingers);
+    }
+
     if (def->kind == WEAPON_KIND_MELEE)  AddPipe(&ctx, &pipeXf);
-    if (a->current == WEAPON_PISTOL)  { AddPistol(&ctx, &right);  AddFlash(&ctx, &right, a->flash, -0.155f, 0.75f, 1.0f); }
+    if (a->current == WEAPON_PISTOL) {
+        const Vector3 m = VmGun_Point(VM_GUN_DEAGLE, VM_POINT_MUZZLE);
+        AddFlash(&ctx, &right, a->flash, GUN_GRIP.y + m.y, GUN_GRIP.z + m.z, 1.0f);
+    }
     if (a->current == WEAPON_SHOTGUN) { AddShotgun(&ctx, &right, pump); AddFlash(&ctx, &right, a->flash, -0.145f, 1.04f, 1.7f); }
-    if (a->current == WEAPON_RIFLE)   { AddRifle(&ctx, &right);   AddFlash(&ctx, &right, a->flash, -0.148f, 1.14f, 1.0f); }
+    if (a->current == WEAPON_RIFLE) {
+        const Vector3 m = VmGun_Point(VM_GUN_AK, VM_POINT_MUZZLE);
+        AddFlash(&ctx, &right, a->flash, GUN_GRIP.y + m.y, GUN_GRIP.z + m.z, 1.0f);
+    }
+}
+
+void Viewmodel_DrawScene(const VmScene *scene, const AimFrame *cam, Vector3 lightDir, float brightness)
+{
+    for (int i = 0; i < scene->arms; ++i) VmModel_DrawArm(&scene->arm[i].pose, scene->arm[i].side, lightDir, brightness, VM_SLEEVE);
+    for (int i = 0; i < scene->guns; ++i) VmModel_DrawGun(&scene->gun[i], lightDir, brightness, cam->eye);
+    Parts_SetBrightness(brightness);
+    PartList_Draw(&scene->parts, lightDir);
+    Parts_SetBrightness(1.0f);
+    rlDrawRenderBatchActive();
 }
 
 bool Viewmodel_PipePoints(Vector3 *tip, Vector3 *mid)
@@ -449,8 +489,8 @@ void Viewmodel_DrawAimed(const Arsenal *a, const AimFrame *cam, float walk01, fl
 
 void Viewmodel_DrawAimedSway(const Arsenal *a, const AimFrame *cam, float walk01, float t, float brightness, float ads01, float strafe01)
 {
-    PartList list;
-    Viewmodel_BuildAimedSway(&list, a, cam, walk01, t, ads01, strafe01);
+    VmScene scene;
+    Viewmodel_BuildAimedSway(&scene, a, cam, walk01, t, ads01, strafe01);
 
     // Light from above and to the left of the camera, in world space.
     const Vector3 light = V(-0.40f * cam->right.x + 0.80f * cam->up.x - 0.45f * cam->forward.x,
@@ -464,10 +504,7 @@ void Viewmodel_DrawAimedSway(const Arsenal *a, const AimFrame *cam, float walk01
     // The torch of the muzzle flash lights the hands; otherwise they take the light of the place.
     float b = brightness;
     if (a->flash > 0.0f && b < 0.55f + 0.45f * a->flash) b = 0.55f + 0.45f * a->flash;
-    Parts_SetBrightness(0.22f + 0.78f * b);
-    PartList_Draw(&list, light);
-    Parts_SetBrightness(1.0f);
-    rlDrawRenderBatchActive();
+    Viewmodel_DrawScene(&scene, cam, light, 0.22f + 0.78f * b);
 
     // The trail: samples during the chop, from the start of the cocked-back arm to the follow-through.
     const WeaponDef *def = Weapon_Def(a->current);

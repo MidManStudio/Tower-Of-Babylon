@@ -735,9 +735,9 @@ static void Frame(void)
     if (healFlash > 0.0f) healFlash -= dt * 2.0f;
     {   // where the collapse of the floor has got to, for the renderer
         float cx, cz, cr;
-        FloorGame_CollapseWave(&cx, &cz, &cr);
+        FloorGame_CollapseWave(&g_sim.floorGame, &cx, &cz, &cr);
         float centresX[4], centresZ[4];
-        const int centres = FloorGame_CollapseCentres(centresX, centresZ);      // one per portal: the floor is held up by the nearest (round R5)
+        const int centres = FloorGame_CollapseCentres(&g_sim.floorGame, centresX, centresZ);      // one per portal: the floor is held up by the nearest (round R5)
         DrawFloorMapCollapseMulti(centresX, centresZ, centres, cr);
     }
 
@@ -791,7 +791,7 @@ static void Frame(void)
             Swarm_Draw(&g_sim.swarm, viewCam.position, alpha);     // the worm swarm and, as a thin red frame, its health box
 
             DrawStairs(g_sim.map, g_sim.portalOpen, g_sim.player.position);
-            FloorGame_Draw(g_sim.player.position, (float)GetTime());
+            FloorGame_Draw(&g_sim.floorGame, g_sim.player.position, (float)GetTime());
             Highp_FlashlightOff();                              // the tracers, the hands and the screen are not lit by the beam
             DrawProjectilesSystem(viewCam.position);      // light that adds to what is behind it: after everything opaque
             SubNote(SUB_ENTS, tEnts0, GetTime());
@@ -862,7 +862,7 @@ static void Frame(void)
             hv.floorInfo = floorInfo;
             hv.useShown = useAvailable;
             if (useAvailable) {
-                hv.useLocked = (nearDoor >= 0 && !FloorGame_PortalOpen()) || (nearDoor < 0 && nearPickup < 0 && nearElev == 3);
+                hv.useLocked = (nearDoor >= 0 && !FloorGame_PortalOpen(&g_sim.floorGame)) || (nearDoor < 0 && nearPickup < 0 && nearElev == 3);
                 hv.useLabel = hv.useLocked ? "LOCKED" : "PORTAL";
                 if (nearDoor < 0 && nearPickup >= 0) {
                     static char pick[40];
@@ -880,8 +880,8 @@ static void Frame(void)
             }
             hv.slideShown = GameSim_SlideButtonShown(&g_sim); hv.invOpen = g_sim.invOpen;
             hv.characterName = Characters_SelectedCall();
-            hv.stairPhase = FloorGame_Phase(); hv.consoleProgress = FloorGame_ConsoleProgress(); hv.consoleHeld = FloorGame_ConsoleHeld();
-            hv.stairCountdown = FloorGame_CountdownLeft(); hv.collapseLeft01 = FloorGame_CollapseLeft01();
+            hv.stairPhase = FloorGame_Phase(&g_sim.floorGame); hv.consoleProgress = FloorGame_ConsoleProgress(&g_sim.floorGame); hv.consoleHeld = FloorGame_ConsoleHeld(&g_sim.floorGame);
+            hv.stairCountdown = FloorGame_CountdownLeft(&g_sim.floorGame); hv.collapseLeft01 = FloorGame_CollapseLeft01(&g_sim.floorGame);
             hv.debug = (HudDebug){ g_depthBits, g_msaaSamples, { subMs[SUB_LIGHT], subMs[SUB_WORLD], subMs[SUB_ENTS], subMs[SUB_HANDS] } };
             Hud_Draw(&hv);
             if (g_sim.player.alive && g_sim.vit.extra > 0.0f) HudExtra_Draw(g_sim.vit.extra / VitalsConfig_Get()->maxExtra);       // the extra health, a bar above the stamina bar while there is some (docs/vitals.md)

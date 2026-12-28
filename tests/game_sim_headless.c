@@ -124,7 +124,7 @@ static void Hurt(float amount)
 }
 static void Slay(void) { NetVitals_Kill(&sim.vit); sim.player.alive = false; }
 static void GoTo(Vector3 p) { TeleportPlayer(&sim.player, p, 0.0f); sim.prevEye = sim.player.camera.position; }
-static Vector3 ConsolePos(void) { float x = 0, z = 0; FloorGame_ConsolePosition(&x, &z); return (Vector3){ x + 0.5f, 0.0f, z }; }
+static Vector3 ConsolePos(void) { float x = 0, z = 0; FloorGame_ConsolePosition(&sim.floorGame, &x, &z); return (Vector3){ x + 0.5f, 0.0f, z }; }
 
 static unsigned Fnv(unsigned h, const void *p, size_t n) { const unsigned char *b = (const unsigned char *)p; while (n--) { h ^= *b++; h *= 16777619u; } return h; }
 // Everything that decides what happens next, folded to one number.
@@ -216,6 +216,38 @@ static Vector3 ApproachPoint(const FloorMap *m)
     return at;
 }
 
+// How far a hunting monster gets in half a second towards a player who stands still 8 m away, with open ground between and beside them: the
+// open lane nearest to the approach point (the same lane for the same floor). -1 when there is none or no monster can be made.
+static float ChaseMetres(void)
+{
+    static const float WAY[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    const Vector3 near = ApproachPoint(sim.map);
+    Vector3 me = near; int dir = -1; float best = 1e9f;
+    for (int z = 2; z < sim.map->h - 2; ++z)
+        for (int x = 2; x < sim.map->w - 2; ++x) {
+            const float px = (float)x * TILE_SIZE, pz = (float)z * TILE_SIZE, far = hypotf(px - near.x, pz - near.z);
+            if (far >= best) continue;
+            for (int d = 0; d < 4; ++d) {
+                int open = 1;
+                for (float m = 0.0f; m <= 9.0f && open; m += 0.5f)
+                    for (int side = -1; side <= 1; ++side) {
+                        const float qx = px + WAY[d][0] * m + WAY[d][1] * (float)side, qz = pz + WAY[d][1] * m + WAY[d][0] * (float)side;
+                        const int tx = (int)((qx + TILE_SIZE * 0.5f) / TILE_SIZE), tz = (int)((qz + TILE_SIZE * 0.5f) / TILE_SIZE);
+                        if (tx < 1 || tz < 1 || tx >= sim.map->w - 1 || tz >= sim.map->h - 1 || Floor_GroundBlocked(sim.map, tx, tz) || Floor_BayAt(sim.map, tx, tz) >= 0) { open = 0; break; }
+                    }
+                if (open) { best = far; me = (Vector3){ px, 0.0f, pz }; dir = d; break; }
+            }
+        }
+    if (dir < 0) return -1.0f;
+    GameSim_CheatKillAll(&sim);
+    God(); GoTo(me); Idle(1);
+    const int slot = Enemies_SpawnAt((Vector3){ me.x + WAY[dir][0] * 8.0f, 0.0f, me.z + WAY[dir][1] * 8.0f }, 1, true);
+    if (slot < 0) return -1.0f;
+    const Vector3 from = Enemies_At(slot)->position;
+    for (int i = 0; i < 15; ++i) { God(); GoTo(me); Stp(None()); }
+    return hypotf(Enemies_At(slot)->position.x - from.x, Enemies_At(slot)->position.z - from.z);
+}
+
 int main(void)
 {
     printf("game_sim_headless: the simulation with no window\n");
@@ -252,15 +284,6 @@ int main(void)
         SimEvents_PushToast(&q, longText); SimEvents_PushToast(&q, NULL);
         ok = SimEvents_Pop(&q, &e) && strlen(e.text) == SIM_EVENT_TEXT - 1 && SimEvents_Pop(&q, &e) && e.text[0] == '\0';
         Check(ok, "a long message is cut to fit and ends properly; no text at all is an empty message");
-        SimEvents_Clear(&q);
-        SimOut_Bind(NULL);
-        SimOut_Toast("LOST"); SimOut_Sound(SIMSND_HURT, 0);
-        Check(q.count == 0, "with no queue bound the sinks do nothing (a tool can run the stair clock with no queue)");
-        SimOut_Bind(&q);
-        SimOut_Toast("HELLO"); SimOut_Sound(SIMSND_COUNT_TICK, 9);
-        ok = SimEvents_Pop(&q, &e) && e.kind == SIMEV_TOAST && !strcmp(e.text, "HELLO") && SimEvents_Pop(&q, &e) && e.sound == SIMSND_COUNT_TICK && e.arg == 9;
-        Check(ok, "bound, the sinks post to that queue in order");
-        SimOut_Bind(NULL);
     }
 
     printf("\n-- the start\n");
@@ -281,7 +304,7 @@ int main(void)
         Check(junk == 0, "nothing else is said at the start");
         Check(sim.player.alive && sim.window.currentFloor == 1 && sim.map == FloorWindow_Current(&sim.window), "the player is alive on floor 1, on the floor the window holds");
         Check(sim.seq == SEQ_NONE && sim.steps == 0 && sim.events.count == 0, "no door is moving, no step has run, the queue is empty");
-        Check(FloorGame_Phase() == 1, "the clock waits for the console");
+        Check(FloorGame_Phase(&sim.floorGame) == 1, "the clock waits for the console");
     }
 
     printf("\n-- the spawn room\n");
@@ -844,7 +867,7 @@ int main(void)
         for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }       // pinned there: the monsters the console calls would push a player off it
         Check(T.snd[SIMSND_CONSOLE_START] >= 1, "holding USE at the console: the console starts, with its sound");
         Check(T.snd[SIMSND_UNLOCKED] == 1 && Said("TERMINAL DONE"), "the hold finishes: the unlocked sound and message, once (the portals open with the clock; the elevator needs the power too)");
-        Check(FloorGame_Phase() == 2, "the clock is counting down");
+        Check(FloorGame_Phase(&sim.floorGame) == 2, "the clock is counting down");
         {   // a portal that has not opened takes nobody: stand in front of one for two seconds
             GoTo(PortalTop(sim.map));
             TallyClear();
@@ -870,8 +893,8 @@ int main(void)
             Check(right == CORNERS && Floor_StairCount(sim.map) < CORNERS, "and only the corners that have a flight show an open portal (this floor leaves a corner empty)");
         }
         float cx, cz, cr;
-        FloorGame_CollapseWave(&cx, &cz, &cr);
-        Check(FloorGame_Phase() == 3 && cr >= 0.0f, "the collapse wave is read back from the clock (not pushed to a renderer), and has started");
+        FloorGame_CollapseWave(&sim.floorGame, &cx, &cz, &cr);
+        Check(FloorGame_Phase(&sim.floorGame) == 3 && cr >= 0.0f, "the collapse wave is read back from the clock (not pushed to a renderer), and has started");
         // up through a portal: a player who steps into an open one is taken through it
         const Vector3 at = PortalTop(sim.map);
         GoTo(at);
@@ -883,14 +906,48 @@ int main(void)
         Check(sim.seq == SEQ_NONE && sim.fadeOut == 0.0f, "the sequence has finished");
         { float sx, sz, sy; Floor_SpawnPoint(sim.map, Floor_SpawnRoomFor(sim.map, 0, 1), &sx, &sz, &sy);
           Check(hypotf(sim.player.position.x - sx, sim.player.position.z - sz) < 1.5f, "and the player stands in the spawn room that floor 2 gives the team (the rotation moved it on one)"); }
-        FloorGame_CollapseWave(&cx, &cz, &cr);
-        Check(cr < 0.0f && FloorGame_Phase() == 1, "the new floor has no collapse wave and a clock waiting for its console");
+        FloorGame_CollapseWave(&sim.floorGame, &cx, &cz, &cr);
+        Check(cr < 0.0f && FloorGame_Phase(&sim.floorGame) == 1, "the new floor has no collapse wave and a clock waiting for its console");
+    }
+
+    printf("\n-- what the clock asks of the creatures (the clock only says; the simulation does it)\n");
+    {
+        Boot(1);
+        GameSim_JumpToFloor(&sim, 3, TOWER_FLOOR_TILES);
+        GameSim_CheatKillAll(&sim);
+        Idle(1);
+        bool was[MAX_FLOOR_ENEMIES];
+        for (int i = 0; i < MAX_FLOOR_ENEMIES; ++i) was[i] = Enemies_At(i)->active && Enemies_At(i)->state != ENEMY_STATE_DEAD;
+        SimCmd hold = None(); hold.useHeld = true;
+        for (int i = 0; i < 4 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }
+        int called = 0, right = 0;
+        for (int i = 0; i < MAX_FLOOR_ENEMIES; ++i) {
+            const Enemy *e = Enemies_At(i);
+            if (was[i] || !e->active || e->state == ENEMY_STATE_DEAD) continue;
+            ++called;
+            if (e->alertTimer > 0.0f && e->health.maxHp == 40.0f + 20.0f * 3.0f) ++right;
+        }
+        Check(called == 3 && right == 3, "the console's monsters are spawned: three, already hunting, at floor 3's tier");
+        const uint32_t asked = sim.floorGame.calls;
+        sim.vit.hp = 0.0f; sim.vit.status = NETV_DOWNED;
+        Idle(4 * 30);
+        Check(sim.window.currentFloor == 1 && sim.player.alive && asked > 0 && sim.floorGame.calls == asked, "a run that starts again does not put the clock's next monster back where the first one was");
+
+        Boot(1);
+        const float calm = ChaseMetres();
+        Boot(1);
+        for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }
+        for (int i = 0; i < 31 * 30; ++i) { if (i == 25 * 30) GoTo(ApproachPoint(sim.map)); God(); Stp(None()); }
+        Check(FloorGame_Phase(&sim.floorGame) == 3, "(the portals are open and the floor has started to go)");
+        const float raged = ChaseMetres();
+        printf("    calm %.3f raged %.3f\n", calm, raged);
+        Check(calm > 0.5f && raged > calm * 1.25f && raged < calm * 1.45f, "once the portals are open a monster covers about 1.35 times the ground in the same half second");
     }
 
     printf("\n-- the elevator: unlock, open, step in, shut, ride, and never be shut in\n");
     {
         Boot(1);
-        Check(Floor_ElevatorSocket(sim.map) != NULL && FloorGame_ElevatorPhase() == ELEV_LOCKED, "floor 1 has an elevator and it starts locked");
+        Check(Floor_ElevatorSocket(sim.map) != NULL && FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_LOCKED, "floor 1 has an elevator and it starts locked");
         float dx, dz;
         Floor_ElevatorDoorPoint(sim.map, &dx, &dz);
         const Socket *k = Floor_ElevatorSocket(sim.map);
@@ -901,25 +958,25 @@ int main(void)
         // locked: the button does nothing, and the door tiles are shut
         GoTo(outside);
         Stp(press);
-        Check(FloorGame_ElevatorPhase() == ELEV_LOCKED && !Floor_ElevatorDoorIsOpen(sim.map), "locked: the button does nothing and the door is a wall");
+        Check(FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_LOCKED && !Floor_ElevatorDoorIsOpen(sim.map), "locked: the button does nothing and the door is a wall");
         // the terminal, then the power: the elevator is ready
         GoTo(ConsolePos());
         SimCmd hold = None(); hold.useHeld = true;
         for (int i = 0; i < 13 * 30; ++i) { God(); GoTo(ConsolePos()); Stp(hold); }
-        Check(FloorGame_ElevatorPhase() == ELEV_LOCKED, "the terminal done: still locked, the power is off");
-        FloorGame_CheatPowerOn();
+        Check(FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_LOCKED, "the terminal done: still locked, the power is off");
+        FloorGame_CheatPowerOn(&sim.floorGame);
         Idle(2);
-        Check(FloorGame_ElevatorPhase() == ELEV_SHUT, "power on with the terminal done: ready");
+        Check(FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_SHUT, "power on with the terminal done: ready");
         // open it from outside
         GoTo(outside);
         Stp(press);
         for (int i = 0; i < 2 * 30; ++i) { God(); Stp(None()); }
-        Check(FloorGame_ElevatorPhase() == ELEV_OPEN && Floor_ElevatorDoorIsOpen(sim.map), "the button outside opens it, and the door tiles open with it");
+        Check(FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_OPEN && Floor_ElevatorDoorIsOpen(sim.map), "the button outside opens it, and the door tiles open with it");
         // step in and shut it; the trip takes the door's time and the six seconds
         GoTo(inside);
         Stp(press);
         for (int i = 0; i < 6 * 30; ++i) { God(); Stp(None()); }
-        Check(sim.window.currentFloor == 1 && FloorGame_ElevatorPhase() == ELEV_MOVING, "the door shut with a player inside: the car moves for six seconds and the floor is still the first");
+        Check(sim.window.currentFloor == 1 && FloorGame_ElevatorPhase(&sim.floorGame) == ELEV_MOVING, "the door shut with a player inside: the car moves for six seconds and the floor is still the first");
         for (int i = 0; i < 4 * 30; ++i) { God(); Stp(None()); }
         Check(sim.window.currentFloor == 2, "and after the trip the next floor is loaded");
         // the arrival: the door is open, and a player who stays in the car is not shut in
@@ -1060,7 +1117,7 @@ int main(void)
                 if (Floor_StairCount(sim.map) < 2 || Floor_StairCount(sim.map) > 4) frameOk = 0;       // the stairs follow the floor: 2 to 4 flights in the corners of this size
                 if (Pickups_Count() < 6) pickupsOk = 0;
                 float cx = 0, cz = 0;
-                if (!FloorGame_ConsolePosition(&cx, &cz)) consoleOk = 0;
+                if (!FloorGame_ConsolePosition(&sim.floorGame, &cx, &cz)) consoleOk = 0;
                 else {
                     const int tx = Floor_TileOfWorld(cx), tz = Floor_TileOfWorld(cz);
                     if (Floor_Solid(sim.map, 0, tx, tz) || Floor_BayAt(sim.map, tx, tz) >= 0) consoleOk = 0;
@@ -1101,7 +1158,7 @@ int main(void)
             const Vector3 at = PortalTop(sim.map);
             GoTo(at);
             for (int i = 0; i < 32 * 30; ++i) { God(); Stp(None()); }
-            if (FloorGame_Phase() != 3 && sim.window.currentFloor != 2) climbOk = 0;      // the player is at the portal as it opens: it may take them through at once
+            if (FloorGame_Phase(&sim.floorGame) != 3 && sim.window.currentFloor != 2) climbOk = 0;      // the player is at the portal as it opens: it may take them through at once
             if (sim.window.currentFloor != 2) { GoTo(at); for (int i = 0; i < 4 * 30; ++i) { God(); Stp(None()); } }
             if (sim.window.currentFloor != 2) climbOk = 0;
             if (sim.map->w != n || sim.map->h != n || sim.map->floorNumber != 2) nextSizeOk = 0;

@@ -96,6 +96,13 @@ static bool HitAnything(Vector3 pos, float radius, float damage)
 
 static void SpawnPoint(const GameSim *s, const FloorMap *map, Vector3 *pos, float *yaw);
 
+// The stair clock starts on a floor. Its monsters walk at the clock's speed: normal until the portals open.
+static void BeginClock(GameSim *s, const FloorMap *map, bool cleared, bool viaElevator)
+{
+    FloorGame_NewFloor(&s->floorGame, map, s->window.currentFloor, cleared, viaElevator, &s->events);
+    Enemies_SetRage(FloorGame_Rage(&s->floorGame));
+}
+
 // Up to the next floor: by a portal at the top of a staircase (the player stands in front of that floor's spawn room afterwards), or by the elevator
 // (the player stays where they stand in the car, which is on the same place on every floor). The tower only goes one way.
 static FloorMap *NextFloor(GameSim *s, bool viaElevator)
@@ -109,7 +116,7 @@ static FloorMap *NextFloor(GameSim *s, bool viaElevator)
     SpawnFloorPickups(s, map, s->window.currentFloor);
     SimEvents_Push(&s->events, SIMEV_FLOOR, s->window.currentFloor);     // the lights of this floor are made by whoever draws it
     s->floorCleared = false;
-    FloorGame_NewFloor(map, s->window.currentFloor, false, viaElevator);
+    BeginClock(s, map, false, viaElevator);
     if (viaElevator && Floor_ElevatorSocket(map)) {
         Floor_ElevatorDoorSet(map, true);        // the car's door is open on arrival
         s->player.position.y = 0.0f;
@@ -191,7 +198,7 @@ static void RespawnPlayer(GameSim *s)
     SpawnEnemiesForFloor(s->map, s->window.currentFloor);
     SpawnFloorSwarm(s, s->map, s->window.currentFloor);
     SpawnFloorPickups(s, s->map, s->window.currentFloor);
-    FloorGame_NewFloor(s->map, s->window.currentFloor, s->floorCleared, false);       // the clock starts again on a floor that had one
+    BeginClock(s, s->map, s->floorCleared, false);       // the clock starts again on a floor that had one
     for (int c = 0; c < CORNERS; ++c) s->portalOpen[c] = 0.0f;
     if (Floor_ElevatorSocket(s->map)) Floor_ElevatorDoorSet(s->map, false);
     s->seq = SEQ_NONE;
@@ -210,17 +217,17 @@ static void RestartRun(GameSim *s)
     const int tiles = s->window.tiles;
     const unsigned cheat = s->cheat;
     const unsigned long steps = s->steps;                    // the count of steps that have run goes on (a run that is started again is not a new clock)
+    const uint32_t calls = s->floorGame.calls;               // and so does where the clock's next monster appears
     GameSim_InitSized(s, seed, tiles);
     s->steps = steps;
+    s->floorGame.calls = calls;
     InitObstaclesSystem();
     InitProjectilesSystem();
     InitEnemiesSystem();
     s->cheat = cheat;
     GameSim_Begin(s);
-    SimOut_Bind(&s->events);
     SimEvents_Push(&s->events, SIMEV_FADE_IN, 0);
     SimEvents_Push(&s->events, SIMEV_RESET_AUDIO, 0);
-    SimOut_Bind(NULL);
 }
 
 // ---- inventory actions ---------------------------------------------------------------------------
@@ -393,7 +400,7 @@ void GameSim_FindNear(const GameSim *s, int *nearDoor, int *nearPickup, bool *ne
     *nearPickup = -1;
     if (s->seq == SEQ_NONE && s->player.alive && *nearDoor < 0) *nearPickup = Pickups_NearestWeapon(s->player.position, PICKUP_REACH);
     // The unlock console: USE is held there, not tapped. A door or a pickup in reach comes first.
-    *nearConsole = *nearDoor < 0 && *nearPickup < 0 && s->seq == SEQ_NONE && s->player.alive && FloorGame_NearConsole(s->player.position);
+    *nearConsole = *nearDoor < 0 && *nearPickup < 0 && s->seq == SEQ_NONE && s->player.alive && FloorGame_NearConsole(&s->floorGame, s->player.position);
 }
 
 // One step of the rules. cmd is what the player wanted since the last step.
@@ -401,7 +408,6 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 {
     const float dt = SIM_STEP_SECS;
     bool restart = false;                         // the player has been out long enough: the run starts again when this step is done
-    SimOut_Bind(&s->events);                      // the stair clock (floor/floor_game.c) posts its sounds and messages to the same queue
     if (s->blockToastT > 0.0f) s->blockToastT -= dt;
     Enemies_BeginTick();                          // remembers where the monsters are, for drawing between steps
     Swarm_BeginTick(&s->swarm);                    // and every dot of the swarm
@@ -434,7 +440,7 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     if (cmd.dive) TryDive(s, cmd.move);
 
     // A portal that has not opened yet: USE only says so (an open one takes whoever steps into it, below).
-    if (cmd.use && nearDoor >= 0 && !FloorGame_PortalOpen()) Say(s, "THE PORTAL IS LOCKED. DO THE TERMINAL");
+    if (cmd.use && nearDoor >= 0 && !FloorGame_PortalOpen(&s->floorGame)) Say(s, "THE PORTAL IS LOCKED. DO THE TERMINAL");
     if (cmd.use && nearDoor < 0 && nearPickup >= 0 && s->seq == SEQ_NONE && s->player.alive) {
         ItemId item;
         int count;
@@ -497,10 +503,10 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
 
     // --- PORTALS AND THE ELEVATOR: fade out, change floor ---
     {
-        const bool open = FloorGame_PortalOpen();
+        const bool open = FloorGame_PortalOpen(&s->floorGame);
         for (int c = 0; c < CORNERS; ++c) s->portalOpen[c] = (open && Floor_StairActive(s->map, c)) ? 1.0f : 0.0f;
     }
-    if (s->seq == SEQ_NONE && s->player.alive && FloorGame_PortalOpen()) {
+    if (s->seq == SEQ_NONE && s->player.alive && FloorGame_PortalOpen(&s->floorGame)) {
         const int c = Stair_PortalNear(s->map, s->player.position);
         if (c >= 0) { s->seq = SEQ_FADING; s->seqDoor = c; s->fadeOut = 0.0f; Snd(s, SIMSND_DOOR, 0); }       // a player who steps into an open portal is taken through it
     }
@@ -575,10 +581,12 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     // The stair clock: the console, the countdown, the collapse. Whoever is still on a floor that has fallen dies.
     {
         FloorGameIn fin = { dt, s->map, s->player.position, s->player.alive, cmd.useHeld && nearConsole && !s->invOpen, s->window.currentFloor,
-                            cmd.use && !s->invOpen, cmd.useHeld && !s->invOpen };
+                            cmd.use && !s->invOpen, cmd.useHeld && !s->invOpen, &s->events };
         FloorGameOut fout;
-        FloorGame_Tick(&fin, &fout);
-        Floor_ElevatorDoorSet(s->map, FloorGame_ElevatorPassable());       // the elevator's door is part of the map
+        FloorGame_Tick(&s->floorGame, &fin, &fout);
+        for (int i = 0; i < fout.monsterCount; ++i) Enemies_SpawnAt(fout.monsters[i], s->window.currentFloor, true);
+        Enemies_SetRage(FloorGame_Rage(&s->floorGame));
+        Floor_ElevatorDoorSet(s->map, FloorGame_ElevatorPassable(&s->floorGame));       // the elevator's door is part of the map
         if (fout.elevatorArrived && s->seq == SEQ_NONE) { s->seq = SEQ_FADING; s->seqDoor = -1; s->fadeOut = 0.0f; }
         if (fout.killPlayer && s->player.alive) { NetVitals_Kill(&s->vit); SyncAlive(s); Say(s, "THE FLOOR GAVE WAY"); }
     }
@@ -606,7 +614,6 @@ void GameSim_Step(GameSim *s, SimCmd cmd)
     if (s->player.alive) NetVitals_Tick(&s->vit, VitalsConfig_Get(), dt, false);                // the health that comes back by itself after a while without a hit
     DrainInventory(s);
     ++s->steps;
-    SimOut_Bind(NULL);
     if (restart) RestartRun(s);
 }
 
@@ -639,14 +646,13 @@ void GameSim_InitSized(GameSim *s, uint32_t towerSeed, int tiles)
 
 void GameSim_Begin(GameSim *s)
 {
-    SimOut_Bind(&s->events);
     SpawnEnemiesForFloor(s->map, s->window.currentFloor);
     SpawnFloorSwarm(s, s->map, s->window.currentFloor);
     Arsenal_Init(&s->arsenal);
     Inventory_Init(&s->inv);
     SpawnFloorPickups(s, s->map, s->window.currentFloor);
     SimEvents_Push(&s->events, SIMEV_FLOOR, s->window.currentFloor);
-    FloorGame_NewFloor(s->map, s->window.currentFloor, false, false);
+    BeginClock(s, s->map, false, false);
     if (Floor_ElevatorSocket(s->map)) Floor_ElevatorDoorSet(s->map, false);
     {
         Vector3 spawn;
@@ -657,7 +663,6 @@ void GameSim_Begin(GameSim *s)
     }
     s->prevEye = s->player.camera.position;
     s->prevAim = s->player.aimBlend; s->prevLean = s->player.leanBlend;
-    SimOut_Bind(NULL);
 }
 
 // ---- testing tools (docs/cheats.md, "Single play") -------------------------------------------------------------------
@@ -666,7 +671,6 @@ void GameSim_JumpToFloor(GameSim *s, int floorNumber, int tiles)
     if (floorNumber < 1) floorNumber = 1;
     if (tiles < FLOOR_TILES_MIN) tiles = FLOOR_TILES_MIN;
     if (tiles > FLOOR_TILES_MAX) tiles = FLOOR_TILES_MAX;
-    SimOut_Bind(&s->events);
     const uint32_t seed = s->window.towerSeed;
     FloorWindow_InitSized(&s->window, seed, floorNumber, tiles);
     s->map = FloorWindow_Current(&s->window);
@@ -674,7 +678,6 @@ void GameSim_JumpToFloor(GameSim *s, int floorNumber, int tiles)
     s->invOpen = false;
     RespawnPlayer(s);                              // the start of the floor, full health, its monsters, swarm, pickups and clock, the screen fading in
     SimEvents_Push(&s->events, SIMEV_FLOOR, s->window.currentFloor);
-    SimOut_Bind(NULL);
 }
 
 void GameSim_CheatToggle(GameSim *s, unsigned flag) { s->cheat ^= flag; }
@@ -723,7 +726,7 @@ bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id)
 bool GameSim_CheatToConsole(GameSim *s)
 {
     float x, z;
-    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&x, &z)) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&s->floorGame, &x, &z)) return false;
     TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, s->player.yaw);
     s->prevEye = s->player.camera.position;
     return true;
@@ -773,7 +776,7 @@ bool GameSim_CheatToElevator(GameSim *s)
 bool GameSim_CheatToGenerator(GameSim *s)
 {
     float x, z;
-    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_GeneratorPosition(&x, &z)) return false;
+    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_GeneratorPosition(&s->floorGame, &x, &z)) return false;
     TeleportPlayer(&s->player, (Vector3){ x + 1.2f, 0.0f, z }, -1.5708f);
     s->prevEye = s->player.camera.position;
     return true;
@@ -790,16 +793,16 @@ bool GameSim_CheatToSpawn(GameSim *s, int room)
 
 void GameSim_CheatToDoor(GameSim *s) { GameSim_CheatToPortal(s, 0); }
 
-void GameSim_CheatPowerOn(GameSim *s) { FloorGame_CheatPowerOn(); (void)s; }
+void GameSim_CheatPowerOn(GameSim *s) { FloorGame_CheatPowerOn(&s->floorGame); }
 
 void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev)
 {
-    *nearGen = s->seq == SEQ_NONE && s->player.alive && FloorGame_NearGenerator(s->player.position);
+    *nearGen = s->seq == SEQ_NONE && s->player.alive && FloorGame_NearGenerator(&s->floorGame, s->player.position);
     *elev = 0;
-    if (s->seq != SEQ_NONE || !s->player.alive || FloorGame_ElevatorPhase() == 0) return;
+    if (s->seq != SEQ_NONE || !s->player.alive || FloorGame_ElevatorPhase(&s->floorGame) == 0) return;
     const bool inside = Floor_ElevatorInside(s->map, s->player.position.x, s->player.position.z, s->player.position.y);
     if (!inside && !Floor_ElevatorNearButton(s->map, s->player.position.x, s->player.position.z, s->player.position.y)) return;
-    const int ph = FloorGame_ElevatorPhase();
+    const int ph = FloorGame_ElevatorPhase(&s->floorGame);
     if (ph == ELEV_SHUT && !inside) *elev = 1;
     else if (ph == ELEV_OPEN && inside) *elev = 2;
     else if (ph == ELEV_LOCKED) *elev = 3;

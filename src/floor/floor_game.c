@@ -14,26 +14,15 @@
 #include "../dungeon/stair_collision.h"
 #include "../dungeon/staircase.h"
 #include "../dungeon/floor_elevator.h"
-#include "../enemies/enemy_manager.h"
-#include "../sim/sim_events.h"
 #include "floor_config.h"
-#include "floor_run.h"
 
 extern const MdixBaked g_bakedFloor;                 // config_baked.c, written by tools/mdix_bake.mjs
 
 #define RUN_TICK_SECS (1.0f / 30.0f)                 // the clock's rules run 30 times a second, whatever the frame rate
 #define RUN_MAX_STEPS_PER_FRAME 5
 
-static FloorRun  g_run;
-static FixedStep g_step;
-static bool      g_cleared = true;
-static uint32_t  g_calls = 1;
-static float     g_doorX = 73.0f, g_doorZ = 13.5f;
-static int       g_doorN = 1;
-static float     g_doorsX[4], g_doorsZ[4];                               // the plan position of every portal that is built (round R5)
-static bool      g_elevArrived = false;
-static float     g_liftDoorX = 0.0f, g_liftDoorZ = 0.0f, g_liftOutX = 0.0f, g_liftOutZ = 0.0f;   // the elevator door and the way out of it (for the lamp and the button)
-static float     g_waveX = 73.0f, g_waveZ = 13.5f, g_waveR = -1.0f;      // the collapse wave, for whoever draws the floor (FloorGame_CollapseWave)
+static void Say(SimEventQueue *q, const char *text) { if (q) SimEvents_PushToast(q, text); }
+static void Chime(SimEventQueue *q, SimSound sound, int arg) { if (q) SimEvents_PushSound(q, sound, arg); }
 
 void FloorGame_Register(void) { GameConfig_RegisterExtra("assets/config/floor.mdix", &g_bakedFloor, FloorConfig_LoadFrom); }
 
@@ -53,7 +42,7 @@ static uint32_t Mix(uint32_t h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; 
 static void PlaceConsole(const FloorMap *map, int floorNumber, float *outX, float *outZ)
 {
     if (Floor_ConsolePoint(map, outX, outZ)) return;
-    static int cand[MAP_MAX * MAP_MAX];
+    static int cand[MAP_MAX * MAP_MAX];              // scratch only (64 KB, not for the stack): nothing in it outlives the call
     const int W = map->w, H = map->h;
     for (int pass = 0; pass < 2; ++pass) {
         int n = 0;
@@ -74,22 +63,19 @@ static void PlaceConsole(const FloorMap *map, int floorNumber, float *outX, floa
     *outX = 44.0f; *outZ = 44.0f;
 }
 
-void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared, bool viaElevator)
+void FloorGame_NewFloor(FloorGame *f, const FloorMap *map, int floorNumber, bool cleared, bool viaElevator, SimEventQueue *events)
 {
-    g_cleared = cleared;
-    g_elevArrived = false;
-    FixedStep_Init(&g_step, RUN_TICK_SECS, RUN_MAX_STEPS_PER_FRAME);
-    Enemies_SetRage(1.0f);
-    g_waveX = g_waveZ = 0.0f; g_waveR = -1.0f;
-    g_doorN = 0;
+    f->live = !cleared;
+    FixedStep_Init(&f->step, RUN_TICK_SECS, RUN_MAX_STEPS_PER_FRAME);
+    f->waveX = f->waveZ = 0.0f; f->waveR = -1.0f;
+    f->doorCount = 0;
     for (int c = 0; c < CORNERS; ++c) {                       // one portal per staircase that is built
         if (!Floor_StairActive(map, c)) continue;
         float px, py, pz, yaw;
         Stair_PortalPoint(map, c, &px, &py, &pz, &yaw);
-        g_doorsX[g_doorN] = px; g_doorsZ[g_doorN] = pz; ++g_doorN;
+        f->doorsX[f->doorCount] = px; f->doorsZ[f->doorCount] = pz; ++f->doorCount;
     }
-    if (g_doorN == 0) { g_doorsX[0] = 0.0f; g_doorsZ[0] = 0.0f; g_doorN = 1; }
-    g_doorX = g_doorsX[0]; g_doorZ = g_doorsZ[0];
+    if (f->doorCount == 0) { f->doorsX[0] = 0.0f; f->doorsZ[0] = 0.0f; f->doorCount = 1; }
     if (cleared) return;
     float cx, cz;
     PlaceConsole(map, floorNumber, &cx, &cz);
@@ -98,150 +84,153 @@ void FloorGame_NewFloor(const FloorMap *map, int floorNumber, bool cleared, bool
         for (int x = 0; x < map->w; ++x) {
             if (Floor_GroundBlocked(map, x, z)) continue;
             float near = 1e9f;
-            for (int i = 0; i < g_doorN; ++i) {
-                const float d = hypotf((float)x * TILE_SIZE - g_doorsX[i], (float)z * TILE_SIZE - g_doorsZ[i]);
+            for (int i = 0; i < f->doorCount; ++i) {
+                const float d = hypotf((float)x * TILE_SIZE - f->doorsX[i], (float)z * TILE_SIZE - f->doorsZ[i]);
                 if (d < near) near = d;
             }
             if (near > far) far = near;
         }
-    FloorRun_Begin(&g_run, FloorConfig_Get(), cx, cz, g_doorX, g_doorZ, far + 6.0f);
-    FloorRun_SetDoors(&g_run, g_doorN, g_doorsX, g_doorsZ, far + 6.0f);       // the front starts a little beyond the farthest floor, so the first seconds are safe anywhere
+    FloorRun_Begin(&f->run, FloorConfig_Get(), cx, cz, f->doorsX[0], f->doorsZ[0], far + 6.0f);
+    FloorRun_SetDoors(&f->run, f->doorCount, f->doorsX, f->doorsZ, far + 6.0f);       // the front starts a little beyond the farthest floor, so the first seconds are safe anywhere
     float gx, gz;
-    if (Floor_PowerPoint(map, &gx, &gz)) FloorRun_SetGenerator(&g_run, gx, gz);
+    if (Floor_PowerPoint(map, &gx, &gz)) FloorRun_SetGenerator(&f->run, gx, gz);
     if (Floor_ElevatorSocket(map)) {
         const Socket *k = Floor_ElevatorSocket(map);
-        Floor_ElevatorDoorPoint(map, &g_liftDoorX, &g_liftDoorZ);
-        g_liftOutX = k->dir == DIR_EAST ? 1.0f : (k->dir == DIR_WEST ? -1.0f : 0.0f);
-        g_liftOutZ = k->dir == DIR_SOUTH ? 1.0f : (k->dir == DIR_NORTH ? -1.0f : 0.0f);
-        FloorRun_SetElevator(&g_run, map->elevatorX, map->elevatorZ);
-        if (viaElevator) FloorRun_ArriveByElevator(&g_run);   // arrived by elevator: the door stays open while anyone is in the car
+        Floor_ElevatorDoorPoint(map, &f->liftDoorX, &f->liftDoorZ);
+        f->liftOutX = k->dir == DIR_EAST ? 1.0f : (k->dir == DIR_WEST ? -1.0f : 0.0f);
+        f->liftOutZ = k->dir == DIR_SOUTH ? 1.0f : (k->dir == DIR_NORTH ? -1.0f : 0.0f);
+        FloorRun_SetElevator(&f->run, map->elevatorX, map->elevatorZ);
+        if (viaElevator) FloorRun_ArriveByElevator(&f->run);   // arrived by elevator: the door stays open while anyone is in the car
     }
-    SimOut_Toast("FIND THE CONSOLE. HOLD USE THERE TO UNLOCK THE STAIRS AND THE ELEVATOR");
+    Say(events, "FIND THE CONSOLE. HOLD USE THERE TO UNLOCK THE STAIRS AND THE ELEVATOR");
 }
 
-bool FloorGame_NearConsole(Vector3 p)
+float FloorGame_Rage(const FloorGame *f) { return f->live && FloorRun_DoorOpen(&f->run) ? f->run.cfg.rageSpeed : 1.0f; }
+
+bool FloorGame_NearConsole(const FloorGame *f, Vector3 p)
 {
-    if (g_cleared || g_run.phase != RUN_EXPLORING) return false;
-    return p.y < 1.5f && hypotf(p.x - g_run.consoleX, p.z - g_run.consoleZ) <= g_run.cfg.reach;
+    if (!f->live || f->run.phase != RUN_EXPLORING) return false;
+    return p.y < 1.5f && hypotf(p.x - f->run.consoleX, p.z - f->run.consoleZ) <= f->run.cfg.reach;
 }
 
-bool FloorGame_ConsolePosition(float *x, float *z)
+bool FloorGame_ConsolePosition(const FloorGame *f, float *x, float *z)
 {
-    if (g_cleared) return false;
-    *x = g_run.consoleX; *z = g_run.consoleZ;
+    if (!f->live) return false;
+    *x = f->run.consoleX; *z = f->run.consoleZ;
     return true;
 }
 
-// One monster, called by the console: on open ground 7 to 11 m from it, already hunting.
-static void CallMonster(const FloorMap *map, int floorNumber, float centreX, float centreZ)
+// One monster, called by the console or the generator: on open ground 7 to 11 m from it. The host spawns it, already hunting.
+static void CallMonster(FloorGame *f, const FloorMap *map, float centreX, float centreZ, FloorGameOut *out)
 {
     for (int tries = 0; tries < 12; ++tries) {
-        const uint32_t h = Mix(g_calls++ * 2654435761u + map->seed);
+        const uint32_t h = Mix(++f->calls * 2654435761u + map->seed);
         const float ang = (float)(h % 628) * 0.01f, dist = 7.0f + (float)((h >> 10) % 40) * 0.1f;
         const float x = centreX + cosf(ang) * dist, z = centreZ + sinf(ang) * dist;
         if (x < 2.0f || z < 2.0f || x > (float)(map->w - 2) * TILE_SIZE || z > (float)(map->h - 2) * TILE_SIZE) continue;
         if (Blocked(map, x, z, 0.8f)) continue;
-        Enemies_SpawnAt((Vector3){ x, 0.0f, z }, floorNumber, true);
+        if (out->monsterCount < RUN_EVENT_CAP) out->monsters[out->monsterCount++] = (Vector3){ x, 0.0f, z };
         return;
     }
 }
 
-// What follows a step (or a frame with no step): do what the rules asked for, lock or open the door, let the floor fall, see who is on it.
-static void Settle(const FloorGameIn *in, FloorGameOut *out)
+// What follows a step (or a frame with no step): do what the rules asked for, let the floor fall, see who is on it.
+static void Settle(FloorGame *f, const FloorGameIn *in, FloorGameOut *out)
 {
+    SimEventQueue *q = in->events;
     RunEvent ev;
-    while (FloorRun_PopEvent(&g_run, &ev)) {
+    while (FloorRun_PopEvent(&f->run, &ev)) {
         switch (ev.kind) {
-            case RUN_EV_CONSOLE_START: SimOut_Sound(SIMSND_CONSOLE_START, 0); break;
-            case RUN_EV_MONSTER:       CallMonster(in->map, in->floorNumber, g_run.consoleX, g_run.consoleZ); break;
-            case RUN_EV_UNLOCKED:      SimOut_Sound(SIMSND_UNLOCKED, 0); SimOut_Toast(g_run.elev != ELEV_NONE ? "TERMINAL DONE. THE PORTALS OPEN WHEN THE CLOCK ENDS. THE ELEVATOR NEEDS POWER" : "STAIRS UNLOCKED. THE PORTALS OPEN WHEN THE CLOCK ENDS"); break;
-            case RUN_EV_COUNT:         SimOut_Sound(SIMSND_COUNT_TICK, (int)ev.value); break;
-            case RUN_EV_DOOR_OPEN:     Enemies_SetRage(g_run.cfg.rageSpeed); SimOut_Toast("THE PORTALS ARE OPEN. GET OUT"); break;
-            case RUN_EV_GEN_START:     SimOut_Sound(SIMSND_CONSOLE_START, 0); SimOut_Toast("THE GENERATOR IS STARTING. IT IS LOUD"); break;
-            case RUN_EV_GEN_MONSTER:   CallMonster(in->map, in->floorNumber, g_run.genX, g_run.genZ); break;
-            case RUN_EV_POWER_ON:      SimOut_Sound(SIMSND_UNLOCKED, 0); SimOut_Toast("THE POWER IS ON"); break;
-            case RUN_EV_ELEV_READY:    SimOut_Sound(SIMSND_UNLOCKED, 0); SimOut_Toast("THE ELEVATOR IS READY"); break;
-            case RUN_EV_ELEV_OPEN:     SimOut_Sound(SIMSND_DOOR, 0); break;
-            case RUN_EV_ELEV_CLOSE:    SimOut_Sound(SIMSND_DOOR, 0); break;
-            case RUN_EV_ELEV_MOVE:     SimOut_Sound(SIMSND_COLLAPSE, 0); SimOut_Toast("THE ELEVATOR MOVES"); break;
-            case RUN_EV_ELEV_ARRIVE:   g_elevArrived = true; break;
-            case RUN_EV_COLLAPSE_BEGIN: SimOut_Sound(SIMSND_COLLAPSE, 0); break;
+            case RUN_EV_CONSOLE_START: Chime(q, SIMSND_CONSOLE_START, 0); break;
+            case RUN_EV_MONSTER:       CallMonster(f, in->map, f->run.consoleX, f->run.consoleZ, out); break;
+            case RUN_EV_UNLOCKED:      Chime(q, SIMSND_UNLOCKED, 0); Say(q, f->run.elev != ELEV_NONE ? "TERMINAL DONE. THE PORTALS OPEN WHEN THE CLOCK ENDS. THE ELEVATOR NEEDS POWER" : "STAIRS UNLOCKED. THE PORTALS OPEN WHEN THE CLOCK ENDS"); break;
+            case RUN_EV_COUNT:         Chime(q, SIMSND_COUNT_TICK, (int)ev.value); break;
+            case RUN_EV_DOOR_OPEN:     Say(q, "THE PORTALS ARE OPEN. GET OUT"); break;       // the monsters speed up: FloorGame_Rage
+            case RUN_EV_GEN_START:     Chime(q, SIMSND_CONSOLE_START, 0); Say(q, "THE GENERATOR IS STARTING. IT IS LOUD"); break;
+            case RUN_EV_GEN_MONSTER:   CallMonster(f, in->map, f->run.genX, f->run.genZ, out); break;
+            case RUN_EV_POWER_ON:      Chime(q, SIMSND_UNLOCKED, 0); Say(q, "THE POWER IS ON"); break;
+            case RUN_EV_ELEV_READY:    Chime(q, SIMSND_UNLOCKED, 0); Say(q, "THE ELEVATOR IS READY"); break;
+            case RUN_EV_ELEV_OPEN:     Chime(q, SIMSND_DOOR, 0); break;
+            case RUN_EV_ELEV_CLOSE:    Chime(q, SIMSND_DOOR, 0); break;
+            case RUN_EV_ELEV_MOVE:     Chime(q, SIMSND_COLLAPSE, 0); Say(q, "THE ELEVATOR MOVES"); break;
+            case RUN_EV_ELEV_ARRIVE:   out->elevatorArrived = true; break;
+            case RUN_EV_COLLAPSE_BEGIN: Chime(q, SIMSND_COLLAPSE, 0); break;
             default: break;
         }
     }
 
-    g_waveX = g_doorX; g_waveZ = g_doorZ; g_waveR = g_run.phase == RUN_COLLAPSING ? g_run.waveRadius : -1.0f;
-    if (in->alive && FloorRun_Gone(&g_run, in->player.x, in->player.z)) out->killPlayer = true;
-    out->elevatorArrived = g_elevArrived;
-    g_elevArrived = false;
+    f->waveX = f->doorsX[0]; f->waveZ = f->doorsZ[0]; f->waveR = f->run.phase == RUN_COLLAPSING ? f->run.waveRadius : -1.0f;
+    if (in->alive && FloorRun_Gone(&f->run, in->player.x, in->player.z)) out->killPlayer = true;
 }
 
 // The generator and the elevator for one step (round R5).
-static void StepSites(const FloorGameIn *in, float dt)
+static void StepSites(FloorGame *f, const FloorGameIn *in, float dt)
 {
-    const bool nearGen = in->alive && FloorGame_NearGenerator(in->player);
-    FloorRun_StepPower(&g_run, dt, nearGen, in->useHeldAny && nearGen);
+    const bool nearGen = in->alive && FloorGame_NearGenerator(f, in->player);
+    FloorRun_StepPower(&f->run, dt, nearGen, in->useHeldAny && nearGen);
     const bool inside = in->alive && Floor_ElevatorInside(in->map, in->player.x, in->player.z, in->player.y);
-    if (in->usePressed && in->alive && g_run.elev != ELEV_NONE && (inside || Floor_ElevatorNearButton(in->map, in->player.x, in->player.z, in->player.y)))
-        FloorRun_ElevatorPress(&g_run, inside);
-    FloorRun_StepElevator(&g_run, dt, inside ? 1 : 0);
+    if (in->usePressed && in->alive && f->run.elev != ELEV_NONE && (inside || Floor_ElevatorNearButton(in->map, in->player.x, in->player.z, in->player.y)))
+        FloorRun_ElevatorPress(&f->run, inside);
+    FloorRun_StepElevator(&f->run, dt, inside ? 1 : 0);
 }
 
-void FloorGame_CheatPowerOn(void) { if (!g_cleared) FloorRun_ForcePower(&g_run); }
-bool FloorGame_PortalOpen(void) { return g_cleared || FloorRun_DoorOpen(&g_run); }
-bool FloorGame_NearGenerator(Vector3 p)
+void FloorGame_CheatPowerOn(FloorGame *f) { if (f->live) FloorRun_ForcePower(&f->run); }
+bool FloorGame_PortalOpen(const FloorGame *f) { return !f->live || FloorRun_DoorOpen(&f->run); }
+bool FloorGame_NearGenerator(const FloorGame *f, Vector3 p)
 {
-    if (g_cleared || g_run.power != POWER_OFF) return false;
-    return p.y < 1.5f && hypotf(p.x - g_run.genX, p.z - g_run.genZ) <= g_run.cfg.reach;
+    if (!f->live || f->run.power != POWER_OFF) return false;
+    return p.y < 1.5f && hypotf(p.x - f->run.genX, p.z - f->run.genZ) <= f->run.cfg.reach;
 }
-bool  FloorGame_GeneratorPosition(float *x, float *z) { if (g_cleared || g_run.power == POWER_NONE) return false; *x = g_run.genX; *z = g_run.genZ; return true; }
-int   FloorGame_PowerPhase(void) { return g_cleared ? 0 : (int)g_run.power; }
-float FloorGame_GeneratorProgress(void) { return g_cleared ? 0.0f : g_run.genProgress; }
-float FloorGame_PowerLeft(void) { return g_cleared || g_run.power != POWER_RUNNING ? 0.0f : g_run.genRunLeft; }
-int   FloorGame_ElevatorPhase(void) { return g_cleared ? 0 : (int)g_run.elev; }
-float FloorGame_ElevatorOpen01(void) { return g_cleared ? 0.0f : FloorRun_ElevatorOpen01(&g_run); }
-bool  FloorGame_ElevatorPassable(void) { return FloorGame_ElevatorOpen01() > 0.3f; }
-int   FloorGame_CollapseCentres(float *cx, float *cz) { for (int i = 0; i < g_doorN; ++i) { cx[i] = g_doorsX[i]; cz[i] = g_doorsZ[i]; } return g_doorN; }
+bool  FloorGame_GeneratorPosition(const FloorGame *f, float *x, float *z) { if (!f->live || f->run.power == POWER_NONE) return false; *x = f->run.genX; *z = f->run.genZ; return true; }
+int   FloorGame_PowerPhase(const FloorGame *f) { return f->live ? (int)f->run.power : 0; }
+float FloorGame_GeneratorProgress(const FloorGame *f) { return f->live ? f->run.genProgress : 0.0f; }
+float FloorGame_PowerLeft(const FloorGame *f) { return f->live && f->run.power == POWER_RUNNING ? f->run.genRunLeft : 0.0f; }
+int   FloorGame_ElevatorPhase(const FloorGame *f) { return f->live ? (int)f->run.elev : 0; }
+float FloorGame_ElevatorOpen01(const FloorGame *f) { return f->live ? FloorRun_ElevatorOpen01(&f->run) : 0.0f; }
+bool  FloorGame_ElevatorPassable(const FloorGame *f) { return FloorGame_ElevatorOpen01(f) > 0.3f; }
+int   FloorGame_CollapseCentres(const FloorGame *f, float *cx, float *cz) { for (int i = 0; i < f->doorCount; ++i) { cx[i] = f->doorsX[i]; cz[i] = f->doorsZ[i]; } return f->doorCount; }
+
+static void ClearOut(FloorGameOut *out) { out->killPlayer = false; out->elevatorArrived = false; out->monsterCount = 0; }
 
 // One step of the clock, for a game that already runs its rules on fixed steps (src/sim): in->dt is not used, the step is
 // always RUN_TICK_SECS, which is the game's own step.
-void FloorGame_Tick(const FloorGameIn *in, FloorGameOut *out)
+void FloorGame_Tick(FloorGame *f, const FloorGameIn *in, FloorGameOut *out)
 {
-    out->killPlayer = false; out->elevatorArrived = false;
-    if (g_cleared) return;
-    const bool reach = in->alive && FloorGame_NearConsole(in->player);
-    FloorRun_Step(&g_run, RUN_TICK_SECS, reach, in->useHeld && reach);
-    StepSites(in, RUN_TICK_SECS);
-    Settle(in, out);
+    ClearOut(out);
+    if (!f->live) return;
+    const bool reach = in->alive && FloorGame_NearConsole(f, in->player);
+    FloorRun_Step(&f->run, RUN_TICK_SECS, reach, in->useHeld && reach);
+    StepSites(f, in, RUN_TICK_SECS);
+    Settle(f, in, out);
 }
 
 // The same from frame time: the clock keeps its own accumulator and takes as many steps as the time is worth.
-void FloorGame_Frame(const FloorGameIn *in, FloorGameOut *out)
+void FloorGame_Frame(FloorGame *f, const FloorGameIn *in, FloorGameOut *out)
 {
-    out->killPlayer = false; out->elevatorArrived = false;
-    if (g_cleared) return;
-    const bool reach = in->alive && FloorGame_NearConsole(in->player);
-    const int steps = FixedStep_Advance(&g_step, in->dt);
-    for (int i = 0; i < steps; ++i) { FloorRun_Step(&g_run, g_step.step, reach, in->useHeld && reach); StepSites(in, g_step.step); }
-    Settle(in, out);
+    ClearOut(out);
+    if (!f->live) return;
+    const bool reach = in->alive && FloorGame_NearConsole(f, in->player);
+    const int steps = FixedStep_Advance(&f->step, in->dt);
+    for (int i = 0; i < steps; ++i) { FloorRun_Step(&f->run, f->step.step, reach, in->useHeld && reach); StepSites(f, in, f->step.step); }
+    Settle(f, in, out);
 }
 
 // The collapse wave as the last step left it: centre and radius (a negative radius is no wave). The caller hands it to the renderer.
-void FloorGame_CollapseWave(float *cx, float *cz, float *radius) { *cx = g_waveX; *cz = g_waveZ; *radius = g_waveR; }
+void FloorGame_CollapseWave(const FloorGame *f, float *cx, float *cz, float *radius) { *cx = f->waveX; *cz = f->waveZ; *radius = f->live ? f->waveR : -1.0f; }
 
 // ---- drawing the console ------------------------------------------------------------------------------------
-static void DrawSites(Vector3 viewer, float time);
-void FloorGame_Draw(Vector3 viewer, float time)
+static void DrawSites(const FloorGame *f, Vector3 viewer, float time);
+void FloorGame_Draw(const FloorGame *f, Vector3 viewer, float time)
 {
-    if (g_cleared) return;
-    DrawSites(viewer, time);
-    const float cx = g_run.consoleX, cz = g_run.consoleZ;
+    if (!f->live) return;
+    DrawSites(f, viewer, time);
+    const float cx = f->run.consoleX, cz = f->run.consoleZ;
     if (hypotf(viewer.x - cx, viewer.z - cz) > 45.0f) return;
 
-    const bool done = g_run.phase != RUN_EXPLORING;
-    const float pulse = 0.5f + 0.5f * sinf(time * (g_run.holding ? 9.0f : 3.0f));
+    const bool done = f->run.phase != RUN_EXPLORING;
+    const float pulse = 0.5f + 0.5f * sinf(time * (f->run.holding ? 9.0f : 3.0f));
     const Color amber = { 230, 150, 30, 255 }, green = { 60, 230, 110, 255 };
-    const float k = done ? 1.0f : g_run.progress;
+    const float k = done ? 1.0f : f->run.progress;
     const Color screen = { (unsigned char)(amber.r + (green.r - amber.r) * k), (unsigned char)(amber.g + (green.g - amber.g) * k),
                            (unsigned char)(amber.b + (green.b - amber.b) * k), 255 };
 
@@ -253,46 +242,46 @@ void FloorGame_Draw(Vector3 viewer, float time)
 }
 
 // The generator and the elevator's lamp, in the 3D view (round R5).
-static void DrawSites(Vector3 viewer, float time)
+static void DrawSites(const FloorGame *f, Vector3 viewer, float time)
 {
     const Color red = { 220, 40, 40, 255 }, amber = { 230, 150, 30, 255 }, green = { 60, 230, 110, 255 }, cyan = { 90, 200, 255, 255 };
-    if (g_run.power != POWER_NONE && hypotf(viewer.x - g_run.genX, viewer.z - g_run.genZ) < 45.0f) {
-        const float gx = g_run.genX, gz = g_run.genZ;
-        const bool running = g_run.power == POWER_RUNNING, on = g_run.power == POWER_ON;
-        const float pulse = 0.5f + 0.5f * sinf(time * (running ? 14.0f : (g_run.genHolding ? 9.0f : 2.5f)));
+    if (f->run.power != POWER_NONE && hypotf(viewer.x - f->run.genX, viewer.z - f->run.genZ) < 45.0f) {
+        const float gx = f->run.genX, gz = f->run.genZ;
+        const bool running = f->run.power == POWER_RUNNING, on = f->run.power == POWER_ON;
+        const float pulse = 0.5f + 0.5f * sinf(time * (running ? 14.0f : (f->run.genHolding ? 9.0f : 2.5f)));
         const Color lamp = on ? green : (running ? amber : red);
         DrawCube((Vector3){ gx, 0.5f, gz }, 1.5f, 1.0f, 1.0f, (Color){ 46, 48, 56, 255 });                               // the engine
         DrawCube((Vector3){ gx, 1.1f, gz }, 1.1f, 0.2f, 0.8f, (Color){ 70, 72, 80, 255 });                               // its cowling
         DrawCube((Vector3){ gx - 0.3f, 1.35f, gz }, 0.1f, 0.5f, 0.1f, (Color){ 60, 60, 66, 255 });                       // an exhaust
-        DrawCube((Vector3){ gx, 0.35f + 0.25f * g_run.genProgress, gz + 0.52f }, 0.9f * (on ? 1.0f : g_run.genProgress), 0.12f, 0.06f, green);   // a bar that fills as it is worked
+        DrawCube((Vector3){ gx, 0.35f + 0.25f * f->run.genProgress, gz + 0.52f }, 0.9f * (on ? 1.0f : f->run.genProgress), 0.12f, 0.06f, green);   // a bar that fills as it is worked
         DrawCube((Vector3){ gx, 3.0f, gz }, 0.14f, 3.6f, 0.14f, Fade(lamp, on ? 0.9f : (0.35f + 0.5f * pulse)));        // a pillar of light so it can be found in the dark
     }
-    if (g_run.elev != ELEV_NONE && hypotf(viewer.x - g_liftDoorX, viewer.z - g_liftDoorZ) < 45.0f) {
+    if (f->run.elev != ELEV_NONE && hypotf(viewer.x - f->liftDoorX, viewer.z - f->liftDoorZ) < 45.0f) {
         Color lamp = red;
-        switch (g_run.elev) {
+        switch (f->run.elev) {
             case ELEV_SHUT: lamp = amber; break;
             case ELEV_OPENING: case ELEV_OPEN: lamp = green; break;
             case ELEV_CLOSING: case ELEV_MOVING: lamp = (sinf(time * 8.0f) > 0.0f) ? cyan : (Color){ 20, 60, 80, 255 }; break;
-            case ELEV_LOCKED: lamp = g_run.elevT > 0.0f ? green : red; break;
+            case ELEV_LOCKED: lamp = f->run.elevT > 0.0f ? green : red; break;
             default: break;
         }
-        const float lx = g_liftDoorX + g_liftOutX * 1.1f, lz = g_liftDoorZ + g_liftOutZ * 1.1f;
-        DrawCube((Vector3){ lx, 2.75f, lz }, g_liftOutX != 0.0f ? 0.12f : 0.9f, 0.25f, g_liftOutZ != 0.0f ? 0.12f : 0.9f, lamp);          // the lamp over the door
-        const float sx = -g_liftOutZ, sz = g_liftOutX;                                                                                       // the button, on the wall beside the door
-        DrawCube((Vector3){ lx + sx * 2.2f, 1.2f, lz + sz * 2.2f }, g_liftOutX != 0.0f ? 0.1f : 0.3f, 0.3f, g_liftOutZ != 0.0f ? 0.1f : 0.3f, lamp);
+        const float lx = f->liftDoorX + f->liftOutX * 1.1f, lz = f->liftDoorZ + f->liftOutZ * 1.1f;
+        DrawCube((Vector3){ lx, 2.75f, lz }, f->liftOutX != 0.0f ? 0.12f : 0.9f, 0.25f, f->liftOutZ != 0.0f ? 0.12f : 0.9f, lamp);          // the lamp over the door
+        const float sx = -f->liftOutZ, sz = f->liftOutX;                                                                                       // the button, on the wall beside the door
+        DrawCube((Vector3){ lx + sx * 2.2f, 1.2f, lz + sz * 2.2f }, f->liftOutX != 0.0f ? 0.1f : 0.3f, 0.3f, f->liftOutZ != 0.0f ? 0.1f : 0.3f, lamp);
     }
 }
 
-int FloorGame_Phase(void)
+int FloorGame_Phase(const FloorGame *f)
 {
-    if (g_cleared) return 0;
-    return g_run.phase == RUN_EXPLORING ? 1 : (g_run.phase == RUN_COUNTDOWN ? 2 : 3);
+    if (!f->live) return 0;
+    return f->run.phase == RUN_EXPLORING ? 1 : (f->run.phase == RUN_COUNTDOWN ? 2 : 3);
 }
-float FloorGame_ConsoleProgress(void) { return g_cleared ? 0.0f : g_run.progress; }
-bool  FloorGame_ConsoleHeld(void) { return !g_cleared && g_run.holding; }
-float FloorGame_CountdownLeft(void) { return g_cleared ? 0.0f : FloorRun_CountdownLeft(&g_run); }
-float FloorGame_CollapseLeft01(void)
+float FloorGame_ConsoleProgress(const FloorGame *f) { return f->live ? f->run.progress : 0.0f; }
+bool  FloorGame_ConsoleHeld(const FloorGame *f) { return f->live && f->run.holding; }
+float FloorGame_CountdownLeft(const FloorGame *f) { return f->live ? FloorRun_CountdownLeft(&f->run) : 0.0f; }
+float FloorGame_CollapseLeft01(const FloorGame *f)
 {
-    if (g_cleared || g_run.phase != RUN_COLLAPSING || g_run.maxRadius <= 0.0f) return 1.0f;
-    return g_run.waveRadius / g_run.maxRadius;
+    if (!f->live || f->run.phase != RUN_COLLAPSING || f->run.maxRadius <= 0.0f) return 1.0f;
+    return f->run.waveRadius / f->run.maxRadius;
 }

@@ -9,6 +9,8 @@ Everything in `assets/` that the studio did not make itself is listed here, with
 | PSX First Person Arms (Free) | `assets/models/arms/arms_rig.glb` | `psx-first-person-arms-free-game-assets.zip`, uploaded 2026-12-18; source page: **to be added** | free game asset (the zip has no licence file); check whether credit is required |
 | Free 3D Modular Game Assets For Prototyping | `assets/models/modular/` (from the pack's FBX, run through `tools/convert_model.sh` and `tools/glb_bake.py`) | Rgsdev (rgsdev83@gmail.com, @rgs_dev), uploaded by the owner 2026-12-18 | **CC0**, public domain, free for any project including commercial, credit not required (`assets/models/modular/LICENSE_CC0.txt`) |
 
+The arms and the two guns are also in the game as `src/weapons/vm_data.h`, baked from those files by `tools/vm_bake.py` (the guns recoloured, the AK's stock flattened).
+
 **To do:** add the page address of each download and copy its licence wording here. If a licence asks for credit, it goes in the game's credits screen too.
 
 **Not unpacked yet:** `SBS - Horror Texture Pack 128x128` (a `.rar`, uploaded 2026-12-18; texturing waits). Its licence is to be read when it is opened.

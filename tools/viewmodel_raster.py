@@ -7,7 +7,7 @@
 # buffer and near-plane clipping. Needs Python 3 with numpy and Pillow.
 #   1. Build tests/weapons_headless.c (build line in its header) and run it with VM_DUMP=/tmp/vm: it writes /tmp/vm_<pose>.txt.
 #   2. python3 tools/viewmodel_raster.py /tmp/vm shotgun_idle,rifle_fire /tmp/sheet.png cam,side,top
-# import sys, math
+import sys, math
 import numpy as np
 from PIL import Image, ImageDraw
 

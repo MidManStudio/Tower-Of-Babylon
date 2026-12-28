@@ -40,12 +40,4 @@ void SimEvents_PushSound(SimEventQueue *q, SimSound sound, int arg);
 void SimEvents_PushToast(SimEventQueue *q, const char *text);
 bool SimEvents_Pop(SimEventQueue *q, SimEvent *out);       // oldest first; false when empty
 
-// For code that runs inside a step but knows nothing of the simulation that owns it (the stair clock, floor/floor_game.c): it calls
-// these, and they post to whichever queue is bound (the simulation binds its own at the start of every call and unbinds at the end).
-// With nothing bound they do nothing, so a test or a tool can run that code with no queue at all. One queue is bound at a time
-// (module-global, like the monsters and the shots: one simulation per process).
-void SimOut_Bind(SimEventQueue *q);
-void SimOut_Toast(const char *text);
-void SimOut_Sound(SimSound sound, int arg);
-
 #endif

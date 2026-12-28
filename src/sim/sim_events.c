@@ -6,7 +6,6 @@
 
 #include <string.h>
 
-static SimEventQueue *g_bound = 0;
 
 void SimEvents_Clear(SimEventQueue *q) { q->head = q->count = 0; q->dropped = 0; }
 
@@ -56,7 +55,3 @@ bool SimEvents_Pop(SimEventQueue *q, SimEvent *out)
     --q->count;
     return true;
 }
-
-void SimOut_Bind(SimEventQueue *q) { g_bound = q; }
-void SimOut_Toast(const char *text) { if (g_bound) SimEvents_PushToast(g_bound, text); }
-void SimOut_Sound(SimSound sound, int arg) { if (g_bound) SimEvents_PushSound(g_bound, sound, arg); }

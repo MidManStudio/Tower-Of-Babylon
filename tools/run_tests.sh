@@ -66,4 +66,7 @@ else echo "SKIP  tests/glb_bake_test.py (python3 is not installed)"; fi
 if command -v python3 >/dev/null 2>&1; then
   if PYTHONDONTWRITEBYTECODE=1 python3 tests/prop_bake_test.py >/dev/null 2>&1; then echo "PASS  tests/prop_bake_test.py (tools/prop_bake.py: the primitives, a spec, a .glb part, every refusal, and that src/dungeon/prop_data.h is what the spec bakes to)"; else echo "FAIL  tests/prop_bake_test.py (run it to see which check)"; fail=1; fi
 else echo "SKIP  tests/prop_bake_test.py (python3 is not installed)"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if PYTHONDONTWRITEBYTECODE=1 python3 tools/vm_bake.py --check >/dev/null 2>&1; then echo "PASS  tools/vm_bake.py --check (src/weapons/vm_data.h is what the arm and gun models bake to)"; else echo "FAIL  tools/vm_bake.py --check: run python3 tools/vm_bake.py"; fail=1; fi
+else echo "SKIP  tools/vm_bake.py --check (python3 is not installed)"; fi
 exit $fail

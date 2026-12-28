@@ -6,7 +6,7 @@ The owner's goal: **single play and multiplayer end up as one game that uses the
 
 Single play is a **one-player session**: the same server code, hosted in the same process, with the player's screen as its only client (no sockets: the loopback transport exists). Then there is one rules module, `GameSim` made to take several players, and "single play" is `players = 1`. Today they are two programs of rules:
 
-- `GameSim` (single play): one player, with the monsters, projectiles, pickups, props and the stair clock kept at file scope in their own modules (one simulation per process: `sim.md`, "For multiplayer").
+- `GameSim` (single play): one player, with the monsters, projectiles, pickups and props kept at file scope in their own modules (one simulation per process: `sim.md`, "For multiplayer").
 - the netcode (`NetServer` + `NetSim_Step` + `NetGear` + `NetVitals` + `gvex_world`): the movement, creatures on Flecs, shots, vitals and items, written for several players.
 
 **Every parity step should therefore move a rule into a module both can call**, not re-write it for the server. The two that already are: `items.mdix` (`item_types.c`) and `QuickUse_Fill` (`quick_use.c`); the others to do are the inventory itself, the stair/floor rules, the creatures' numbers (`monsters.mdix`) and the weapons' feel. When the last rule is shared, `GameSim` and `NetServer` are the same thing.
@@ -38,7 +38,7 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 The stairs are instance code (they take the `FloorMap`), so a client, a server and the single player share them, and `play_ui.c` draws the four flights with no
 code of its own. `FloorRun` (pure rules, no raylib) now holds the portals, the generator and the elevator, so a server can host the same rules; `floor_elevator.h`
-is header only and works on any `FloorMap`. What is still two paths: `FloorGame` (the single player's adapter, with process-global state) is the only caller of
+is header only and works on any `FloorMap`. What is still two paths: `FloorGame` (the single player's adapter, one instance per world since merge WP1) is the only caller of
 `FloorRun`; `NetServer` does not run the clock, the portals, the generator or the elevator, and does not replicate them; its creature world (`gvex_world.c`) still
 walks with `EnemyWalk_Blocked` (the stairs closed) and measures by plan distance (a ghoul under a deck can reach a player on it). Next: give `NetServer` a `FloorRun` and
 send its phase, the generator's progress and the elevator's state in the snapshot; start players in `Floor_SpawnRoomFor(map, team, teams)` (today room 0).

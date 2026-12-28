@@ -399,7 +399,7 @@ int main(void)
         // the console and the stairs door
         BootSized(5, 64);
         GameSim_JumpToFloor(&sim, 2, 128);
-        Check(GameSim_CheatToConsole(&sim) && FloorGame_NearConsole(sim.player.position), "go to the console: the player is within reach of it (on a floor of 128)");
+        Check(GameSim_CheatToConsole(&sim) && FloorGame_NearConsole(&sim.floorGame, sim.player.position), "go to the console: the player is within reach of it (on a floor of 128)");
         GameSim_CheatToDoor(&sim);
         Check(Stair_PortalNear(sim.map, sim.player.position) >= 0, "go to the portal: the player is on a top landing, in reach of the portal");
         sim.seq = SEQ_FADING;
