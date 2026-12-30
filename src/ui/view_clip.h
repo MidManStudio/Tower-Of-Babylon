@@ -23,6 +23,8 @@ void ViewClip_Apply(const Camera3D *cam, double nearPlane, double farPlane);
 
 // Same field of view and aspect as the last Apply, new range. Flush the render batch first.
 void ViewClip_Reapply(double nearPlane, double farPlane);
+// The same with another field of view (vertical, degrees), for this projection only: the first person hands have their own.
+void ViewClip_ReapplyFov(double fovyDegrees, double nearPlane, double farPlane);
 
 // Clears only the depth buffer, so what is drawn next is tested against itself and never against
 // the world. Flushes the render batch first. Does nothing off the web.

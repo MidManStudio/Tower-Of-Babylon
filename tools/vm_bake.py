@@ -4,9 +4,10 @@
 # NOTICE: Full documentation, design decisions, and fix history for this file
 # live in docs/weapons.md, section "tools/vm_bake.py"
 # ============================================================================
-# Bakes the first person models into src/weapons/vm_data.h: the arms rig (assets/models/arms/arms_rig.glb: skin, the
-# finger poses taken from some of its clips, and its texture shrunk to 128x128 with 64 colours) and the two guns
-# (assets/models/guns/ak47.glb, deagle.glb). The game then needs no model loader. Standard library only (Termux).
+# Bakes the first person models into src/weapons/vm_data.h: the arms rig (assets/models/arms/arms_rig.glb: skin, normals, and
+# its animation clips frame by frame as a shoulder position and one rotation per bone) and the two guns (assets/models/guns).
+# The models are used as they were made (docs/art_direction.md): their own colours, normals and geometry. The arms' texture is
+# the pack's own assets/models/arms/arms_01.png, loaded by the game as it is. Standard library only (Termux).
 #   python3 tools/vm_bake.py           write src/weapons/vm_data.h
 #   python3 tools/vm_bake.py --check   fail when the file on disk is not what the models bake to
 import json, math, os, struct, sys, zlib
@@ -15,25 +16,21 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT = os.path.join(ROOT, "src/weapons/vm_data.h")
 
 # ---- the guns: how each file maps into "gun space" (x right, y up, z forward to the muzzle, origin in the middle of the grip, metres)
-# forward: the file's axis the muzzle points along. grip / muzzle / hand / mag are points in the file's own units (x, y).
-# back: how far behind the grip anything may reach (metres): the AK's stock would be a block against the lens, so it is flattened there.
+# forward: the file's axis the muzzle points along. grip / muzzle / hand / mag / sight are points in the file's own units (x, y).
+# split: a mesh of its own for the moving part: a node's name (the AK's magazine), or "slide" (the pieces wholly above slide_above).
 GUNS = [
-    dict(name="AK", file="assets/models/guns/ak47.glb", forward=+1, scale=0.105, grip=(-1.90, -0.15), muzzle=(4.72, 0.93),
-         hand=(1.55, 0.72), mag=(0.15, 0.05), sight=1.45, back=0.052, split="AKMag",
-         colours={"AKMagMat": (50, 52, 58), "AKBodyMetalMat": (84, 88, 98), "AKBodyWoodMat": (112, 72, 46)}),
-    dict(name="DEAGLE", file="assets/models/guns/deagle.glb", forward=-1, scale=0.034, grip=(2.75, -0.90), muzzle=(-4.90, 2.05),
-         hand=(2.75, -1.60), mag=(2.90, -2.60), sight=2.80, back=0.080, split=None,
-         colours={"Deagle": (78, 82, 94)}),
+    dict(name="AK", file="assets/models/guns/ak47.glb", forward=+1, scale=0.095, grip=(-1.90, -0.15), muzzle=(4.72, 0.93),
+         hand=(1.55, 0.72), mag=(0.15, 0.05), sight=(4.42, 1.45), split="AKMag", part="MAG"),
+    dict(name="DEAGLE", file="assets/models/guns/deagle.glb", forward=-1, scale=0.031, grip=(2.75, -0.90), muzzle=(-4.90, 2.05),
+         hand=(2.75, -1.60), mag=(2.90, -2.60), sight=(-4.45, 2.80), split="slide", slide_above=0.98, part="SLIDE"),
 ]
 
-# ---- the arms are posed by forward kinematics in the game, joint by joint. A finger joint's "curl" runs from 0 (the flat hand of the bind
-# pose) to 1 (where this clip has it: a closed fist), so the only thing taken from the rig's animations is that fist.
-FIST = ("guard_idle", 0.0)
+# ---- the clips taken from the rig, and how many frames a second of each is kept (the game blends between frames)
+CLIPS = [("GUARD_IDLE", "guard_idle", 15), ("GUARD_DRAW", "guard_draw", 30), ("JAB_R", "jab.R", 30), ("JAB_L", "jab.L", 30),
+         ("KNIFE_IDLE", "knife_idle", 15), ("KNIFE_DRAW", "knife_draw", 30), ("SLASH", "knife_hit_01", 30), ("STAB", "knife_hit_02", 30),
+         ("FINGER_GUN", "finger_gun_idle", 2)]
 FINGERS = ["palm.01", "f_index.01", "f_index.02", "f_index.03", "thumb.01", "thumb.02", "thumb.03", "palm.02", "f_middle.01", "f_middle.02",
            "f_middle.03", "palm.03", "f_ring.01", "f_ring.02", "f_ring.03", "palm.04", "f_pinky.01", "f_pinky.02", "f_pinky.03"]
-TEX = 128
-SLEEVE = 1.75      # a sleeve covers the arm from the shoulder to here (1 the elbow, 2 the wrist); triangles crossing it are cut
-COLOURS = 64
 
 # ---------------------------------------------------------------- glTF
 FMT = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
@@ -195,109 +192,44 @@ def png_rgb(data):
     return w, h, rows
 
 
-def shrink(w, h, rows, size):
-    k, out = w // size, []
-    for y in range(size):
-        for x in range(size):
-            px = [rows[y * k + j][x * k + i] for j in range(k) for i in range(k)]
-            out.append(tuple((sum(p[c] for p in px) + len(px) // 2) // len(px) for c in range(3)))
-    return out
+def srgb(c):
+    """A glTF colour factor (linear light) as the screen colour it is meant to look like."""
+    out = []
+    for v in c[:3]:
+        v = max(0.0, min(1.0, v))
+        out.append(int(round((12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055) * 255)))
+    return tuple(out)
 
 
-def median_cut(pixels, n):
-    boxes = [list(pixels)]
-    while len(boxes) < n:
-        def spread(b):
-            return max(((max(p[c] for p in b) - min(p[c] for p in b), c) for c in range(3)))
-        best = max(range(len(boxes)), key=lambda i: (spread(boxes[i])[0] * len(boxes[i]), -i))
-        if spread(boxes[best])[0] == 0:
-            break
-        c = spread(boxes[best])[1]
-        b = sorted(boxes[best], key=lambda p: (p[c], p))
-        boxes[best:best + 1] = [b[:len(b) // 2], b[len(b) // 2:]]
-    pal = [tuple((sum(p[c] for p in b) + len(b) // 2) // len(b) for c in range(3)) for b in boxes]
-    pal += [pal[-1]] * (n - len(pal))
-    memo = {}
-    idx = []
-    for p in pixels:
-        if p not in memo:
-            memo[p] = min(range(n), key=lambda i: sum((p[c] - pal[i][c]) ** 2 for c in range(3)))
-        idx.append(memo[p])
-    return pal, idx
+def snorm8(v):
+    return max(-127, min(127, int(round(v * 127))))
 
 
 # ---------------------------------------------------------------- arms
-def cut_sleeve(verts, tris):
-    """Splits every triangle that crosses the end of the sleeve, so the cloth has a clean edge. Returns the triangles, which of
-    them are under cloth, and the edges of the cut (a, b as the cloth's triangle runs them)."""
-    made = {}
-
-    def meet(a, b):
-        key = (min(a, b), max(a, b))
-        if key not in made:
-            p, q = verts[key[0]], verts[key[1]]
-            t = (SLEEVE - p["along"]) / (q["along"] - p["along"])
-            weights = {}
-            for v, k in ((p, 1.0 - t), (q, t)):
-                for bone, w in zip(v["j"], v["w"]):
-                    if w:
-                        weights[bone] = weights.get(bone, 0.0) + w * k
-            top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:4]
-            total = sum(w for _, w in top)
-            ws = [int(round(w / total * 255)) for _, w in top]
-            ws[0] += 255 - sum(ws)
-            js = [b for b, _ in top]
-            made[key] = len(verts)
-            verts.append(dict(p=tuple(x + (y - x) * t for x, y in zip(p["p"], q["p"])), uv=tuple(int(round(x + (y - x) * t)) for x, y in zip(p["uv"], q["uv"])),
-                              j=js + [0] * (4 - len(js)), w=ws + [0] * (4 - len(ws)), side=p["side"], along=SLEEVE))
-        return made[key]
-
-    out, sleeve, cuff = [], [], []
-    for tri in tris:
-        ring = []                                   # the triangle's outline with the points where it crosses the cut put in
-        for k in range(3):
-            a, b = tri[k], tri[(k + 1) % 3]
-            ring.append(a)
-            if (verts[a]["along"] - SLEEVE) * (verts[b]["along"] - SLEEVE) < 0:
-                ring.append(meet(a, b))
-        for cloth in (True, False):
-            poly = [i for i in ring if (verts[i]["along"] <= SLEEVE if cloth else verts[i]["along"] >= SLEEVE)]
-            if len(poly) < 3 or all(verts[i]["along"] == SLEEVE for i in poly):
-                continue
-            for k in range(1, len(poly) - 1):
-                out.append((poly[0], poly[k], poly[k + 1]))
-                sleeve.append(1 if cloth else 0)
-            if cloth:
-                for k in range(len(poly)):
-                    a, b = poly[k], poly[(k + 1) % len(poly)]
-                    if verts[a]["along"] == SLEEVE and verts[b]["along"] == SLEEVE:
-                        cuff.append((a, b))
-    return out, sleeve, cuff
-
-
 def bake_arms():
     g = Glb(os.path.join(ROOT, "assets/models/arms/arms_rig.glb"))
     joints = g.j["skins"][0]["joints"]
     node_of = {g.nodes[i]["name"]: i for i in joints}
     bind = {name: g.glob(i) for name, i in node_of.items()}
-    at = lambda name: tuple(bind[name][r][3] for r in range(3))
+    at = lambda m: tuple(m[r][3] for r in range(3))
     sides = []
     for s in ("R", "L"):
         bones = ["upper_arm." + s, "forearm." + s, "hand." + s] + [f + "." + s for f in FINGERS]
         parents = [-1, 0, 1]
         for f in FINGERS:
             parents.append(bones.index(g.nodes[g.parent[node_of[f + "." + s]]]["name"]))
-        sides.append(dict(s=s, bones=bones, parents=parents, pos=[at(b) for b in bones],
-                          finger=unit(sub(at("f_middle.01." + s), at("hand." + s))),
-                          across=unit(sub(at("f_pinky.01." + s), at("f_index.01." + s)))))
+        p = lambda b: at(bind[b])
+        sides.append(dict(s=s, bones=bones, parents=parents, pos=[p(b) for b in bones],
+                          finger=unit(sub(p("f_middle.01." + s), p("hand." + s))),
+                          across=unit(sub(p("f_pinky.01." + s), p("f_index.01." + s)))))
 
     prim = g.j["meshes"][0]["primitives"][0]
     a = prim["attributes"]
-    pos, uv = g.acc(a["POSITION"]), g.acc(a["TEXCOORD_0"])
+    pos, nrm, uv = g.acc(a["POSITION"]), g.acc(a["NORMAL"]), g.acc(a["TEXCOORD_0"])
     jj, ww = g.acc(a["JOINTS_0"]), g.acc(a["WEIGHTS_0"])
     idx = [v[0] for v in g.acc(prim["indices"])]
     verts = []
-    for p, t, j4, w4 in zip(pos, uv, jj, ww):
+    for p, n, t, j4, w4 in zip(pos, nrm, uv, jj, ww):
         side = 0 if p[0] < 0 else 1                        # the rig looks along +Z, so its right arm is at -x
         sd = sides[side]
         weights = {}
@@ -312,37 +244,41 @@ def bake_arms():
         ws = [int(round(w / total * 255)) for _, w in top]
         ws[0] += 255 - sum(ws)
         js = [b for b, _ in top]
-        js += [0] * (4 - len(js))
-        ws += [0] * (4 - len(ws))
-        # how far along the arm the vertex is: 0 the shoulder joint, 1 the elbow, 2 the wrist, more in the hand
-        u, f, h = sd["pos"][0], sd["pos"][1], sd["pos"][2]
-        seg = lambda o, e: sum(x * y for x, y in zip(sub(p, o), sub(e, o))) / sum(x * x for x in sub(e, o))
-        along = seg(u, f) if seg(u, f) < 1.0 else 1.0 + max(0.0, seg(f, h))
-        verts.append(dict(p=p, uv=(int(round((t[0] % 1.0) * 255)), int(round((t[1] % 1.0) * 255))), j=js, w=ws, side=side,
-                          along=along))
-    tris, sleeve, cuff = cut_sleeve(verts, [tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)])
-    order = sorted(range(len(tris)), key=lambda k: verts[tris[k][0]]["side"])      # the right arm's triangles, then the left's (stable)
-    tris, sleeve = [tris[k] for k in order], [sleeve[k] for k in order]
-    cuff.sort(key=lambda e: verts[e[0]]["side"])
+        verts.append(dict(p=p, n=unit(n), uv=(int(round((t[0] % 1.0) * 65535)), int(round((t[1] % 1.0) * 65535))),
+                          j=js + [0] * (4 - len(js)), w=ws + [0] * (4 - len(ws)), side=side))
+    tris = [tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)]
+    tris.sort(key=lambda t: verts[t[0]]["side"])           # the right arm's triangles, then the left's (stable)
 
-    fist = []
-    for sd in sides:
-        posed = g.sample(*FIST)
-        hand_b = rotation(bind["hand." + sd["s"]])
-        hand_p = rotation(g.glob(node_of["hand." + sd["s"]], posed))
-        # each bone's turn away from the bind pose relative to the hand, then relative to its parent (what forward kinematics chains)
-        turn = [None, None, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]]
-        for name in sd["bones"][3:]:
-            fp = rotation(g.glob(node_of[name], posed))
-            turn.append(mul(mul(mul(hand_b, transpose(hand_p)), fp), transpose(rotation(bind[name]))))
-        fist.append([quat(mul(transpose(turn[sd["parents"][k]]), turn[k])) for k in range(3, len(sd["bones"]))])
-    finger_bones = [[sides[0]["bones"].index("%s.%02d.R" % (n, j)) for j in (1, 2, 3)] for n in ("thumb", "f_index", "f_middle", "f_ring", "f_pinky")]
+    # The clips. A frame is, for each arm, where the upper arm starts (rig space) and one rotation per bone: the upper arm's
+    # turn away from the bind pose, then every other bone's relative to its parent (what forward kinematics chains).
+    clips = []
+    for name, clip, fps in CLIPS:
+        an = [x for x in g.j["animations"] if x["name"] == clip]
+        if not an:
+            raise SystemExit("the rig has no clip %r" % clip)
+        seconds = max(v[0] for sm in an[0]["samplers"] for v in g.acc(sm["input"]))
+        count = max(2, int(round(seconds * fps)) + 1)
+        frames = []
+        for k in range(count):
+            posed = g.sample(clip, k / (count - 1))
+            row = []
+            for sd in sides:
+                world = {}
+                turn = []
+                for b in sd["bones"]:
+                    world[b] = g.glob(node_of[b], posed)
+                    turn.append(mul(rotation(world[b]), transpose(rotation(bind[b]))))
+                q = [quat(turn[0])] + [quat(mul(transpose(turn[sd["parents"][i]]), turn[i])) for i in range(1, len(sd["bones"]))]
+                row.append(dict(shoulder=at(world[sd["bones"][0]]), q=q, hand=at(world[sd["bones"][2]])))
+            frames.append(row)
+        clips.append(dict(name=name, seconds=seconds, frames=frames))
 
-    img = g.j["images"][0]
-    bv = g.j["bufferViews"][img["bufferView"]]
-    png = g.bin[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
-    pal, pix = median_cut(shrink(*png_rgb(png), TEX), COLOURS)
-    return dict(sides=sides, verts=verts, tris=tris, sleeve=sleeve, cuff=cuff, fist=fist, fingers=finger_bones, pal=pal, pix=pix)
+    img = os.path.join(ROOT, "assets/models/arms/arms_01.png")
+    w, h, rows_ = png_rgb(open(img, "rb").read())
+    n = w * h
+    mean = tuple((sum(p[c] for r in rows_ for p in r) + n // 2) // n for c in range(3))
+    finger_bones = [[sides[0]["bones"].index("%s.%02d.R" % (nm, j)) for j in (1, 2, 3)] for nm in ("thumb", "f_index", "f_middle", "f_ring", "f_pinky")]
+    return dict(sides=sides, verts=verts, tris=tris, clips=clips, fingers=finger_bones, mean=mean)
 
 
 # ---------------------------------------------------------------- guns
@@ -353,12 +289,15 @@ def gun_tris(g):
         n = g.nodes[i]
         m2 = mul(m, local(n))
         if "mesh" in n:
+            normal_m = rotation(m2)
             for pr in g.j["meshes"][n["mesh"]]["primitives"]:
                 pos = [xf(m2, p) for p in g.acc(pr["attributes"]["POSITION"])]
+                nrm = [unit([sum(normal_m[r][c] * p[c] for c in range(3)) for r in range(3)]) for p in g.acc(pr["attributes"]["NORMAL"])]
                 idx = [v[0] for v in g.acc(pr["indices"])]
-                mat = g.j["materials"][pr["material"]]["name"]
+                pbr = g.j["materials"][pr["material"]].get("pbrMetallicRoughness", {})
+                material = srgb(pbr.get("baseColorFactor", [1, 1, 1, 1])) + (int(round(pbr.get("metallicFactor", 1.0) * 255)), int(round(pbr.get("roughnessFactor", 1.0) * 255)))
                 for k in range(0, len(idx), 3):
-                    out.append((n.get("name"), mat, [pos[idx[k]], pos[idx[k + 1]], pos[idx[k + 2]]]))
+                    out.append((n.get("name"), material, [pos[idx[k + c]] for c in range(3)], [nrm[idx[k + c]] for c in range(3)]))
         for c in n.get("children", []):
             walk(c, m2)
 
@@ -368,42 +307,64 @@ def gun_tris(g):
     return out
 
 
+def pieces(tris):
+    """Which connected piece (by shared corners) each triangle belongs to."""
+    parent = {}
+
+    def root(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    keys = [[tuple(round(c, 3) for c in p) for p in t[2]] for t in tris]
+    for k in keys:
+        parent[root(k[0])] = root(k[1])
+        parent[root(k[1])] = root(k[2])
+    return [root(k[0]) for k in keys]
+
+
 def bake_guns():
     colours, meshes, points = [], [], []
     for spec in GUNS:
         g = Glb(os.path.join(ROOT, spec["file"]))
         s, f, (gx, gy) = spec["scale"], spec["forward"], spec["grip"]
         to = lambda x, y, z: (z * f * s, (y - gy) * s, (x - gx) * f * s)       # right = forward x up
-        groups = [[], []] if spec["split"] else [[]]
-        for node, mat, tri in gun_tris(g):
-            if mat not in spec["colours"]:
-                raise SystemExit("%s: no colour for material %r" % (spec["file"], mat))
-            c = spec["colours"][mat]
-            if c not in colours:
-                colours.append(c)
-            pts = []
-            for p in tri:
+        turn = lambda n: (n[2] * f, n[1], n[0] * f)
+        tris = gun_tris(g)
+        if spec["split"] == "slide":
+            piece = pieces(tris)
+            low = {}
+            for t, k in zip(tris, piece):
+                low[k] = min(low.get(k, 1e9), min(p[1] for p in t[2]))
+            moving = [low[k] >= spec["slide_above"] for k in piece]
+        else:
+            moving = [t[0] == spec["split"] for t in tris]
+        groups = [[], []]
+        for (node, col, pts, nrm), m in zip(tris, moving):
+            if col not in colours:
+                colours.append(col)
+            corner = []
+            for p, n in zip(pts, nrm):
                 q = to(*p)
-                q = (q[0], q[1], max(q[2], -spec["back"]))
-                pts.append(tuple(int(round(v * 10000.0)) for v in q))
-            u, v = sub(pts[1], pts[0]), sub(pts[2], pts[0])
-            if (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) == (0, 0, 0):
-                continue                                                       # flattened to nothing
-            groups[1 if node == spec["split"] else 0].append((pts, colours.index(c)))
-        for part, tris in enumerate(groups):
+                nn = turn(n)
+                corner.append((int(round(q[0] * 10000)), int(round(q[1] * 10000)), int(round(q[2] * 10000)), snorm8(nn[0]), snorm8(nn[1]), snorm8(nn[2])))
+            groups[1 if m else 0].append((corner, colours.index(col)))
+        for part, group in enumerate(groups):
+            if not group:
+                raise SystemExit("%s: nothing in its %s mesh" % (spec["file"], spec["part"] if part else "body"))
             index, verts, faces = {}, [], []
-            for pts, c in tris:
+            for corner, c in group:
                 ids = []
-                for p in pts:
-                    if p not in index:
-                        index[p] = len(verts)
-                        verts.append(p)
-                    ids.append(index[p])
+                for v in corner:
+                    if v not in index:
+                        index[v] = len(verts)
+                        verts.append(v)
+                    ids.append(index[v])
                 faces.append((ids[0], ids[1], ids[2], c))
-            meshes.append(dict(name=spec["name"] + ("_MAG" if part else ""), verts=verts, faces=faces))
+            meshes.append(dict(name=spec["name"] + ("_" + spec["part"] if part else ""), verts=verts, faces=faces))
         pt = lambda xy: to(xy[0], xy[1], 0.0)
-        points.append(dict(name=spec["name"], muzzle=pt(spec["muzzle"]), hand=pt(spec["hand"]), mag=pt(spec["mag"]),
-                           sight=(spec["sight"] - gy) * s))
+        points.append(dict(name=spec["name"], muzzle=pt(spec["muzzle"]), hand=pt(spec["hand"]), mag=pt(spec["mag"]), sight=pt(spec["sight"])))
     return colours, meshes, points
 
 
@@ -433,11 +394,10 @@ def render():
     w("#define VM_ARM_VERTS %d" % len(arms["verts"]))
     w("#define VM_ARM_TRIS %d" % len(arms["tris"]))
     w("#define VM_ARM_RIGHT_TRIS %d" % sum(1 for t in arms["tris"] if arms["verts"][t[0]]["side"] == 0))
-    w("#define VM_ARM_CUFF_EDGES %d" % len(arms["cuff"]))
-    w("#define VM_TEX_SIZE %d" % TEX)
-    w("#define VM_TEX_COLOURS %d" % COLOURS)
+    w("static const uint8_t VM_SKIN_MEAN[3] = { %d, %d, %d };      // the texture's average, for where there is no texture" % arms["mean"])
     w("")
-    w("typedef struct { int16_t x, y, z; uint8_t u, v, bone[4], weight[4], side; } VmArmVert;        // position in 1/10000 m, bind pose")
+    w("// position in 1/10000 m (bind pose), normal x 127, texture place x 65535, four bones and their weights (of 255)")
+    w("typedef struct { int16_t x, y, z; int8_t nx, ny, nz; uint16_t u, v; uint8_t bone[4], weight[4], side; } VmArmVert;")
     w("typedef struct { int8_t parent[VM_ARM_BONES]; float pos[VM_ARM_BONES][3]; float finger[3], across[3]; } VmArmSide;")
     w("")
     w("static const VmArmSide VM_ARM_SIDE[2] = {")
@@ -449,67 +409,66 @@ def render():
     w("};")
     w("")
     w("static const VmArmVert VM_ARM_VERT[VM_ARM_VERTS] = {")
-    w(rows(["{%d,%d,%d,%d,%d,{%s},{%s},%d}" % (round(v["p"][0] * 10000), round(v["p"][1] * 10000), round(v["p"][2] * 10000), v["uv"][0], v["uv"][1],
-                                                  ",".join(map(str, v["j"])), ",".join(map(str, v["w"])), v["side"]) for v in arms["verts"]], 3))
+    w(rows(["{%d,%d,%d,%d,%d,%d,%d,%d,{%s},{%s},%d}" % (round(v["p"][0] * 10000), round(v["p"][1] * 10000), round(v["p"][2] * 10000),
+                                                       snorm8(v["n"][0]), snorm8(v["n"][1]), snorm8(v["n"][2]), v["uv"][0], v["uv"][1],
+                                                       ",".join(map(str, v["j"])), ",".join(map(str, v["w"])), v["side"]) for v in arms["verts"]], 2))
     w("};")
     w("")
     w("static const uint16_t VM_ARM_TRI[VM_ARM_TRIS][3] = {")
     w(rows(["{%d,%d,%d}" % t for t in arms["tris"]], 8))
     w("};")
-    w("static const uint8_t VM_ARM_SLEEVE[VM_ARM_TRIS] = {      // 1: under the sleeve")
-    w(rows([str(x) for x in arms["sleeve"]], 32))
-    w("};")
-    w("static const uint16_t VM_ARM_CUFF[VM_ARM_CUFF_EDGES][2] = {      // the sleeve's end, the right arm's edges first")
-    w(rows(["{%d,%d}" % e for e in arms["cuff"]], 8))
-    w("};")
-    w("")
-    w("// The closed fist: for each bone after the hand, its turn (x, y, z, w) away from the bind pose relative to its parent, in the bind axes.")
-    w("static const float VM_FIST_QUAT[2][VM_ARM_BONES - 3][4] = {")
-    for qs in arms["fist"]:
-        w("  {")
-        w(rows(["{%.5ff,%.5ff,%.5ff,%.5ff}" % tuple(q) for q in qs], 4))
-        w("  },")
-    w("};")
     w("// The bones of each finger, base to tip: thumb, index, middle, ring, little.")
     w("static const uint8_t VM_FINGER_BONE[5][3] = { %s };" % ", ".join("{%d,%d,%d}" % tuple(f) for f in arms["fingers"]))
     w("")
-    w("static const uint8_t VM_TEX_PALETTE[VM_TEX_COLOURS][3] = {")
-    w(rows(["{%d,%d,%d}" % c for c in arms["pal"]], 8))
-    w("};")
-    w("static const uint8_t VM_TEX_PIXELS[VM_TEX_SIZE * VM_TEX_SIZE] = {")
-    w(rows([str(i) for i in arms["pix"]], 32))
+    w("// ---- the rig's clips: per frame and arm, the shoulder (upper arm joint, rig space, 1/10000 m) and the bones' turns x 32767 ----")
+    w("typedef struct { int16_t shoulder[3]; int16_t q[VM_ARM_BONES][4]; } VmFrame;")
+    for c in arms["clips"]:
+        n = c["name"]
+        w("static const VmFrame VM_FRAMES_%s[][2] = {" % n)
+        for row in c["frames"]:
+            cells = []
+            for side in row:
+                sh = ",".join(str(int(round(v * 10000))) for v in side["shoulder"])
+                qs = ",".join("{%d,%d,%d,%d}" % tuple(int(round(v * 32767)) for v in q) for q in side["q"])
+                cells.append("{{%s},{%s}}" % (sh, qs))
+            w("    { %s }," % ", ".join(cells))
+        w("};")
+    for i, c in enumerate(arms["clips"]):
+        w("#define VM_CLIP_%s %d" % (c["name"], i))
+    w("#define VM_CLIP_COUNT %d" % len(arms["clips"]))
+    w("typedef struct { const VmFrame (*frame)[2]; int frames; float seconds; } VmClipData;")
+    w("static const VmClipData VM_CLIPS[VM_CLIP_COUNT] = {")
+    for c in arms["clips"]:
+        w("    { VM_FRAMES_%s, %d, %.6ff }," % (c["name"], len(c["frames"]), c["seconds"]))
     w("};")
     w("")
-    w("// ---- guns, in gun space: x right, y up, z forward, origin in the middle of the grip, 1/10000 m ----")
+    w("// ---- guns, in gun space: x right, y up, z forward, origin in the middle of the grip, 1/10000 m; normals x 127 ----")
     for i, m in enumerate(meshes):
         w("#define VM_MESH_%s %d" % (m["name"], i))
     w("#define VM_MESH_COUNT %d" % len(meshes))
     for p in points:
-        for key in ("muzzle", "hand", "mag"):
-            for axis, value in zip("XYZ", p[key]):
-                if axis != "X":
-                    w("#define VM_%s_%s_%s %.4ff" % (p["name"], key.upper(), axis, value))
-        w("#define VM_%s_SIGHT_Y %.4ff" % (p["name"], p["sight"]))
+        for key in ("muzzle", "hand", "mag", "sight"):
+            w("#define VM_%s_%s_Y %.4ff" % (p["name"], key.upper(), p[key][1]))
+            w("#define VM_%s_%s_Z %.4ff" % (p["name"], key.upper(), p[key][2]))
     w("")
-    w("static const uint8_t VM_GUN_COLOUR[%d][3] = {" % len(colours))
-    w(rows(["{%d,%d,%d}" % c for c in colours], 8))
+    w("static const uint8_t VM_GUN_COLOUR[%d][5] = {      // the files' own materials: colour, then metallic and roughness of 255" % len(colours))
+    w(rows(["{%d,%d,%d,%d,%d}" % c for c in colours], 8))
     w("};")
+    w("typedef struct { int16_t x, y, z; int8_t nx, ny, nz; } VmGunVert;")
     for m in meshes:
         n = m["name"]
-        w("#define VM_%s_VERTS %d" % (n, len(m["verts"])))
-        w("#define VM_%s_TRIS %d" % (n, len(m["faces"])))
-        w("static const int16_t VM_%s_VERT[VM_%s_VERTS][3] = {" % (n, n))
-        w(rows(["{%d,%d,%d}" % v for v in m["verts"]], 6))
+        w("static const VmGunVert VM_%s_VERT[%d] = {" % (n, len(m["verts"])))
+        w(rows(["{%d,%d,%d,%d,%d,%d}" % v for v in m["verts"]], 5))
         w("};")
-        w("static const uint16_t VM_%s_TRI[VM_%s_TRIS][4] = {   // three corners and a colour" % (n, n))
+        w("static const uint16_t VM_%s_TRI[%d][4] = {   // three corners and a colour" % (n, len(m["faces"])))
         w(rows(["{%d,%d,%d,%d}" % f for f in m["faces"]], 6))
         w("};")
     w("#define VM_MESH_VERTS_MAX %d" % max(len(m["verts"]) for m in meshes))
     w("")
-    w("typedef struct { const int16_t (*vert)[3]; const uint16_t (*tri)[4]; int verts, tris; } VmGunMesh;")
+    w("typedef struct { const VmGunVert *vert; const uint16_t (*tri)[4]; int verts, tris; } VmGunMesh;")
     w("static const VmGunMesh VM_MESH[VM_MESH_COUNT] = {")
     for m in meshes:
-        w("    { VM_%s_VERT, VM_%s_TRI, VM_%s_VERTS, VM_%s_TRIS }," % ((m["name"],) * 4))
+        w("    { VM_%s_VERT, VM_%s_TRI, %d, %d }," % (m["name"], m["name"], len(m["verts"]), len(m["faces"])))
     w("};")
     w("")
     w("#endif")

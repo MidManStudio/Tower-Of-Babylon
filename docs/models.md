@@ -57,7 +57,7 @@ Builds small `.glb` files (a skinned character with a given triangle count, heig
 - `tools/convert_model.sh in.fbx out.glb`: FBX to GLB with FBX2glTF (an x86-64 program: not on an ARM phone; on the phone, give Claude the `.fbx`).
 - `tools/glb_info.py file.glb ...`: triangles, size, joints, clips, materials; standard library only, so it runs in Termux. `tests/glb_info_test.py` checks it against these three files and some small ones it builds.
 
-**Wired in (`weapons.md`, "vm_model.h and vm_model.c"):** the arms and both guns are baked by `tools/vm_bake.py` and drawn by the view model; the two-handed rifle pose the pack lacks is made by the rig itself (forward and inverse kinematics), not by a clip. The text that follows is what that step needed, kept for the record. Swapping in these needed (1) the gun meshes put into the existing hand space (the procedural pistol's grip is at about (0.20, -0.25, 0.44), its muzzle at z = 0.74; the rifle's muzzle at z = 1.13) with the existing ADS, recoil, pump and muzzle flash kept, and (2) a decision on the hands: the arms pack has **no two-handed rifle pose** (only fists, knife swings and a right-hand "finger gun"), so a rifle or shotgun held in two hands needs either a custom clip or one hand drawn procedurally.
+**Wired in** (`weapons.md`, "viewmodel.h and viewmodel.c"): the bare hands and the pipe play the pack's own clips, and the two-handed holds the pack lacks are made on the same rig with inverse kinematics. See `art_direction.md` for how supplied models are to be treated.
 
 ## Modular prototyping pack (CC0) and `tools/glb_bake.py`
 

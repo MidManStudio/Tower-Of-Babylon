@@ -756,6 +756,15 @@ static void Frame(void)
         viewCam.fovy = PlayerViewFov(&g_sim.player, aimView);
         viewCam.up = PlayerViewUp(Vector3Normalize(dir), leanView);
     }
+    {   // The picture jolts with each shot. Only the picture: shots leave from the player's own camera, in the simulation.
+        float kickPitch, kickYaw;
+        Viewmodel_CameraKick((float)GetTime(), &kickPitch, &kickYaw);
+        Vector3 dir = Vector3Subtract(viewCam.target, viewCam.position);
+        const Vector3 right = Vector3Normalize(Vector3CrossProduct(dir, viewCam.up));
+        dir = Vector3RotateByAxisAngle(dir, right, kickPitch);
+        dir = Vector3RotateByAxisAngle(dir, viewCam.up, -kickYaw);
+        viewCam.target = Vector3Add(viewCam.position, dir);
+    }
     const AimFrame viewAim = Aim_FromCamera(&viewCam);
 
     const double tAi = GetTime();

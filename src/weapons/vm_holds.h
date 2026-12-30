@@ -8,44 +8,38 @@
 #include "vm_model.h"
 #include "weapons.h"
 
-// How each thing is held. A new weapon needs one row here (and its mesh or parts): no animation.
-// grip: the middle of what the hand holds, in metres, x right, y up, z forward. finger: the way the hand's fingers point from the
-// wrist before they curl. across: from the index knuckle to the little finger's. fingers: thumb, index, middle, ring, little,
-// each joint base to tip, 0 flat to 1 a closed fist.
-// For a gun grip is measured from the middle of the gun's own grip (gun space). For the bare hands and the pipe it is a point in
-// the view (the hands' own space: the camera at the origin), written for the right hand and mirrored for a left fist.
-typedef struct { Vector3 grip, finger, across; VmFingers fingers; } VmHold;
-typedef struct { VmHold right, left; } VmWeaponHold;
-
-#define VM_F(a, b, c) { a, b, c }
-#define VM_ALL(a)     { { VM_F(a, a, a), VM_F(a, a, a), VM_F(a, a, a), VM_F(a, a, a), VM_F(a, a, a) } }
-// a hand round a gun's grip: the index on the trigger, the rest closed
-#define VM_TRIGGER    { { VM_F(0.45f, 0.55f, 0.55f), VM_F(0.30f, 0.50f, 0.40f), VM_F(0.80f, 0.90f, 0.85f), VM_F(0.85f, 0.95f, 0.85f), VM_F(0.90f, 0.95f, 0.85f) } }
+// How each gun is carried and held. A new gun needs one row here (and its mesh in tools/vm_bake.py): no animation.
+// Positions are metres, x right, y up, z forward. hip: where the middle of the gun's grip is at the hip, from the eye.
+// A hold: grip is in gun space (from the middle of the gun's own grip), finger the way the fingers point from the wrist before
+// they curl, across from the index knuckle to the little finger's, and the fingers themselves are taken from one of the
+// pack's clips (the right hand's from the knife clip, a closed handle grip), opened by 0 (as the clip) to 1 (flat).
+typedef struct { Vector3 grip, finger, across; VmClip clip; float open; } VmHold;
+typedef struct {
+    Vector3 hip; float yaw, roll;     // radians: muzzle to the right, top to the right
+    float   adsGrip;                  // aimed: how far ahead of the eye the grip is (the sights are then put on the centre)
+    float   fov;                      // the hands' own vertical field of view, degrees
+    Vector3 shoulderL;                // the other arm's shoulder (a long gun's handguard is far: it comes from further forward)
+    VmHold  right, left;
+} VmWeaponHold;
 
 static const VmWeaponHold VM_HOLD[WEAPON_COUNT] = {
-    [WEAPON_HANDS] = {
-        .right = { {  0.200f, -0.225f, 0.475f }, {  0.00f, 0.50f, 1.00f }, {  0.75f, -0.66f,  0.00f }, VM_ALL(1.0f) },
-        .left  = { {  0.200f, -0.225f, 0.475f }, {  0.00f, 0.50f, 1.00f }, {  0.75f, -0.66f,  0.00f }, VM_ALL(1.0f) },
-    },
-    [WEAPON_PIPE] = {
-        // the right hand round the taped grip (its axis is the pipe's: across runs down it), the left a loose fist at the side
-        .right = { {  0.208f, -0.235f, 0.476f }, { -0.20f, -0.10f, 1.00f }, { -0.09f, -0.89f, -0.45f }, VM_ALL(0.90f) },
-        .left  = { {  0.205f, -0.270f, 0.450f }, {  0.00f,  0.15f, 1.00f }, {  0.75f, -0.66f,  0.00f }, VM_ALL(0.85f) },
-    },
     [WEAPON_PISTOL] = {
-        .right = { {  0.004f, -0.008f, 0.000f }, { -0.22f, 0.02f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_TRIGGER },
+        .hip = { 0.135f, -0.150f, 0.420f }, .yaw = -0.05f, .roll = 0.03f, .adsGrip = 0.400f, .fov = 62.0f, .shoulderL = { -0.200f, -0.360f, 0.020f },
+        .right = { {  0.004f, -0.008f, 0.000f }, { -0.22f, 0.02f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_POSE_KNIFE_IDLE, 0.00f },
         // the other hand cupped round the first from the left
-        .left  = { { -0.012f, -0.036f, 0.008f }, {  0.50f, 0.12f, 0.86f }, { 0.10f, -1.00f, -0.20f }, VM_ALL(0.66f) },
+        .left  = { { -0.012f, -0.036f, 0.008f }, {  0.50f, 0.12f, 0.86f }, { 0.10f, -1.00f, -0.20f }, VM_POSE_GUARD_IDLE, 0.20f },
     },
     [WEAPON_SHOTGUN] = {
-        .right = { {  0.004f, -0.004f, 0.000f }, { -0.22f, 0.05f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_TRIGGER },
+        .hip = { 0.155f, -0.180f, 0.345f }, .yaw = -0.09f, .roll = 0.05f, .adsGrip = 0.300f, .fov = 62.0f, .shoulderL = { -0.150f, -0.390f, 0.150f },
+        .right = { {  0.004f, -0.004f, 0.000f }, { -0.22f, 0.05f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_POSE_KNIFE_IDLE, 0.00f },
         // under the pump, palm up, fingers round the far side
-        .left  = { { -0.006f,  0.045f, 0.375f }, {  0.80f, 0.20f, 0.55f }, { 0.15f, -0.05f, -1.00f }, VM_ALL(0.62f) },
+        .left  = { { -0.006f,  0.045f, 0.375f }, {  0.48f, 0.34f, 0.81f }, { 0.60f, -0.05f, -0.80f }, VM_POSE_GUARD_IDLE, 0.35f },
     },
     [WEAPON_RIFLE] = {
-        .right = { {  0.004f, -0.004f, 0.000f }, { -0.22f, 0.05f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_TRIGGER },
+        .hip = { 0.150f, -0.168f, 0.385f }, .yaw = -0.09f, .roll = 0.05f, .adsGrip = 0.310f, .fov = 62.0f, .shoulderL = { -0.150f, -0.390f, 0.150f },
+        .right = { {  0.004f, -0.004f, 0.000f }, { -0.22f, 0.05f, 1.00f }, { 0.00f, -1.00f, -0.28f }, VM_POSE_KNIFE_IDLE, 0.00f },
         // under the wooden handguard (its height and distance come from the model: VmGun_Point(VM_GUN_AK, VM_POINT_HAND))
-        .left  = { { -0.006f, -0.012f, 0.000f }, {  0.80f, 0.20f, 0.55f }, { 0.15f, -0.05f, -1.00f }, VM_ALL(0.60f) },
+        .left  = { { -0.006f, -0.012f, 0.000f }, {  0.48f, 0.34f, 0.81f }, { 0.60f, -0.05f, -0.80f }, VM_POSE_GUARD_IDLE, 0.35f },
     },
 };
 

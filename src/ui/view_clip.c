@@ -38,6 +38,14 @@ void ViewClip_Reapply(double nearPlane, double farPlane)
     SetFrustum(nearPlane, farPlane);
 }
 
+void ViewClip_ReapplyFov(double fovyDegrees, double nearPlane, double farPlane)
+{
+    const double world = g_fovyRad;
+    g_fovyRad = fovyDegrees * (double)DEG2RAD;
+    SetFrustum(nearPlane, farPlane);
+    g_fovyRad = world;
+}
+
 void ViewClip_ClearDepth(void)
 {
     rlDrawRenderBatchActive();

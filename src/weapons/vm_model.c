@@ -10,12 +10,13 @@
 #include "rlgl.h"
 #include "vm_data.h"
 
-// A sleeve covers the arm from the shoulder to near the wrist (where is tools/vm_bake.py's SLEEVE) and stands this far off the skin.
-#define SLEEVE_PUFF   0.006f
 #define UNIT          0.0001f    // the baked positions are in tenths of a millimetre
+#define RIG_EYE_Y     1.743f     // where the pack's camera stands in the rig's own space
+#define SKIN_TEXTURE  "assets/models/arms/arms_01.png"     // the pack's own, as it is
 
 // does not compile when vm_data.h was baked for another number of arm bones (see VM_ARM_BONES in vm_model.h)
 typedef char vm_bones_match[sizeof(((VmArmSide *)0)->parent) == 22 ? 1 : -1];
+typedef char vm_clips_match[VM_CLIP_COUNT == (int)VM_POSE_COUNT && VM_MESH_COUNT == (int)VM_GUN_MESHES ? 1 : -1];
 
 // ---- vectors, rotations --------------------------------------------------------------------
 typedef struct { float m[9]; } M3;     // row major
@@ -70,16 +71,6 @@ static VmQuat QuatMul(VmQuat a, VmQuat b)
                      a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
 }
 
-// The same turn, t times as far (t may be more than 1, or negative).
-static VmQuat QuatPow(VmQuat q, float t)
-{
-    if (q.w < 0.0f) q = (VmQuat){ -q.x, -q.y, -q.z, -q.w };
-    const float half = acosf(q.w > 1.0f ? 1.0f : q.w), sn = sinf(half);
-    if (sn < 1e-5f) return (VmQuat){ 0, 0, 0, 1 };
-    const float k = sinf(half * t) / sn;
-    return (VmQuat){ q.x * k, q.y * k, q.z * k, cosf(half * t) };
-}
-
 // The rotation that takes the pair (bindDir, bindRef) onto (dir, ref): dir exactly, ref as near as the two right angles allow.
 static M3 Align(Vector3 bindDir, Vector3 bindRef, Vector3 dir, Vector3 ref)
 {
@@ -110,20 +101,6 @@ void VmArm_Turn(VmArmPose *pose, int bone, Vector3 axis, float radians)
     const Vector3 a = VUnit(axis, V(0, 1, 0));
     const float s = sinf(radians * 0.5f);
     pose->local[bone] = QuatMul(pose->local[bone], (VmQuat){ a.x * s, a.y * s, a.z * s, cosf(radians * 0.5f) });
-}
-
-void VmArm_Curl(VmArmPose *pose, VmSide side, const VmFingers *fingers)
-{
-    float amount[VM_ARM_BONES];
-    for (int i = 0; i < VM_ARM_BONES; ++i) amount[i] = 0.0f;
-    // the palm bone under a finger takes the finger's base amount; the index and the thumb share one, which takes the index's
-    for (int f = VM_LITTLE; f >= VM_INDEX; --f) amount[VM_ARM_SIDE[side].parent[VM_FINGER_BONE[f][0]]] = fingers->curl[f][0];
-    for (int f = 0; f < VM_FINGERS; ++f)
-        for (int j = 0; j < 3; ++j) amount[VM_FINGER_BONE[f][j]] = fingers->curl[f][j];
-    for (int i = VM_BONE_HAND + 1; i < VM_ARM_BONES; ++i) {
-        const float *q = VM_FIST_QUAT[side][i - 3];
-        pose->local[i] = QuatPow((VmQuat){ q[0], q[1], q[2], q[3] }, amount[i]);
-    }
 }
 
 // Forward kinematics: each bone's rotation-and-scale from the bind pose to the world, and where its joint is.
@@ -215,6 +192,87 @@ void VmArm_Reach(VmArmPose *pose, VmSide side, const VmReach *r)
     pose->local[VM_BONE_HAND] = QuatFromM(&handLocal);
 }
 
+// ---- clips ---------------------------------------------------------------------------------
+float VmClip_Seconds(VmClip clip) { return VM_CLIPS[clip].seconds; }
+
+static VmQuat Nlerp(VmQuat a, VmQuat b, float t)
+{
+    if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0f) b = (VmQuat){ -b.x, -b.y, -b.z, -b.w };
+    VmQuat q = { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t };
+    const float l = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    return l > 1e-6f ? (VmQuat){ q.x / l, q.y / l, q.z / l, q.w / l } : a;
+}
+
+static VmQuat Stored(const int16_t q[4]) { const float k = 1.0f / 32767.0f; return (VmQuat){ (float)q[0] * k, (float)q[1] * k, (float)q[2] * k, (float)q[3] * k }; }
+
+// The two frames either side of a time and how far between them.
+static float Frames(VmClip clip, float seconds, bool loop, int *a, int *b)
+{
+    const VmClipData *c = &VM_CLIPS[clip];
+    float u = c->seconds > 0.0f ? seconds / c->seconds : 0.0f;
+    if (loop) u -= floorf(u);
+    else u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+    const float at = u * (float)(c->frames - 1);
+    *a = (int)at; if (*a > c->frames - 2) *a = c->frames - 2;
+    *b = *a + 1;
+    return at - (float)*a;
+}
+
+void VmArm_Clip(VmArmPose *pose, VmSide side, VmClip clip, float seconds, bool loop, const VmView *view)
+{
+    int a, b;
+    const float t = Frames(clip, seconds, loop, &a, &b);
+    const VmFrame *fa = &VM_CLIPS[clip].frame[a][side], *fb = &VM_CLIPS[clip].frame[b][side];
+    for (int i = 0; i < VM_ARM_BONES; ++i) pose->local[i] = Nlerp(Stored(fa->q[i]), Stored(fb->q[i]), t);
+    // rig space to the world: the rig looks along +z with its right at -x
+    const M3 basis = { { -view->right.x, view->up.x, view->forward.x, -view->right.y, view->up.y, view->forward.y, -view->right.z, view->up.z, view->forward.z } };
+    const M3 upper = MFromQuat(pose->local[0]), world = MMul(&basis, &upper);
+    pose->local[0] = QuatFromM(&world);
+    Vector3 s;
+    s.x = ((float)fa->shoulder[0] + ((float)fb->shoulder[0] - (float)fa->shoulder[0]) * t) * UNIT;
+    s.y = ((float)fa->shoulder[1] + ((float)fb->shoulder[1] - (float)fa->shoulder[1]) * t) * UNIT - RIG_EYE_Y;
+    s.z = ((float)fa->shoulder[2] + ((float)fb->shoulder[2] - (float)fa->shoulder[2]) * t) * UNIT;
+    pose->shoulder = VAdd(view->eye, MApply(&basis, s));
+    pose->scale = 1.0f;
+}
+
+void VmArm_Blend(VmArmPose *pose, const VmArmPose *to, float weight)
+{
+    const float w = weight < 0.0f ? 0.0f : (weight > 1.0f ? 1.0f : weight);
+    for (int i = 0; i < VM_ARM_BONES; ++i) pose->local[i] = Nlerp(pose->local[i], to->local[i], w);
+    pose->shoulder = VAdd(pose->shoulder, VMul(VSub(to->shoulder, pose->shoulder), w));
+    pose->scale += (to->scale - pose->scale) * w;
+}
+
+void VmArm_Fingers(VmArmPose *pose, VmSide side, VmClip clip, float seconds, unsigned mask, float weight)
+{
+    int a, b;
+    const float t = Frames(clip, seconds, false, &a, &b);
+    const VmFrame *fa = &VM_CLIPS[clip].frame[a][side], *fb = &VM_CLIPS[clip].frame[b][side];
+    for (int f = 0; f < VM_FINGERS; ++f) {
+        if (!(mask & (1u << f))) continue;
+        // the finger's three joints, and for all but the thumb the palm bone under it
+        int bones[4] = { VM_FINGER_BONE[f][0], VM_FINGER_BONE[f][1], VM_FINGER_BONE[f][2], -1 };
+        if (f != VM_THUMB) bones[3] = VM_ARM_SIDE[side].parent[VM_FINGER_BONE[f][0]];
+        for (int k = 0; k < 4; ++k) {
+            const int i = bones[k];
+            if (i <= VM_BONE_HAND) continue;
+            if (weight >= 0.0f) pose->local[i] = Nlerp(pose->local[i], Nlerp(Stored(fa->q[i]), Stored(fb->q[i]), t), weight > 1.0f ? 1.0f : weight);
+            else pose->local[i] = Nlerp(pose->local[i], (VmQuat){ 0, 0, 0, 1 }, weight < -1.0f ? 1.0f : -weight);
+        }
+    }
+}
+
+void VmArm_Move(VmArmPose *pose, Vector3 pivot, Vector3 axis, float radians, Vector3 shift)
+{
+    const Vector3 a = VUnit(axis, V(0, 1, 0));
+    const float sn = sinf(radians * 0.5f);
+    const VmQuat q = { a.x * sn, a.y * sn, a.z * sn, cosf(radians * 0.5f) };
+    const M3 m = MFromQuat(q);
+    pose->shoulder = VAdd(VAdd(pivot, MApply(&m, VSub(pose->shoulder, pivot))), shift);
+    pose->local[0] = QuatMul(q, pose->local[0]);
+}
+
 // ---- skinning ------------------------------------------------------------------------------
 int VmModel_ArmVertexCount(void) { return VM_ARM_VERTS; }
 
@@ -240,18 +298,19 @@ void VmModel_Skin(const VmArmPose *pose, VmSide side, Vector3 *out)
 // ---- guns ----------------------------------------------------------------------------------
 Vector3 VmGun_Point(int mesh, VmGunPoint which)
 {
-    static const float AK[4][2]     = { { VM_AK_MUZZLE_Y, VM_AK_MUZZLE_Z }, { VM_AK_HAND_Y, VM_AK_HAND_Z }, { VM_AK_MAG_Y, VM_AK_MAG_Z }, { VM_AK_SIGHT_Y, VM_AK_MUZZLE_Z } };
+    static const float AK[4][2]     = { { VM_AK_MUZZLE_Y, VM_AK_MUZZLE_Z }, { VM_AK_HAND_Y, VM_AK_HAND_Z }, { VM_AK_MAG_Y, VM_AK_MAG_Z }, { VM_AK_SIGHT_Y, VM_AK_SIGHT_Z } };
     static const float DEAGLE[4][2] = { { VM_DEAGLE_MUZZLE_Y, VM_DEAGLE_MUZZLE_Z }, { VM_DEAGLE_HAND_Y, VM_DEAGLE_HAND_Z }, { VM_DEAGLE_MAG_Y, VM_DEAGLE_MAG_Z },
-                                        { VM_DEAGLE_SIGHT_Y, VM_DEAGLE_MUZZLE_Z } };
-    const float *p = mesh == VM_GUN_DEAGLE ? DEAGLE[which] : AK[which];
+                                        { VM_DEAGLE_SIGHT_Y, VM_DEAGLE_SIGHT_Z } };
+    const float *p = mesh == VM_GUN_DEAGLE || mesh == VM_GUN_DEAGLE_SLIDE ? DEAGLE[which] : AK[which];
     return V(0.0f, p[0], p[1]);
 }
 
 // ---- drawing -------------------------------------------------------------------------------
+// The light on a surface: what the pack's own preview shows, scaled by how bright it is where the player stands.
 static float Lit(Vector3 n, Vector3 lightDir, float brightness)
 {
     const float d = VDot(n, lightDir);
-    return (0.60f + 0.50f * (d > 0.0f ? d : 0.0f)) * brightness;
+    return (0.55f + 0.55f * (d > 0.0f ? d : 0.0f)) * brightness;
 }
 
 static void Colour(const uint8_t rgb[3], float k)
@@ -260,44 +319,49 @@ static void Colour(const uint8_t rgb[3], float k)
     rlColor4ub((unsigned char)(r > 255.0f ? 255.0f : r), (unsigned char)(g > 255.0f ? 255.0f : g), (unsigned char)(b > 255.0f ? 255.0f : b), 255);
 }
 
-// The skin texture, made the first time an arm is drawn (there is no GPU before that). 0 when it could not be made: the corners
-// then take their colour from the same pixels.
+// The skin texture, loaded the first time an arm is drawn (there is no GPU before that). 0 when it could not be: the arms are
+// then drawn in the texture's average colour.
 static unsigned int SkinTexture(void)
 {
     static unsigned int id;
     static bool tried;
-    static uint8_t rgba[VM_TEX_SIZE * VM_TEX_SIZE * 4];
-    if (tried) return id;
-    tried = true;
-    for (int i = 0; i < VM_TEX_SIZE * VM_TEX_SIZE; ++i) {
-        memcpy(&rgba[i * 4], VM_TEX_PALETTE[VM_TEX_PIXELS[i]], 3);
-        rgba[i * 4 + 3] = 255;
-    }
-    id = rlLoadTexture(rgba, VM_TEX_SIZE, VM_TEX_SIZE, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    if (!tried) { tried = true; id = LoadTexture(SKIN_TEXTURE).id; }
     return id;
 }
 
 static Vector3 g_skinned[VM_ARM_VERTS], g_normal[VM_ARM_VERTS];
 
-static void ArmPass(int first, int last, bool sleeve, unsigned int texture, const uint8_t cloth[3], Vector3 lightDir, float brightness)
+void VmModel_DrawArm(const VmArmPose *pose, VmSide side, Vector3 lightDir, float brightness)
 {
     static const uint8_t PLAIN[3] = { 255, 255, 255 };       // the texture gives the colour
+    const int first = side == VM_RIGHT ? 0 : VM_ARM_RIGHT_TRIS, last = side == VM_RIGHT ? VM_ARM_RIGHT_TRIS : VM_ARM_TRIS;
+    VmModel_Skin(pose, side, g_skinned);
+    M3 turn[VM_ARM_BONES];
+    Vector3 joint[VM_ARM_BONES];
+    Chain(pose, side, turn, joint);
+    for (int i = 0; i < VM_ARM_VERTS; ++i) {                 // the model's own normals, turned with the bones
+        const VmArmVert *v = &VM_ARM_VERT[i];
+        if (v->side != (uint8_t)side) continue;
+        const Vector3 n = V((float)v->nx, (float)v->ny, (float)v->nz);
+        Vector3 sum = V(0, 0, 0);
+        for (int k = 0; k < 4; ++k)
+            if (v->weight[k]) sum = VAdd(sum, VMul(MApply(&turn[v->bone[k]], n), (float)v->weight[k]));
+        g_normal[i] = VUnit(sum, V(0, 1, 0));
+    }
+    const unsigned int texture = SkinTexture();
+    // The batch is sent before and after: starting a new kind of shape would otherwise leave the skin bound for what is drawn next.
     rlDrawRenderBatchActive();
     if (texture) rlSetTexture(texture);
     rlBegin(RL_TRIANGLES);
     if (texture) rlSetTexture(texture);                  // beginning a new kind of shape puts the plain texture back
     for (int i = first; i < last; ++i) {
         const uint16_t *t = VM_ARM_TRI[i];
-        if ((VM_ARM_SLEEVE[i] != 0) != sleeve) continue;
         rlCheckRenderBatchLimit(3);                      // sends the batch when it is full and keeps the shape and texture
         for (int c = 0; c < 3; ++c) {
             const VmArmVert *v = &VM_ARM_VERT[t[c]];
-            const Vector3 n = g_normal[t[c]];
-            const Vector3 p = sleeve ? VAdd(g_skinned[t[c]], VMul(n, SLEEVE_PUFF)) : g_skinned[t[c]];
-            const float k = Lit(n, lightDir, brightness);
-            if (sleeve) Colour(cloth, k);
-            else if (texture) { Colour(PLAIN, k); rlTexCoord2f((float)v->u / 255.0f, (float)v->v / 255.0f); }
-            else Colour(VM_TEX_PALETTE[VM_TEX_PIXELS[(v->v * (VM_TEX_SIZE - 1) / 255) * VM_TEX_SIZE + v->u * (VM_TEX_SIZE - 1) / 255]], k);
+            const Vector3 p = g_skinned[t[c]];
+            Colour(texture ? PLAIN : VM_SKIN_MEAN, Lit(g_normal[t[c]], lightDir, brightness));
+            rlTexCoord2f((float)v->u / 65535.0f, (float)v->v / 65535.0f);
             rlVertex3f(p.x, p.y, p.z);
         }
     }
@@ -306,61 +370,40 @@ static void ArmPass(int first, int last, bool sleeve, unsigned int texture, cons
     if (texture) rlSetTexture(0);
 }
 
-// The end of the sleeve: the strip from the cloth down to the skin, drawn from both sides.
-static void Cuff(VmSide side, const uint8_t cloth[3], Vector3 lightDir, float brightness)
-{
-    rlBegin(RL_TRIANGLES);
-    for (int i = 0; i < VM_ARM_CUFF_EDGES; ++i) {
-        const int a = VM_ARM_CUFF[i][0], b = VM_ARM_CUFF[i][1];
-        if (VM_ARM_VERT[a].side != (uint8_t)side) continue;
-        const Vector3 q[4] = { g_skinned[a], g_skinned[b], VAdd(g_skinned[b], VMul(g_normal[b], SLEEVE_PUFF)), VAdd(g_skinned[a], VMul(g_normal[a], SLEEVE_PUFF)) };
-        static const int ORDER[12] = { 0, 1, 2,  0, 2, 3,  0, 2, 1,  0, 3, 2 };
-        rlCheckRenderBatchLimit(12);
-        Colour(cloth, 0.55f * Lit(g_normal[a], lightDir, brightness));
-        for (int k = 0; k < 12; ++k) rlVertex3f(q[ORDER[k]].x, q[ORDER[k]].y, q[ORDER[k]].z);
-    }
-    rlEnd();
-}
-
-void VmModel_DrawArm(const VmArmPose *pose, VmSide side, Vector3 lightDir, float brightness, Color sleeve)
-{
-    const int first = side == VM_RIGHT ? 0 : VM_ARM_RIGHT_TRIS, last = side == VM_RIGHT ? VM_ARM_RIGHT_TRIS : VM_ARM_TRIS;
-    VmModel_Skin(pose, side, g_skinned);
-    for (int i = first; i < last; ++i)
-        for (int c = 0; c < 3; ++c) g_normal[VM_ARM_TRI[i][c]] = V(0, 0, 0);
-    for (int i = first; i < last; ++i) {
-        const uint16_t *t = VM_ARM_TRI[i];
-        const Vector3 n = VCross(VSub(g_skinned[t[1]], g_skinned[t[0]]), VSub(g_skinned[t[2]], g_skinned[t[0]]));
-        for (int c = 0; c < 3; ++c) g_normal[t[c]] = VAdd(g_normal[t[c]], n);
-    }
-    for (int i = first; i < last; ++i)
-        for (int c = 0; c < 3; ++c) g_normal[VM_ARM_TRI[i][c]] = VUnit(g_normal[VM_ARM_TRI[i][c]], V(0, 1, 0));
-    const uint8_t cloth[3] = { sleeve.r, sleeve.g, sleeve.b };
-    ArmPass(first, last, true, 0u, cloth, lightDir, brightness);
-    Cuff(side, cloth, lightDir, brightness);
-    ArmPass(first, last, false, SkinTexture(), cloth, lightDir, brightness);
-}
-
 void VmModel_DrawGun(const VmGunPlace *g, Vector3 lightDir, float brightness, Vector3 eye)
 {
     static Vector3 world[VM_MESH_VERTS_MAX];
+    static float light[VM_MESH_VERTS_MAX], shine[VM_MESH_VERTS_MAX];
     if (g->mesh < 0 || g->mesh >= VM_MESH_COUNT) return;
     const VmGunMesh *m = &VM_MESH[g->mesh];
     for (int i = 0; i < m->verts; ++i) {
-        const float x = (float)m->vert[i][0] * UNIT, y = (float)m->vert[i][1] * UNIT, z = (float)m->vert[i][2] * UNIT;
+        const VmGunVert *v = &m->vert[i];
+        const float x = (float)v->x * UNIT, y = (float)v->y * UNIT, z = (float)v->z * UNIT;
         world[i] = VAdd(g->origin, VAdd(VAdd(VMul(g->right, x), VMul(g->up, y)), VMul(g->forward, z)));
+        const Vector3 n = VAdd(VAdd(VMul(g->right, (float)v->nx / 127.0f), VMul(g->up, (float)v->ny / 127.0f)), VMul(g->forward, (float)v->nz / 127.0f));
+        light[i] = Lit(n, lightDir, brightness);
+        // Glossy metal, as the files have it: a highlight from the light, the edges catching it, and the surroundings from above.
+        const Vector3 toEye = VUnit(VSub(eye, world[i]), V(0, 0, 1));
+        const Vector3 half = VUnit(VAdd(VUnit(lightDir, V(0, 1, 0)), toEye), V(0, 1, 0));
+        float nh = VDot(n, half), edge = 1.0f - VDot(n, toEye), sky = 0.5f + 0.5f * n.y;
+        nh = nh > 0.0f ? nh : 0.0f; edge = edge < 0.0f ? 0.0f : (edge > 1.0f ? 1.0f : edge);
+        const float nh4 = nh * nh * nh * nh, nh16 = nh4 * nh4 * nh4 * nh4;
+        shine[i] = (0.38f * nh16 + 0.14f * edge * edge * edge + 0.05f * sky) * brightness;
     }
     rlBegin(RL_TRIANGLES);
     for (int i = 0; i < m->tris; ++i) {
         const uint16_t *t = m->tri[i];
         const Vector3 a = world[t[0]], b = world[t[1]], c = world[t[2]];
-        const Vector3 n = VCross(VSub(b, a), VSub(c, a));
-        if (VDot(n, VSub(a, eye)) >= 0.0f) continue;                 // faces away
+        if (VDot(VCross(VSub(b, a), VSub(c, a)), VSub(a, eye)) >= 0.0f) continue;     // faces away
         rlCheckRenderBatchLimit(3);
-        Colour(VM_GUN_COLOUR[t[3]], Lit(VUnit(n, V(0, 1, 0)), lightDir, brightness));
-        rlVertex3f(a.x, a.y, a.z);
-        rlVertex3f(b.x, b.y, b.z);
-        rlVertex3f(c.x, c.y, c.z);
+        const uint8_t *mat = VM_GUN_COLOUR[t[3]];
+        const float gloss = 255.0f * ((float)mat[3] / 255.0f + 0.3f) * (1.0f - (float)mat[4] / 255.0f);
+        for (int k = 0; k < 3; ++k) {
+            float rgb[3];
+            for (int c2 = 0; c2 < 3; ++c2) { rgb[c2] = (float)mat[c2] * light[t[k]] + gloss * shine[t[k]]; if (rgb[c2] > 255.0f) rgb[c2] = 255.0f; }
+            rlColor4ub((unsigned char)rgb[0], (unsigned char)rgb[1], (unsigned char)rgb[2], 255);
+            rlVertex3f(world[t[k]].x, world[t[k]].y, world[t[k]].z);
+        }
     }
     rlEnd();
 }
