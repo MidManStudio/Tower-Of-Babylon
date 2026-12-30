@@ -19,11 +19,12 @@
 @DATA(
   // An update tarball (the same one mray option 8 takes: paths relative to the project root, no top folder) sits next to
   // this file. Every file inside it that lives in a folder lands at that same path under the repo root. A file at the very
-  // top of the tarball has no folder to say where it goes, so it is named here. main.c is the only one the game has;
-  // README.md is NOT listed on purpose: docs/design/README.md shares the name, and an override on a bare name would
-  // send both to the same place.
+  // top of the tarball has no folder to say where it goes, so it is named here.
+  // The README.md line is for hands-animation.tar.gz only: remove it after applying. An override on a bare name also
+  // catches docs/design/README.md in a later tarball and would write it over the root one.
   target_root = "."
 
   overrides::
     target("main.c", "main.c")
+    target("README.md", "README.md")
 )
