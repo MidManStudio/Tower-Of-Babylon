@@ -35,7 +35,7 @@
 #define SIM_MAX_STEPS_PER_FRAME 5
 
 #define DOOR_OPEN_SECS 0.7f          // a door slides open this long, then the screen fades out...
-#define DOOR_FADE_SECS 0.4f          // ...this long, then the floor changes
+                                     // ...this long (DOOR_FADE_SECS, floor/floor_game.h), then the floor changes
 #define DEATH_FADE_SECS 1.2f         // after dying the screen fades out over this long...
 #define DEATH_TOTAL_SECS 2.6f        // ...and the player comes back after this long: the respawn_secs of the SOLO row of modes.mdix (this is its value when the file has no such row)
 

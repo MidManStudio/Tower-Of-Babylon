@@ -104,6 +104,28 @@ static float hitMarker = 0.0f, killMarker = 0.0f;
 #define MAX_LOOK_PX 90.0f
 
 // What the rules reported since the last call, as sounds, messages and effects. The simulation never plays or draws anything itself.
+static void PlaySimSound(int sound, int arg)
+{
+    switch ((SimSound)sound) {
+        case SIMSND_HURT:          AudioEvents_Hurt(); break;
+        case SIMSND_DOOR:          AudioEvents_Door(); break;
+        case SIMSND_SHOT:          AudioEvents_Shot(arg); break;
+        case SIMSND_DRYFIRE:       AudioEvents_DryFire(); break;
+        case SIMSND_MELEE:         AudioEvents_Melee(arg != 0); break;
+        case SIMSND_HITMARKER:     AudioEvents_HitMarker(arg != 0); break;
+        case SIMSND_PICKUP:        AudioEvents_Pickup(); break;
+        case SIMSND_USEITEM:       AudioEvents_UseItem(); break;
+        case SIMSND_BATTERY:       AudioEvents_Battery(); break;
+        case SIMSND_FLASHLIGHT:    AudioEvents_Flashlight(arg != 0); break;
+        case SIMSND_CONSOLE_START: AudioEvents_ConsoleStart(); break;
+        case SIMSND_UNLOCKED:      AudioEvents_Unlocked(); break;
+        case SIMSND_COUNT_TICK:    AudioEvents_CountTick(arg); break;
+        case SIMSND_COLLAPSE:      AudioEvents_Collapse(); break;
+        case SIMSND_RELOAD:        AudioEvents_Reload(arg); break;
+        case SIMSND_BREAK:         AudioEvents_Break(); break;
+    }
+}
+
 static void ApplySimEvents(void)
 {
     SimEvent ev;
@@ -117,24 +139,7 @@ static void ApplySimEvents(void)
             case SIMEV_RESET_AUDIO: AudioEvents_Reset(); break;
             case SIMEV_HEAL_FLASH:  healFlash = 1.0f; break;
             case SIMEV_SOUND:
-                switch ((SimSound)ev.sound) {
-                    case SIMSND_HURT:          AudioEvents_Hurt(); break;
-                    case SIMSND_DOOR:          AudioEvents_Door(); break;
-                    case SIMSND_SHOT:          AudioEvents_Shot(ev.arg); break;
-                    case SIMSND_DRYFIRE:       AudioEvents_DryFire(); break;
-                    case SIMSND_MELEE:         AudioEvents_Melee(ev.arg != 0); break;
-                    case SIMSND_HITMARKER:     AudioEvents_HitMarker(ev.arg != 0); break;
-                    case SIMSND_PICKUP:        AudioEvents_Pickup(); break;
-                    case SIMSND_USEITEM:       AudioEvents_UseItem(); break;
-                    case SIMSND_BATTERY:       AudioEvents_Battery(); break;
-                    case SIMSND_FLASHLIGHT:    AudioEvents_Flashlight(ev.arg != 0); break;
-                    case SIMSND_CONSOLE_START: AudioEvents_ConsoleStart(); break;
-                    case SIMSND_UNLOCKED:      AudioEvents_Unlocked(); break;
-                    case SIMSND_COUNT_TICK:    AudioEvents_CountTick(ev.arg); break;
-                    case SIMSND_COLLAPSE:      AudioEvents_Collapse(); break;
-                    case SIMSND_RELOAD:        AudioEvents_Reload(ev.arg); break;
-                    case SIMSND_BREAK:         AudioEvents_Break(); break;
-                }
+                PlaySimSound(ev.sound, ev.arg);
                 break;
         }
     }
@@ -404,6 +409,7 @@ static void NetWalkFrame(void)
     {   // USE, SWAP and RELOAD exist when there is something to use them on: the one answer the HUD draws from (lobby/touch_view.h)
         HudView tv = { 0 };
         SessionTouchView_Fill(&g_session.client, GetTime() * 1000.0, &g_quickUse, g_netBagOpen, &tv);
+        if (!g_netBagOpen) PlayUI_FloorPrompt(&g_session, &tv);
         ictx.healUsable = tv.healShown && tv.healCount > 0 && !g_netBagOpen;
         ictx.healItem = tv.healItem;
         ictx.healSwapAvailable = tv.healSwapShown;
@@ -473,6 +479,11 @@ static void NetWalkFrame(void)
     NetSession_Update(&g_session, nowMs);                 // runs the ticks that are due, asking NetPlay for each command
     if (leave) { EndNet(false); return; }
     if (g_session.state == NETS_FAILED || g_session.state == NETS_ENDED) { EndNet(true); return; }
+    {   // what the floor's stair clock said since the last frame: its messages and its sounds, as single play has them
+        NetFloorEvent ev[16];
+        const int n = NetClient_TakeFloorEvents(&g_session.client, ev, 16);
+        for (int i = 0; i < n; ++i) { if (ev[i].kind == 0) PlayUI_Toast(ev[i].text); else PlaySimSound(ev[i].sound, ev[i].arg); }
+    }
 
     Camera3D cam;
     if (g_session.client.vit.status != NETV_AUDIENCE || !NetPlay_SpectateCamera(&g_netPlay, &g_session.client, nowMs, &cam))

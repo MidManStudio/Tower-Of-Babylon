@@ -177,3 +177,7 @@ The worm swarm in a session (`swarm.md`, "net_swarm.h and net_swarm.c"), built a
 
 The Aracnids in a session (`enemies.md`, "net_spiders.h and net_spiders.c"), built and run by `tests/gvex_check.sh` with the sanitizers; the floor's ghouls and swarm are put out first. Checked: the floor's spiders are single play's; hunting; which player (steps, holding, downed, audience, noise); bites (wind-up, one at a time, god, protection, the downed); shots (hit, over, through a wall, along its whole length, rewound and not, a piercing pellet once); a punch and its rewind; death, the kill marker and KILL ALL; the copies (made, walking, legs under the body, late, moved far, removed); the wire and its refusals. 23 deliberate breakages, one at a time, were all noticed (two only after checks were added: the noise range, and hits on parts other than the head).
 
+## net_floor_test.c
+
+The floors of a session (`floor_run.md`, "In a session"), built and run by `tests/gvex_check.sh` with the sanitizers: the server's clock and the elevator's door; the console with two players; portals shut and open; one player up and waiting; the next floor (map, spawn, creatures, screens, a late packet, a late joiner); the downed left behind; the collapse; the restart, and none in a mode with respawns; the elevator ride; a long fall; the wire. 31 deliberate breakages of the code: all noticed but two that change nothing (a second guard behind the first, and a lift door the clock reopens by itself when someone is in the car).
+

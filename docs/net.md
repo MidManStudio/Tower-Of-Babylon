@@ -320,3 +320,7 @@ The snapshot ends with a count (0 or 1) and, when 1, the swarm's `NetSwarmRec` (
 ## Protocol 20: the Aracnids
 
 The snapshot ends with a count of living Aracnids and an 18-byte `NetSpiderRec` for each (`enemies.md`). Builds of different protocol versions do not join each other.
+
+## Protocol 21: floors
+
+Every snapshot ends with a 13-byte `NetFloorRec`; the server sends `NET_MSG_FLOOR` (reliable) for the stair clock's messages and sounds (`floor_run.md`, "In a session"). The floor number can change during a game. Builds of different protocol versions do not join each other.

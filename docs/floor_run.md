@@ -45,6 +45,26 @@ The numbers are in `assets/config/floor.mdix` (`config.md`): hold time 10 s, cou
 
 **Where the console goes:** on open ground (a metre clear all round) away from both alcoves, at least 22 tiles from the foot of the up stairs (relaxed to 12, then to anywhere, if a floor has no such place) and 8 from where the player arrives, picked from the floor's seed so a floor always has it in the same place. The player has to leave the stairs, work it, and get back.
 
+## In a session
+
+The server runs the stair clock itself (protocol 21), with the same rules as single play (`floor_game.c`); what is its own is that several players share one floor (`net_server.c`, "floors").
+
+- **The console and the generator** are worked while anyone in reach holds USE. Two are no faster than one. The elevator's button answers the first press that does something; the car counts everyone in it.
+- **Going up.** A player who steps into an open portal, or rides the elevator, has *gone up*: they are out of the floor (not hunted, not hurt, not drawn, cannot act) and their screen waits. When nobody **standing** is left on the floor, after the 0.4 s fade, the next floor is built and everyone is put on it: riders stay in the car, the rest at the floor's spawn room. Those still down are left behind and die. A dead player in team mode stays out.
+- **The floor giving way** kills whoever stands or lies on it, god mode or not.
+- **Everyone out** (team mode, no respawn): after `NET_WIPE_SECS` (4 s) the run starts again at its first floor, with nothing in hand; cheats and teams are kept. A mode with respawns has no restart.
+- **A long fall** costs health, as in single play.
+- **Creatures** the console and the generator call are spawned in the server's ghoul world, already hunting; the rage once the portals open speeds them.
+
+**What travels.** Every snapshot carries the floor number and a 13-byte `NetFloorRec` (phases, progress, countdown, collapse radius, the generator's time, how open the lift's door is, whether *you* have gone up). The clock's messages and sounds go as reliable `NET_MSG_FLOOR` messages. A screen builds the floor from the seed when the number changes (an older packet of another floor is ignored), shuts and opens the lift's door in its own map (prediction walks against it), and keeps its own `FloorGame` for drawing, the HUD and what USE offers.
+
+### `net_floor.h` and `net_floor.c`
+**What it does:** `NetFloor_Tell` / `NetFloor_Read` (the clock to and from the wire), `NetFloorView_Update` (the screen's copy, made once a floor and told each frame), `NetFloorView_Prompt` (the USE button's label: PORTAL, LOCKED, OPEN ELEVATOR, CLOSE DOOR, HOLD GENERATOR, HOLD UNLOCK; a pickup or a teammate comes first).
+
+**Changes to `floor_game.c` for this:** `FloorGame_TickPlayers` (several players; `FloorGame_Tick` is it with one, single play unchanged), `FloorGame_Sites` (what USE offers, used by `GameSim_FindNearSites` too), `FloorGame_Tell` / `FloorGame_Told`, and the drawing moved to **`floor_game_draw.c`** so the server links the rules without a renderer. `DOOR_FADE_SECS` moved here from `game_sim.h`.
+
+**Not done:** ghouls in a session walk with the stairs closed (single play's climb them); the screen's creature voices; no floor cheats in the session's panel.
+
 ## Tests
 
 - `tests/floor_run_headless.c` (56 checks): the timers, the tween shapes, the fixed step (including 144 fps against 30 fps and a stall), the whole unlock, every drain case, the three monster calls, the countdown (door opens at 30 s, each of the last ten announced once), the collapse (monotone, halfway at half time, all gone at the end, nothing gone before), the 16 slot ring, and the config file (the shipped file says 30 s; bad values, a fractional monster count and a missing value are refused and named).

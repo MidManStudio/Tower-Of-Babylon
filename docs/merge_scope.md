@@ -160,16 +160,18 @@ The differential test now also runs with the session's creature world (`gvex_che
 
 WP4 is done except the deletion of `enemy_manager` and the file-scope enemy state, which single play still uses: that goes with WP8.
 
-## What is left (after WP4)
+## What is left (after WP5)
 
-| Package | What is left | Size (opinion) | Waits for |
-|---|---|---|---|
-| WP5 floors | the server runs a `FloorRun` (already an instance), the door sequence, the floor change for everyone, the wire and the screen | the largest: 2 to 3 deliveries | nothing: the floor side of WP1 is done (below), so it is free to build on |
-| WP6 shots, pickups, props | props in the server's world; one pickup path; travelling bullets (single play) or judged shots (a session): **one of the two has to win** | 1 to 2 | - |
-| WP7 events | sounds, toasts and markers posted by the server instead of guessed by the screen | 1 | - |
-| WP8 the switch | single play runs as a local session; cheats merge; `GameSim`, `FloorGame` and the old enemy code are deleted; their tests move | 2 | all of the above, and your phone check |
+| Package | What is left | Size (opinion) |
+|---|---|---|
+| Creatures on stairs | a session's ghouls climb them as single play's do (`gvex_world.c`) | 1 delivery |
+| WP6 shots | travelling bullets (single play) or judged shots (a session): **one of the two has to win**; pickups are already the server's, and single play's "props" are one leftover test crate (`obstacles.c`), to delete | 1 |
+| WP7 events | creature and other sounds, markers, toasts posted by the server (the stair clock's are done) | 1 |
+| WP8 the switch | single play runs as a local session; cheats and HUD merge; `GameSim` and the old enemy code are deleted; their tests move | 2 |
 
-Done: WP0, WP1's floor side, WP3, WP4, and WP2's creatures and swarm for several players. In effort that is about half.
+Done: WP0, WP1's floor side, WP3, WP4, WP5, and WP2 (every rule takes several players). In effort about two thirds.
+
+**WP5 is done** (`floor_run.md`, "In a session"). The differential test climbs a floor in both programs, once by console and portal and once by generator and elevator: no difference.
 
 ## WP1: the floor side (done)
 

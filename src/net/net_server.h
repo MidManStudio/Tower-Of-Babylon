@@ -18,6 +18,7 @@
 #include "net_cheat.h"
 #include "../weapons/pickups.h"
 #include "net_shoot.h"
+#include "../floor/floor_game.h"
 
 // The authoritative side: it owns the floor and every player, runs them at NET_TICK_RATE from the commands the clients send (never from
 // positions the clients claim), and tells each client the result in a snapshot every tick. The caller drives time: NetServer_Poll as
@@ -60,6 +61,7 @@ typedef struct {
     int8_t      margin;              // newest command's tick minus the tick about to be run: how early it came
     // What happened, for the tests and for tuning.
     unsigned    cmdsAccepted, cmdsLate, cmdsTooFar, cmdsDuplicate, ticksFed, ticksRepeated, ticksNeutral, badPackets;
+    bool        up, upByLift;        // gone up by a portal or the elevator: out of the floor, waiting for the others (docs/floor_run.md, "In a session")
 } NetServerClient;
 
 typedef struct {
@@ -82,7 +84,13 @@ typedef struct {
     struct GvexWorld *gvex;          // the creatures of the game (src/gvex/gvex_world.h, docs/gvex_session.md): NULL in a build without TOWER_GVEX
     struct NetSpiders *spiders;      // the floor's Aracnids (net_spiders.h): NULL when it has none, or in a build without TOWER_GVEX
     struct NetSwarm *swarm;          // the floor's worm swarm (net_swarm.h, docs/swarm.md): NULL when the floor has none, or in a build without TOWER_GVEX
+    FloorGame   clock;               // this floor's stair clock (floor/floor_game.h): console, generator, elevator, portals, collapse
+    int         startFloor;          // where the run began, and begins again
+    float       goingUp;             // 0..1 while nobody standing is left on the floor and somebody has gone up: at 1 the next floor loads
+    float       wipedSecs;           // how long nobody has been left to play, in a mode with no respawn
 } NetServer;
+
+#define NET_WIPE_SECS 4.0f           // everyone out, no respawn: the run starts again after this long
 
 void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber);                 // makes the floor from the seed, the way every client will (and, with TOWER_GVEX, the creatures)
 void NetServer_Free(NetServer *s);                                                       // frees what Init made that is not in the struct (the creatures' world); safe twice

@@ -12,7 +12,7 @@
 // take it off the list, so the list stays the true size of what the merge still has to do). The test stays until GameSim is deleted (WP8): it is
 // the proof that single play did not change.
 // Build and run from the project root (the raylib sources are only read for their headers):
-//   cc -O2 -std=c99 -DSIM_DIFF_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_diff_headless.c src/net/local_session.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_modes.c src/net/net_vitals.c src/net/net_gear.c src/net/net_history.c src/net/net_client.c src/sim/game_sim.c src/input/input_latch.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o sim_diff_headless
+//   cc -O2 -std=c99 -DSIM_DIFF_HEADLESS_TEST -Isrc -Iraylib/src tests/sim_diff_headless.c src/net/local_session.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_floor.c src/net/net_modes.c src/net/net_vitals.c src/net/net_gear.c src/net/net_history.c src/net/net_client.c src/sim/game_sim.c src/input/input_latch.c src/inventory/bag_rules.c src/inventory/torch_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o sim_diff_headless
 #ifdef SIM_DIFF_HEADLESS_TEST
 #include <math.h>
 #include <stdarg.h>
@@ -35,6 +35,7 @@
 #include "obstacles/obstacles.h"
 #include "projectiles/projectiles.h"
 #include "rlgl.h"
+#include "dungeon/floor_elevator.h"
 #include "enemies/spider.h"
 #include "sim/game_sim.h"
 #include "swarm/swarm_config.h"
@@ -68,12 +69,13 @@ static int g_failures = 0, g_checks = 0;
 static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", ok ? "pass" : "FAIL", what); if (!ok) ++g_failures; }
 
 #define SEED 4251u
-#define MAX_TICKS 320
+#define MAX_TICKS 1800
 
 // ---- what is compared ------------------------------------------------------------------------------------------------
-enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_SWARM_X, O_SWARM_Z, O_SWARM_HP, O_SPIDER_X, O_SPIDER_Y, O_SPIDER_Z, O_SPIDER_HP, O_COUNT };
-static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand", "swarm x", "swarm z", "swarm health", "spider x", "spider y", "spider z", "spider health" };
-static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f, 0.002f, 0.002f, 0.01f, 0.002f, 0.002f, 0.002f, 0.01f };
+enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_SWARM_X, O_SWARM_Z, O_SWARM_HP, O_SPIDER_X, O_SPIDER_Y, O_SPIDER_Z, O_SPIDER_HP,
+       O_FLOOR, O_CLOCK, O_PROGRESS, O_COUNTDOWN, O_POWER, O_LIFT, O_COUNT };
+static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand", "swarm x", "swarm z", "swarm health", "spider x", "spider y", "spider z", "spider health", "floor number", "clock phase", "console progress", "countdown", "generator", "elevator" };
+static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f, 0.002f, 0.002f, 0.01f, 0.002f, 0.002f, 0.002f, 0.01f, 0.5f, 0.5f, 0.002f, 0.02f, 0.5f, 0.5f };
 typedef struct { float v[O_COUNT]; } Obs;
 
 static float Flags(const PlayerController *p)
@@ -98,15 +100,33 @@ static void FillSpider(Obs *o, const Spider *s)
 {
     o->v[O_SPIDER_X] = s->pos.x; o->v[O_SPIDER_Y] = s->pos.y; o->v[O_SPIDER_Z] = s->pos.z; o->v[O_SPIDER_HP] = s->active ? s->health.hp : 0.0f;
 }
+static void FillFloor(Obs *o, int floorNumber, const FloorGame *f)
+{
+    o->v[O_FLOOR] = (float)floorNumber; o->v[O_CLOCK] = (float)FloorGame_Phase(f); o->v[O_PROGRESS] = FloorGame_ConsoleProgress(f);
+    o->v[O_COUNTDOWN] = FloorGame_CountdownLeft(f); o->v[O_POWER] = (float)FloorGame_PowerPhase(f); o->v[O_LIFT] = (float)FloorGame_ElevatorPhase(f);
+}
 static void FillSwarm(Obs *o, const Swarm *s) { o->v[O_SWARM_X] = s->core.x; o->v[O_SWARM_Z] = s->core.z; o->v[O_SWARM_HP] = s->health; }
 
 // ---- the scripts: one NetCmd per tick (the wire's own rounding; GameSim is given the same rounded numbers) ---------------------
-typedef struct { const char *name; int ticks; void (*cmd)(int i, NetCmd *c); int prep; } Script;
-enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2, PREP_SWARM = 3, PREP_SPIDER = 4 };   // PREP_SWARM, PREP_SPIDER: that creature is put 5 m from the start on both sides (the run with creatures only)   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
+// A step of a floor script: before the command of that tick runs, both players are put at a place of the floor (tick -1 ends the list).
+enum { TO_CONSOLE, TO_PORTAL, TO_GENERATOR, TO_LIFT_DOOR, TO_LIFT_CAR };
+typedef struct { int tick, to; } Act;
+typedef struct { const char *name; int ticks; void (*cmd)(int i, NetCmd *c); int prep; const Act *acts; } Script;
+enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2, PREP_SWARM = 3, PREP_SPIDER = 4, PREP_FLOOR = 5 };   // PREP_FLOOR: the stair clock's scripts, with god mode on both sides (what the clock calls must not matter)   // PREP_SWARM, PREP_SPIDER: that creature is put 5 m from the start on both sides (the run with creatures only)   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
                                                             // scripts run with single play's creatures put out: the session of this build has none, and where the plan puts them depends on the floor generator)
 
 static NetCmd Cmd(float mx, float my, float yaw, float pitch, unsigned buttons) { return NetCmd_Make(mx, my, yaw, pitch, (uint16_t)buttons); }
 static void S_stand(int i, NetCmd *c)   { (void)i; *c = Cmd(0, 0, 0.5f, 0, 0); }
+// Up by the stairs: the console is held until it unlocks, the countdown runs out, and the portal is stepped into.
+static void S_stairs(int i, NetCmd *c)  { *c = Cmd(0, 0, 0.5f, 0, i >= 6 && i < 330 ? NET_BTN_USEHELD : 0); }
+static const Act A_stairs[] = { { 5, TO_CONSOLE }, { 1260, TO_PORTAL }, { -1, 0 } };
+// Up by the elevator: the generator is started, the console worked while it runs, then the lift is opened, entered and sent.
+static void S_lift(int i, NetCmd *c)
+{
+    const unsigned held = (i >= 6 && i < 200) || (i >= 212 && i < 540) ? NET_BTN_USEHELD : 0;
+    *c = Cmd(0, 0, 0.5f, 0, held | (i == 1425 || i == 1490 ? NET_BTN_USE : 0));
+}
+static const Act A_lift[] = { { 5, TO_GENERATOR }, { 210, TO_CONSOLE }, { 1420, TO_LIFT_DOOR }, { 1485, TO_LIFT_CAR }, { -1, 0 } };
 static void S_walk(int i, NetCmd *c)    { (void)i; *c = Cmd(0, -1, 0.5f, 0, 0); }
 static void S_turn(int i, NetCmd *c)    { *c = Cmd(0, -1, 0.5f + 0.03f * (float)i, 0.1f * sinf(0.1f * (float)i), 0); }
 static void S_strafe(int i, NetCmd *c)  { *c = Cmd(i < 45 ? 1.0f : -1.0f, 0, 0.5f, 0, 0); }
@@ -133,6 +153,8 @@ static const Script SCRIPTS[] = {
     { "use a medkit when hurt", 90, S_medkit, PREP_HURT },
     { "put the gun away and back", 90, S_equip, PREP_NONE },
     { "stand beside a creature", 150, S_stand, PREP_CREATURE },
+    { "up a floor by the stairs",   1330, S_stairs, PREP_FLOOR, A_stairs },
+    { "up a floor by the elevator", 1780, S_lift,   PREP_FLOOR, A_lift },
 #ifdef TOWER_GVEX
     { "stand by the swarm",     240, S_stand,  PREP_SWARM },     // it wakes, crawls over, bites until the player falls (single play starts the run again 2.6 s later: not in the script)
     { "stand by the spider",    240, S_stand,  PREP_SPIDER },    // it comes over and bites until the player falls
@@ -173,6 +195,31 @@ static void Loadout(GameSim *s)                   // a pistol in hand with a ful
     Arsenal_Fill(&s->arsenal, WEAPON_PISTOL, 12);
     Inventory_Add(&s->inv, Item_ForAmmo(AMMO_PISTOL), 40);
     Inventory_Add(&s->inv, ITEM_MEDKIT, 2);
+}
+
+static Vector3 g_to[8];                            // where each step of the running floor script put single play's player
+static void Climb(GameSim *s, int to)
+{
+    bool ok = true;
+    if (to == TO_CONSOLE) ok = GameSim_CheatToConsole(s);
+    else if (to == TO_PORTAL) ok = GameSim_CheatToPortal(s, 0);
+    else if (to == TO_GENERATOR) ok = GameSim_CheatToGenerator(s);
+    else if (to == TO_LIFT_DOOR) {                                    // at the button (GameSim_CheatToElevator stops just out of its reach)
+        const Socket *k = Floor_ElevatorSocket(s->map);
+        float x = 0.0f, z = 0.0f;
+        ok = k != NULL && Floor_ElevatorDoorPoint(s->map, &x, &z);
+        if (ok) {
+            x += k->dir == DIR_EAST ? 2.5f : (k->dir == DIR_WEST ? -2.5f : 0.0f);
+            z += k->dir == DIR_SOUTH ? 2.5f : (k->dir == DIR_EAST || k->dir == DIR_WEST ? 0.0f : -2.5f);
+            TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, s->player.yaw);
+        }
+    }
+    else {
+        const Socket *k = Floor_ElevatorSocket(s->map);
+        ok = k != NULL;
+        if (k) TeleportPlayer(&s->player, (Vector3){ ((float)k->x0 + (float)k->x1) * 0.5f * TILE_SIZE, 0.0f, ((float)k->z0 + (float)k->z1) * 0.5f * TILE_SIZE }, s->player.yaw);
+    }
+    if (!ok) Check(0, "(set up: a floor script can put single play's player where it asks)");
 }
 
 static void RunSingle(const Script *sc)
@@ -226,11 +273,14 @@ static void RunSingle(const Script *sc)
     SimEvent ev;
     while (GameSim_PopEvent(&g_sim, &ev)) {}
     g_simEvents = 0;
+    if (sc->prep == PREP_FLOOR) g_sim.cheat |= SIMCHEAT_GOD;
     for (int i = 0; i < sc->ticks; ++i) {
         NetCmd c; sc->cmd(i, &c);
+        for (int k = 0; sc->acts && sc->acts[k].tick >= 0; ++k) if (sc->acts[k].tick == i) { Climb(&g_sim, sc->acts[k].to); g_to[k] = g_sim.player.position; }
         GameSim_Step(&g_sim, ToSim(&c, &g_sim));
         while (GameSim_PopEvent(&g_sim, &ev)) ++g_simEvents;
         Fill(&g_a[i], &g_sim.player, g_sim.vit.hp, g_sim.vit.extra, &g_sim.arsenal, &g_sim.inv);
+        FillFloor(&g_a[i], g_sim.window.currentFloor, &g_sim.floorGame);
         if (sc->prep == PREP_SWARM) FillSwarm(&g_a[i], &g_sim.swarm);
         if (sc->prep == PREP_SPIDER) FillSpider(&g_a[i], &Spiders_Pack()->s[0]);
     }
@@ -308,9 +358,12 @@ static bool RunSession(const Script *sc)
 #endif
     for (int i = 0; i < sc->ticks; ++i) {
         const uint32_t want = feed.base + (uint32_t)i;                                         // the tick that ran command i of the script
+        if (sc->prep == PREP_FLOOR) cl->cheat = NET_CHEAT_GOD;
+        for (int k = 0; sc->acts && sc->acts[k].tick >= 0; ++k) if (sc->acts[k].tick == i) TeleportPlayer(&cl->player, g_to[k], cl->player.yaw);
         for (int guard = 0; guard < 4 && g_ls.server.tick < want; ++guard) LocalSession_NextTick(&g_ls, FeedCmd, &feed);
         if (g_ls.server.tick != want) { LocalSession_Free(&g_ls); return false; }
         Fill(&g_b[i], &cl->player, cl->vit.hp, cl->vit.extra, &cl->arsenal, &cl->inv);
+        FillFloor(&g_b[i], g_ls.server.floorNumber, &g_ls.server.clock);
 #ifdef TOWER_GVEX
         if (sc->prep == PREP_SWARM) FillSwarm(&g_b[i], &g_ls.server.swarm->s);
         if (sc->prep == PREP_SPIDER) FillSpider(&g_b[i], &g_ls.server.spiders->pack.s[0]);
@@ -370,6 +423,9 @@ int main(void)
             else if (differs) printf("  [gap ] %s: from tick %d, by up to %.3f (single %.3f, session %.3f at the end)\n", OBS_NAME[o], first, worst, g_a[sc->ticks - 1].v[o], g_b[sc->ticks - 1].v[o]);
             else { ++g_checks; }
         }
+        if (sc->prep == PREP_FLOOR) {
+            Check(g_a[sc->ticks - 1].v[O_FLOOR] == 2.0f && g_b[sc->ticks - 1].v[O_FLOOR] == 2.0f, "(both did reach floor two: the script compares a climb)");
+        }
         if (sc->prep == PREP_SWARM || sc->prep == PREP_SPIDER) {
             float least = 1000.0f;
             for (int i = 0; i < sc->ticks; ++i) if (g_a[i].v[O_HP] < least) least = g_a[i].v[O_HP];
@@ -378,11 +434,11 @@ int main(void)
             for (int i = 1; i < sc->ticks; ++i) if (g_a[i].v[O_HP] > g_a[i - 1].v[O_HP] + 50.0f) again = true;
             Check(!again, "(set up: single play did not start the run again inside the script; a shorter script if the bites got stronger)");
         }
-        printf("  events: single play posted %d, the session posts none (it derives them on the screen: WP7)\n", g_simEvents);
+        printf("  events: single play posted %d, of them a session sends its screens the stair clock's; the rest it derives there (WP7)\n", g_simEvents);
     }
     printf("\n-- the start\n");
     Check(g_tilesOther == 0, "the same seed makes the same floor 1 in single play and in a session (every tile that is not a door has the same type)");
-    Check(g_tilesDiffer == 3, "KNOWN GAP (WP5): the three tiles of the elevator door differ: single play shuts them when the floor begins (GameSim_Begin), a session leaves them open");
+    Check(g_tilesDiffer == 0, "the elevator door is shut when the floor begins, in a session as in single play");
     Check(g_startGap >= 0.0f && g_startGap < 0.01f, "a lone player in a session starts where single play's player does (the spawn spot spreading moves nobody when nobody is close)");
     printf("\n%d observable(s) differ across %d scripts; %d not listed, %d listed but gone\n", gaps, N_SCRIPTS, unexpected, closed);
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);

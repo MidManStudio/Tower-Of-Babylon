@@ -40,6 +40,27 @@ typedef struct { float dt; const FloorMap *map; Vector3 player; bool alive; bool
 // monsters: where the clock wants one more monster, on the ground, already hunting, at the floor's tier. The host spawns them.
 typedef struct { bool killPlayer; bool elevatorArrived; int monsterCount; Vector3 monsters[RUN_EVENT_CAP]; } FloorGameOut;
 
+// ---- several players (a session, merge WP5) --------------------------------
+// One player as the clock sees them this step.
+typedef struct { Vector3 pos; bool alive, useHeld, usePressed, useHeldAny; } FloorPlayer;
+
+// FloorGame_Tick with several players. The console and the generator are worked while anyone in reach holds USE (two are no faster), the
+// elevator's button answers the first press that does something, the car counts everyone in it. *fallen gets bit i for each living
+// player i who stands on floor that has gone (out->killPlayer is true when any bit is set).
+void FloorGame_TickPlayers(FloorGame *f, const FloorMap *map, const FloorPlayer *players, int n, SimEventQueue *events, FloorGameOut *out, uint32_t *fallen);
+
+// What USE offers at the floor's sites to a player standing at p. *nearGen: the generator is in reach and can be started. *elev: 0 nothing,
+// 1 the button outside would open it, 2 the button inside would close it, 3 in reach but not usable yet.
+void FloorGame_Sites(const FloorGame *f, const FloorMap *map, Vector3 p, bool *nearGen, int *elev);
+
+// ---- what a session's screen is told -----------------------------------------
+// Enough to draw the clock and fill the HUD, written into a FloorGame the screen made for the same floor with FloorGame_NewFloor.
+typedef struct { bool live, held; uint8_t phase, power, elev; float progress, genProgress, countdown, wave, genLeft, liftOpen; } FloorTold;
+void FloorGame_Tell(const FloorGame *f, FloorTold *out);
+void FloorGame_Told(FloorGame *f, const FloorTold *told);
+
+#define DOOR_FADE_SECS 0.4f          // after the last player steps through, the screen fades this long, then the floor changes
+
 // Hands assets/config/floor.mdix to the config layer. Before GameConfig_Init, like Audio_Init. (The numbers are one table for the whole process.)
 void FloorGame_Register(void);
 
@@ -74,7 +95,7 @@ bool FloorGame_ConsolePosition(const FloorGame *f, float *x, float *z);
 
 void FloorGame_Tick(FloorGame *f, const FloorGameIn *in, FloorGameOut *out);    // once per simulation step (30 a second): the game's own fixed step
 void FloorGame_Frame(FloorGame *f, const FloorGameIn *in, FloorGameOut *out);   // or once per frame, when the caller has no steps: it keeps its own accumulator
-void FloorGame_Draw(const FloorGame *f, Vector3 viewer, float time);            // in the 3D view
+void FloorGame_Draw(const FloorGame *f, Vector3 viewer, float time);            // in the 3D view (floor_game_draw.c)
 void FloorGame_CollapseWave(const FloorGame *f, float *cx, float *cz, float *radius); // where the collapse has got to (radius < 0: no wave); the caller gives it to DrawFloorMapCollapse
 
 // For the HUD.

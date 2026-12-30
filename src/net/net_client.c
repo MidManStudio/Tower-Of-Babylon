@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../dungeon/dungeon_generator.h"
+#include "../dungeon/floor_elevator.h"
 #include "net_driver.h"
 #include "net_modes.h"
 #include "net_vitals.h"
@@ -47,6 +48,8 @@ static void OnWelcome(NetClient *c, const NetWelcome *w, double nowMs)
     c->mode = w->mode; c->team = w->team;
     c->id = w->playerId; c->maxPlayers = w->maxPlayers; c->floorSeed = w->floorSeed; c->floorNumber = w->floorNumber;
     GenerateFloorMap(&c->map, w->floorNumber, w->floorSeed);
+    c->floorTick = w->serverTick; c->floorEvN = 0;
+    memset(&c->floorNow, 0, sizeof c->floorNow);
     NetSim_Spawn(&c->player, w->spawnX, w->spawnZ);
     c->rttMs = nowMs - c->helloSentMs;
     // The server is about rtt/ticks ahead of the Welcome by the time a command sent now reaches it; start that far plus a margin ahead.
@@ -75,6 +78,28 @@ static void AddSnapshot(NetClient *c, const NetSnapshot *s, double nowMs)
     if (at >= NET_SNAPS) return;
     for (int i = c->snapCount - 1; i > at; --i) c->snaps[i] = c->snaps[i - 1];
     c->snaps[at] = e;
+}
+
+// Keeps the screen's floor the server's: a newer snapshot of another floor builds that floor (and forgets what was blended from the old one),
+// and the elevator's door is shut or opened in the map as the server has it, which the prediction walks against. False for a stale packet of
+// another floor.
+static bool FollowFloor(NetClient *c, const NetSnapshot *s)
+{
+    const NetFloorRec *f = &s->floor;
+    if (f->floor == 0) return true;                                                    // (a snapshot that says nothing of floors)
+    if ((int)f->floor != c->floorNumber) {
+        if (s->serverTick <= c->floorTick) return false;
+        c->floorNumber = (int)f->floor;
+        GenerateFloorMap(&c->map, c->floorNumber, c->floorSeed);
+        c->snapCount = 0;
+        c->errOffset = (Vector3){ 0 };
+    }
+    if (s->serverTick >= c->floorTick) {
+        c->floorTick = s->serverTick;
+        c->floorNow = *f;
+        Floor_ElevatorDoorSet(&c->map, f->lift >= 77);                                 // past 0.3 open a body fits through (FloorGame_ElevatorPassable)
+    }
+    return true;
 }
 
 static void Reconcile(NetClient *c, const NetSnapshot *s)
@@ -145,6 +170,10 @@ void NetClient_Poll(NetClient *c, double nowMs)
     for (int k = 0; k < 64 && (n = c->tp.recvReliable(c->tp.self, buf, sizeof buf)) != 0; ++k) {
         if (n < 0 || !NetProto_Decode(buf, (size_t)n, &m)) continue;
         if (m.kind == NET_MSG_WELCOME) OnWelcome(c, &m.u.welcome, nowMs);
+        else if (m.kind == NET_MSG_FLOOR && c->state == NETC_PLAYING) {                    // the floor's sounds and messages
+            if (c->floorEvN == 16) { memmove(&c->floorEv[0], &c->floorEv[1], sizeof c->floorEv[0] * 15); c->floorEvN = 15; }
+            c->floorEv[c->floorEvN++] = m.u.floor;
+        }
         else if (m.kind == NET_MSG_DISCONNECT) { c->state = NETC_CLOSED; c->closedReason = m.u.disc.reason; return; }
     }
     for (int k = 0; k < 64 && (n = c->tp.recvDatagram(c->tp.self, buf, sizeof buf)) != 0; ++k) {
@@ -159,6 +188,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
         if (m.kind != NET_MSG_SNAPSHOT) continue;
         ++c->snapshotsSeen;
         if (m.u.snap.serverTick > c->lastServerTick) { c->lastServerTick = m.u.snap.serverTick; c->lastSnapMs = nowMs; }
+        if (!FollowFloor(c, &m.u.snap)) continue;                                      // a late packet of a floor already left
         AddSnapshot(c, &m.u.snap, nowMs);
         if (m.u.snap.started && m.u.snap.serverTick >= c->vitTick) {                   // the newest word on the player's own health
             c->vitTick = m.u.snap.serverTick;
@@ -189,6 +219,7 @@ void NetClient_Poll(NetClient *c, double nowMs)
 static void RunTick(NetClient *c, NetCmd cmd)
 {
     cmd = NetVitals_Allow(cmd, c->vit.status);                                  // a downed player crawls and presses nothing, as the server will have it
+    if (NetClient_GoneUp(c)) { cmd.moveX = cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = cmd.dropSlot = 0; }     // gone up: the server takes these out too
     if (!c->aimReady) cmd.buttons = (uint16_t)(cmd.buttons & ~NET_BTN_AIM);     // a gun that is being reloaded or brought up is not aimed (the server takes the bit out the same way)
     const int i = (int)(c->tick % NET_HISTORY);
     c->prevPos = c->player.position;
@@ -257,6 +288,16 @@ void NetClient_Leave(NetClient *c)
 Vector3 NetClient_ViewPos(const NetClient *c)
 {
     return (Vector3){ c->player.position.x + c->errOffset.x, c->player.position.y + c->errOffset.y, c->player.position.z + c->errOffset.z };
+}
+
+int NetClient_TakeFloorEvents(NetClient *c, NetFloorEvent *out, int max)
+{
+    const int n = c->floorEvN < max ? c->floorEvN : (max < 0 ? 0 : max);
+    if (n <= 0) return 0;
+    memcpy(out, c->floorEv, sizeof out[0] * (size_t)n);
+    memmove(&c->floorEv[0], &c->floorEv[n], sizeof c->floorEv[0] * (size_t)(c->floorEvN - n));
+    c->floorEvN -= n;
+    return n;
 }
 
 int NetClient_TakeFx(NetClient *c, NetFxShot *out, int max)

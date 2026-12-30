@@ -10,6 +10,7 @@
 #include "raylib.h"
 
 #include "../flashlight/flashlight.h"
+#include "../hud/hud.h"
 #include "../inventory/quick_use.h"
 #include "../net/net_play.h"
 #include "../net/net_session.h"
@@ -24,6 +25,11 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
 void PlayUI_DrawTags(const NetSession *s, const Camera3D *cam, double nowMs);
 // leaveArmed: the keyboard's leave has been pressed once and waits for a second press (shown as a line of text).
 void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, QuickUse *quick, bool bagOpen, bool statsOpen);     // quick: the screen's medkit or stim pick; bagOpen: the inventory is up
+
+// The floor's messages (NetClient_TakeFloorEvents): shown in the middle of the screen for a few seconds.
+void PlayUI_Toast(const char *text);
+// What USE offers at the floor's console, generator, elevator or portal, added to a HudView that SessionTouchView_Fill has filled.
+void PlayUI_FloorPrompt(const NetSession *s, HudView *hv);
 
 // The colour of a player's figure and number, by player id (each of the four has their own).
 Color PlayUI_PlayerColor(int id);

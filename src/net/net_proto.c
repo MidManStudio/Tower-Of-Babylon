@@ -162,6 +162,13 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
     case NET_MSG_DISCONNECT:
         NetW_U8(&w, 18); NetW_U8(&w, m->u.disc.reason);
         break;
+    case NET_MSG_FLOOR: {
+        const NetFloorEvent *e = &m->u.floor;
+        size_t len = 0;
+        while (len < NET_FLOOR_TEXT && e->text[len]) ++len;
+        if (e->kind > 1 || len >= NET_FLOOR_TEXT) return 0;
+        NetW_U8(&w, 21); NetW_U8(&w, e->kind); NetW_U8(&w, e->sound); NetW_I16(&w, e->arg); NetW_U8(&w, (uint8_t)len); NetW_Bytes(&w, e->text, len);
+        break; }
     case NET_MSG_INPUT: {
         const NetInputMsg *in = &m->u.input;
         if (in->count < 1 || in->count > NET_INPUT_REDUNDANCY) return 0;
@@ -208,6 +215,12 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
             NetW_I16(&w, sp->px); NetW_I16(&w, sp->py); NetW_I16(&w, sp->pz);
             NetW_U8(&w, (uint8_t)sp->ux); NetW_U8(&w, (uint8_t)sp->uy); NetW_U8(&w, (uint8_t)sp->uz);
             NetW_U8(&w, (uint8_t)sp->fx); NetW_U8(&w, (uint8_t)sp->fy); NetW_U8(&w, (uint8_t)sp->fz);
+        }
+        {
+            const NetFloorRec *f = &s->floor;
+            if ((f->you & ~(NET_FLOOR_UP | NET_FLOOR_CLOCK)) || ((f->flags >> 2) & 3) > 3 || (f->flags & 3) > 2) return 0;
+            NetW_U16(&w, f->floor); NetW_U8(&w, f->flags); NetW_U8(&w, f->progress); NetW_U8(&w, f->genProgress); NetW_U8(&w, f->lift); NetW_U8(&w, f->you);
+            NetW_U16(&w, f->countdown); NetW_U16(&w, f->wave); NetW_U16(&w, f->genLeft);
         }
         break; }
     default: return 0;
@@ -258,6 +271,15 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
             if (t->n < 1 || t->n > NET_FX_MAX_PELLETS || t->shooter >= NET_MAX_PLAYERS || t->weapon > NET_GEAR_MAX_ID) return false;
             for (int k = 0; k < t->n; ++k) { t->az[k] = NetR_U16(&r); t->el[k] = NetR_I16(&r); t->sp[k] = NetR_U8(&r); }
         }
+        break; }
+    case 21: {
+        NetFloorEvent *e = &out->u.floor;
+        out->kind = NET_MSG_FLOOR;
+        e->kind = NetR_U8(&r); e->sound = NetR_U8(&r); e->arg = NetR_I16(&r);
+        const uint8_t len = NetR_U8(&r);
+        if (e->kind > 1 || len >= NET_FLOOR_TEXT) return false;
+        NetR_Bytes(&r, e->text, len);
+        e->text[len] = 0;
         break; }
     case 18:
         out->kind = NET_MSG_DISCONNECT;
@@ -315,6 +337,12 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
             sp->ux = (int8_t)NetR_U8(&r); sp->uy = (int8_t)NetR_U8(&r); sp->uz = (int8_t)NetR_U8(&r);
             sp->fx = (int8_t)NetR_U8(&r); sp->fy = (int8_t)NetR_U8(&r); sp->fz = (int8_t)NetR_U8(&r);
             if (sp->id >= NET_SPIDERS_SENT || (sp->flags & ~NET_SPIDER_HURT)) return false;
+        }
+        {
+            NetFloorRec *f = &s->floor;
+            f->floor = NetR_U16(&r); f->flags = NetR_U8(&r); f->progress = NetR_U8(&r); f->genProgress = NetR_U8(&r); f->lift = NetR_U8(&r); f->you = NetR_U8(&r);
+            f->countdown = NetR_U16(&r); f->wave = NetR_U16(&r); f->genLeft = NetR_U16(&r);
+            if ((f->you & ~(NET_FLOOR_UP | NET_FLOOR_CLOCK)) || (f->flags & 3) > 2) return false;
         }
         break; }
     default: return false;

@@ -87,6 +87,11 @@ typedef struct {
     NetClientBag    bag;                       // and what is in the bag (empty until it says otherwise)
     NetClientTorch  torch;                     // and the state of their flashlight
     uint8_t         shield;                    // the protection after a respawn they have left, as the server says: 0 none, else 1 to 255 of the mode's protect_secs (docs/spawn.md)
+    // the floor (docs/floor_run.md, "In a session"): the map follows the floor number of the newest snapshot
+    NetFloorRec     floorNow;                  // the newest word on the floor and its stair clock
+    uint32_t        floorTick;                 // the server tick it came with: an older packet of another floor is not believed
+    NetFloorEvent   floorEv[16];               // the clock's sounds and messages waiting for the screen (NetClient_TakeFloorEvents)
+    int             floorEvN;
     uint32_t        vitTick;                   // the server tick of it
 } NetClient;
 
@@ -150,6 +155,10 @@ uint8_t NetClient_ViewLag(const NetClient *c, double nowMs, uint32_t tick);
 // The shots the other players fired since the last call (what their screens' tracers are made from): up to `max`, oldest first; the queue holds 16 and drops the oldest
 // beyond that. A shot lost with its datagram is simply never drawn.
 int NetClient_TakeFx(NetClient *c, NetFxShot *out, int max);
+// The floor's sounds and messages the server has sent since the last call, oldest first.
+int NetClient_TakeFloorEvents(NetClient *c, NetFloorEvent *out, int max);
+// This player has gone up and waits for the others.
+static inline bool NetClient_GoneUp(const NetClient *c) { return (c->floorNow.you & NET_FLOOR_UP) != 0; }
 // The player's own attacks that hurt a creature, and those that killed one, as the counters the server keeps (they wrap at 256): the screen shows a hit marker when they change.
 void NetClient_HitCounts(const NetClient *c, uint8_t *hits, uint8_t *kills);                                                // 0 to 1: how far the next tick is from the last
 // Where another player is drawn, nowMs; false when no snapshot has had them. Between two snapshots, a little in the past; past the newest, held.

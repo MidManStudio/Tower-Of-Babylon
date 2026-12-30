@@ -59,6 +59,10 @@ int  GvexWorld_Hits(const GvexWorld *w, GvexHit *out, int max);
 
 int  GvexWorld_Count(const GvexWorld *w);                            // creatures alive
 int  GvexWorld_Records(GvexWorld *w, GvexRecord *out, int max);      // the living, in id order; returns how many were written
+// One more ghoul at (x, z), already after someone: the stair clock calls them. Its looks come from `hash`. False when the world is full.
+bool GvexWorld_SpawnAt(GvexWorld *w, float x, float z, int tier, uint32_t hash);
+// Every creature walks this many times faster (1 or more): the stair clock's rage once the portals are open.
+void GvexWorld_SetRage(GvexWorld *w, float factor);
 // Hurts creature `id`; true when that killed it (it is gone from then on). False for an unknown or dead id. (Slice S3 calls this.)
 bool GvexWorld_Damage(GvexWorld *w, int id, float amount);
 // Pushes creature `id` `metres` away from the point (fromX, fromZ), along the line between them, one axis at a time so it slides along walls instead of

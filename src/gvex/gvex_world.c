@@ -49,6 +49,7 @@ struct GvexWorld {
     int nTargets;
     GvexHit hits[GVEX_MAX_CREATURES];       // the blows of the last step
     int nHits;
+    float rage;                             // how many times faster they walk now (0 or 1: as they are)
 };
 
 static ecs_entity_t Define(ecs_world_t *w, const char *name, size_t size, size_t align)
@@ -120,7 +121,7 @@ static void GhoulMove(ecs_iter_t *it)
         // it closes up to its reach and no further, so it neither stands swinging at the air nor walks into the player.
         const bool closing = st[i].v == GVEX_STATE_ATTACK && tg[i].dist > mv[i].attackRange;
         if (st[i].v != GVEX_STATE_CHASE && !closing) continue;
-        float step = mv[i].speed * it->delta_time;
+        float step = mv[i].speed * (g->rage > 1.0f ? g->rage : 1.0f) * it->delta_time;
         if (closing) { const float room = tg[i].dist - mv[i].attackRange * 0.98f; if (step > room) step = room; }
         const float nx = pos[i].x + mx * step;
         if (!EnemyWalk_Blocked(g->map, nx, pos[i].z, body[i].radius)) pos[i].x = nx;
@@ -240,6 +241,23 @@ void GvexWorld_Step(GvexWorld *g, const GvexTarget *targets, int nTargets, float
     g->nHits = 0;
     ecs_progress(g->w, dt);
 }
+
+bool GvexWorld_SpawnAt(GvexWorld *g, float x, float z, int tier, uint32_t hash)
+{
+    if (!g) return false;
+    if (tier < 1) tier = 1;
+    for (int i = 0; i < GVEX_MAX_CREATURES; ++i) {
+        if (g->byId[i] && ecs_is_alive(g->w, g->byId[i])) continue;
+        const EnemySpawn sp = { x, z, hash };
+        SpawnGhoul(g, i, &sp, tier);
+        GvSenses *sn = (GvSenses *)ecs_get_mut_id(g->w, g->byId[i], g->cSenses);
+        if (sn) sn->alert = MonstersConfig_Get()->alertSecs * 4.0f;      // as long as single play's called monster stays after you (Enemies_SpawnAt)
+        return true;
+    }
+    return false;
+}
+
+void GvexWorld_SetRage(GvexWorld *g, float factor) { if (g) g->rage = factor; }
 
 int GvexWorld_Hits(const GvexWorld *g, GvexHit *out, int max)
 {

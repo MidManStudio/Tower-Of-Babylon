@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../dungeon/dungeon_renderer.h"
 #include "../dungeon/staircase.h"
@@ -15,6 +16,8 @@
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_modes.h"
+#include "../net/net_floor.h"
+#include "../dungeon/floor_access.h"
 #include "../net/net_spiders.h"
 #include "../net/net_swarm.h"
 #include "../net/net_vitals.h"
@@ -37,9 +40,44 @@ Color PlayUI_PlayerColor(int id)
     return c[(id < 0 ? 0 : id) % NET_MAX_PLAYERS];
 }
 
+static NetFloorView g_floor;                // this screen's copy of the floor's stair clock (net_floor.h)
+static int   g_litFloor;                    // the floor the lights were built for
+static float g_floorFade;                   // black, 1 down to 0, as a floor climbed to appears
+static char  g_toast[NET_FLOOR_TEXT];       // the floor's latest message
+static float g_toastT;                      // seconds it stays up
+
 void PlayUI_Begin(const NetSession *s)
 {
     Lighting_BuildForFloor(&s->client.map, s->client.floorNumber);     // the session's floor, not the one solo play was on
+    memset(&g_floor, 0, sizeof g_floor);
+    g_litFloor = s->client.floorNumber; g_floorFade = 0.0f; g_toastT = 0.0f;
+}
+
+void PlayUI_Toast(const char *text)
+{
+    snprintf(g_toast, sizeof g_toast, "%s", text);
+    g_toastT = 3.5f;
+}
+
+static bool StandingHere(const NetClient *c) { return c->vit.status == NETV_ALIVE && !NetClient_GoneUp(c); }
+
+void PlayUI_FloorPrompt(const NetSession *s, HudView *hv)
+{
+    NetFloorView_Prompt(&g_floor, &s->client.map, s->client.player.position, StandingHere(&s->client), hv);
+}
+
+// The floor and its clock for this frame: the screen's copy told what the server says, the lights built again on a new floor.
+static void FollowFloorView(const NetClient *c)
+{
+    SimEventQueue q;
+    SimEvents_Clear(&q);
+    if (NetFloorView_Update(&g_floor, &c->map, c->floorNumber, &c->floorNow, &q) && g_litFloor != c->floorNumber) {
+        Lighting_BuildForFloor(&c->map, c->floorNumber);
+        g_litFloor = c->floorNumber; g_floorFade = 1.0f;
+        PlayFx_Reset();                                     // no tracers or bodies of the floor below
+    }
+    SimEvent ev;
+    while (SimEvents_Pop(&q, &ev)) if (ev.kind == SIMEV_TOAST) PlayUI_Toast(ev.text);
 }
 
 static Color Lit(Color c, float light)
@@ -265,10 +303,18 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
         }
         DrawFloorMapFlashlight(torch, torchPos, !Highp_FlashlightAvailable());
     }
-    DrawFloorMapCollapse(0.0f, 0.0f, -1.0f);                            // and no collapsing floor
+    FollowFloorView(c);
+    {   // where the collapse of the floor has got to
+        float wx, wz, wr, holdX[4], holdZ[4];
+        FloorGame_CollapseWave(&g_floor.game, &wx, &wz, &wr);
+        const int holds = FloorGame_CollapseCentres(&g_floor.game, holdX, holdZ);
+        DrawFloorMapCollapseMulti(holdX, holdZ, holds, wr);
+    }
     DrawFloorMapView(&c->map, cam->position, look, 0.0f);
-    static const float closed[CORNERS] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    DrawStairs(&c->map, closed, c->player.position);
+    float open[CORNERS];
+    for (int k = 0; k < CORNERS; ++k) open[k] = FloorGame_PortalOpen(&g_floor.game) && Floor_StairActive(&c->map, k) ? 1.0f : 0.0f;
+    DrawStairs(&c->map, open, c->player.position);
+    FloorGame_Draw(&g_floor.game, c->player.position, (float)(nowMs / 1000.0));        // the console, the generator, the lift's button
     {
         NetClientItem items[NET_ITEMS_SENT];                                                           // the weapons on the floor near the player (the server lists the nearest few)
         const int ni = NetClient_Items(c, items, NET_ITEMS_SENT);
@@ -386,6 +432,43 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
     const NetClient *c = &s->client;
     const PlayerController *p = &c->player;
     const int players = NetSession_Players(s);
+    const float frame = GetFrameTime();
+    if (NetClient_GoneUp(c)) {                              // waiting at the top for the others
+        int still = 0;
+        for (int id = 0; id < NET_MAX_PLAYERS; ++id) {
+            Vector3 at; float yaw;
+            if (id != c->id && !(NetClient_RemoteFlags(c, (uint8_t)id) & (NET_REM_AUDIENCE | NET_REM_DOWNED)) && NetClient_RemoteView(c, (uint8_t)id, GetTime() * 1000.0, &at, &yaw)) ++still;
+        }
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.88f));
+        const char *l1 = "YOU WENT UP", *l2 = still > 0 ? TextFormat("WAITING FOR %d STILL ON THE FLOOR", still) : "THE NEXT FLOOR...";
+        DrawText(l1, 400 - MeasureText(l1, 28) / 2, 170, 28, Fade(WHITE, 0.95f));
+        DrawText(l2, 400 - MeasureText(l2, 14) / 2, 208, 14, Fade(WHITE, 0.7f));
+    }
+    if (g_floorFade > 0.0f) {
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, g_floorFade));
+        g_floorFade -= frame * 1.6f;
+    }
+    {   // the stair clock, as single play shows it
+        HudView fv = { 0 };
+        fv.stairPhase = FloorGame_Phase(&g_floor.game); fv.consoleProgress = FloorGame_ConsoleProgress(&g_floor.game); fv.consoleHeld = FloorGame_ConsoleHeld(&g_floor.game);
+        fv.stairCountdown = FloorGame_CountdownLeft(&g_floor.game); fv.collapseLeft01 = FloorGame_CollapseLeft01(&g_floor.game);
+        if (g_floor.made) HudRun_Draw(&fv);
+    }
+    if (g_toastT > 0.0f) {
+        g_toastT -= frame;
+        const float a = g_toastT < 0.5f ? g_toastT * 2.0f : 1.0f;
+        DrawText(g_toast, 400 - MeasureText(g_toast, 16) / 2, 118, 16, Fade(WHITE, a < 0.0f ? 0.0f : a));
+    }
+    if (showKeys) {                                         // no button on a keyboard: say what E does here
+        HudView kv = { 0 };
+        PlayUI_FloorPrompt(s, &kv);
+        if (kv.useShown) {
+            char label[48]; snprintf(label, sizeof label, "E: %s", kv.useLabel);
+            for (char *ch = label; *ch; ++ch) if (*ch == '\n') *ch = ' ';
+            DrawText(label, 400 - MeasureText(label, 14) / 2, 310, 14, Fade(kv.useLocked ? GRAY : WHITE, 0.9f));
+        }
+    }
+    DrawText(TextFormat("FLOOR %d", c->floorNumber), 10, 42, 12, Fade(WHITE, 0.7f));
     DrawText(TextFormat("P%d   %d / %d PLAYERS   PING %d MS", c->id + 1, players, NET_MAX_PLAYERS, (int)c->rttMs), 10, 8, 14, Fade(WHITE, 0.85f));
     DrawText(s->hosting ? TextFormat("HOSTING  %s", s->name) : TextFormat("JOINED  %s", s->name), 10, 26, 12, Fade(YELLOW, 0.8f));
 
@@ -482,6 +565,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
         hv.stamina01 = p->stamina / PLAYER_STAMINA_MAX;
         hv.slideShown = NetPlay_SlideShown(p); hv.diveShown = NetPlay_DiveShown(p);
         SessionTouchView_Fill(c, GetTime() * 1000.0, quick, bagOpen, &hv);        // USE (pick up / revive), the weapon button, RELOAD and the heal button: the same answer the touch input uses (touch_view.h)
+        if (!bagOpen) PlayUI_FloorPrompt(s, &hv);                                  // and the floor's console, generator, elevator and portals
         hv.tooTiredToSlide = p->stamina < STAMINA_SLIDE_COST; hv.tooTiredToDive = p->exhausted || p->stamina < STAMINA_DIVE_COST;
         HudControls_Draw(&hv);
     }

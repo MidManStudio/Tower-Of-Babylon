@@ -23,6 +23,7 @@
 #include "../inventory/item_types.h"
 #include "../net/net_vitals.h"
 #include "../enemies/monsters_config.h"
+#include "../floor/floor_game.h"
 #include "../net/net_host.h"
 #include "../swarm/swarm_config.h"
 #include "../platform/platform.h"
@@ -44,6 +45,7 @@ int main(int argc, char **argv)
 {
     Vitals_Register();                       // how much a player can take and how they come back (vitals.mdix)
     Modes_Register();                        // and the game modes (modes.mdix)
+    FloorGame_Register();                    // and the stair clock's numbers (floor.mdix)
     Monsters_Register();                     // and the creatures' numbers (monsters.mdix)
     Swarm_Register();                        // and the worm swarm (swarm.mdix)
     Items_Register();                        // and the items (items.mdix): the stacks of a player's bag, what a medkit and a stim shot give

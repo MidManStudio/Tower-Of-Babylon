@@ -5,9 +5,14 @@
 #include "net_server.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../dungeon/dungeon_generator.h"
+#include "../dungeon/floor_access.h"
+#include "../dungeon/floor_elevator.h"
+#include "../dungeon/stair_collision.h"
+#include "net_floor.h"
 #include "../enemies/enemy_plan.h"
 #include "../inventory/bag_rules.h"
 #include "../inventory/torch_rules.h"
@@ -45,21 +50,22 @@ static void Send(NetTransport *tp, const NetMsg *m, bool reliable)
     if (reliable) tp->sendReliable(tp->self, buf, n); else tp->sendDatagram(tp->self, buf, n);
 }
 
-void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
+// Floor `number` of the tower: the map, what lies on it, its creatures and its stair clock. viaLift: the players arrive in the elevator.
+static void BuildFloor(NetServer *s, int number, bool viaLift)
 {
-    memset(s, 0, sizeof *s);
-    s->floorSeed = floorSeed;
-    s->floorNumber = floorNumber;
-    GenerateFloorMap(&s->map, floorNumber, floorSeed);
+    s->floorNumber = number;
+    GenerateFloorMap(&s->map, number, s->floorSeed);
     StockFloor(s);
+    FloorGame_NewFloor(&s->clock, &s->map, number, false, viaLift, NULL);      // (a screen shows the floor's opening message itself)
+    Floor_ElevatorDoorSet(&s->map, viaLift);
 #if TOWER_GVEX
-    s->gvex = GvexWorld_Create(&s->map, floorNumber);                 // the creatures of the floor, where the single-player game would put its cylinders
-    s->swarm = NetSwarm_Create(&s->map, floorNumber);                 // and its worm swarm, where single play would put it
-    s->spiders = NetSpiders_Create(&s->map, floorNumber);             // and its Aracnids
+    s->gvex = GvexWorld_Create(&s->map, number);                     // the creatures of the floor, where the single-player game would put its cylinders
+    s->swarm = NetSwarm_Create(&s->map, number);                     // and its worm swarm, where single play would put it
+    s->spiders = NetSpiders_Create(&s->map, number);                 // and its Aracnids
 #endif
 }
 
-void NetServer_Free(NetServer *s)
+static void FreeFloor(NetServer *s)
 {
 #if TOWER_GVEX
     GvexWorld_Destroy(s->gvex);
@@ -70,6 +76,16 @@ void NetServer_Free(NetServer *s)
     s->swarm = NULL;
     s->spiders = NULL;
 }
+
+void NetServer_Init(NetServer *s, uint32_t floorSeed, int floorNumber)
+{
+    memset(s, 0, sizeof *s);
+    s->floorSeed = floorSeed;
+    s->startFloor = floorNumber;
+    BuildFloor(s, floorNumber, false);
+}
+
+void NetServer_Free(NetServer *s) { FreeFloor(s); }
 
 bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 *pos, float *yaw)
 {
@@ -167,7 +183,7 @@ bool NetServer_CanHurt(const NetServer *s, int a, int b)
     if (a < 0 || a >= NET_MAX_PLAYERS || b < 0 || b >= NET_MAX_PLAYERS) return false;
     const NetServerClient *x = &s->c[a], *y = &s->c[b];
     if (!x->used || !x->welcomed || !x->started || !y->used || !y->welcomed || !y->started) return false;
-    if (y->vit.status == NETV_AUDIENCE) return false;                              // already out
+    if (y->vit.status == NETV_AUDIENCE || x->up || y->up) return false;            // already out, or off the floor
     return NetMode_CanHurt(x->team, y->team, a, b);
 }
 
@@ -198,7 +214,7 @@ void NetServer_Drop(NetServer *s, int slot, uint8_t reason)
     s->c[slot].used = false;
 }
 
-static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z);
+static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z, float *yaw);
 
 static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
 {
@@ -206,7 +222,7 @@ static void OnHello(NetServer *s, NetServerClient *cl, const NetHello *h)
     if (h->version != NET_PROTOCOL_VERSION) { NetServer_Drop(s, cl->id, NET_DISC_VERSION); return; }
     memcpy(cl->character, h->character, sizeof cl->character);
     float spawnX, spawnZ;
-    SpawnSpot(s, cl, &spawnX, &spawnZ);                                                // where the floor starts players, or clear of the ones already there (docs/spawn.md)
+    SpawnSpot(s, cl, &spawnX, &spawnZ, NULL);                                          // where the floor starts players, or clear of the ones already there (docs/spawn.md)
     NetSim_Spawn(&cl->player, spawnX, spawnZ);
     cl->shieldT = 0.0f;                                                                // (joining gives no protection: only coming back does)
     cl->hurtCount = 0;
@@ -340,7 +356,7 @@ float NetServer_Noise(const NetServerClient *cl)
 // ends them lands where they lie, with no shove. (Players hitting each other do not use the grace: every shot counts.)
 static void CreatureBlow(NetServerClient *cl, Vector3 from, float damage)
 {
-    if (!cl->used || !cl->welcomed || !cl->started) return;
+    if (!cl->used || !cl->welcomed || !cl->started || cl->up) return;
     if ((cl->cheat & NET_CHEAT_GOD) || cl->shieldT > 0.0f) return;
     if (cl->vit.status == NETV_ALIVE && !PlayerBlow(&cl->player, from)) return;
     NetVitals_Damage(&cl->vit, VitalsConfig_Get(), damage);
@@ -354,7 +370,7 @@ static void StepSpiders(NetServer *s)
     memset(prey, 0, sizeof prey);
     for (int i = 0; i < NET_MAX_PLAYERS && i < SPIDER_PREY_MAX; ++i) {
         const NetServerClient *cl = &s->c[i];
-        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE) continue;
+        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE || cl->up) continue;
         prey[i] = (SpiderPrey){ cl->player.position, cl->player.height, NetServer_Noise(cl), true, cl->vit.status == NETV_DOWNED };
     }
     SpiderPack_Update(&s->spiders->pack, NET_TICK_SECS, &s->map, prey, SPIDER_PREY_MAX);
@@ -371,7 +387,7 @@ static int StepCreatures(NetServer *s, NetMonster *out)
     memset(targets, 0, sizeof targets);
     for (int i = 0; i < NET_MAX_PLAYERS && i < GVEX_MAX_TARGETS; ++i) {
         const NetServerClient *cl = &s->c[i];
-        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE) continue;       // the audience is out of the game
+        if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE || cl->up) continue;       // the audience is out of the game; one gone up is off the floor
         targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, NetServer_Noise(cl), cl->vit.status == NETV_DOWNED };
     }
     GvexWorld_Step(s->gvex, targets, GVEX_MAX_TARGETS, NET_TICK_SECS);
@@ -407,8 +423,8 @@ static void StepSwarm(NetServer *s)
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
         const NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed || !cl->started) continue;
-        const float body = cl->vit.status == NETV_AUDIENCE ? 0.0f : cl->player.radius;       // the audience is not in the world
-        targets[i] = (SwarmTarget){ cl->player.position, body, cl->player.height, cl->vit.status == NETV_ALIVE };
+        const float body = cl->vit.status == NETV_AUDIENCE || cl->up ? 0.0f : cl->player.radius;       // the audience is not in the world, nor one gone up
+        targets[i] = (SwarmTarget){ cl->player.position, body, cl->player.height, cl->vit.status == NETV_ALIVE && !cl->up };
     }
     NetSwarm_Step(s->swarm, NET_TICK_SECS, &s->map, targets);
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
@@ -682,29 +698,180 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 
 // A player who is out comes back where the mode says (net_modes.h respawnSecs): at the start, at full health, with nothing but their fists, as a player who has just
 // joined. The team stays.
-static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z)
+static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z, float *yaw)
 {
+    float baseX = s->map.startX, baseZ = s->map.startZ, a = 0.0f;
+    if (s->floorNumber != s->startFloor) {             // a floor climbed to: in front of its spawn room, as single play puts its player (round R5)
+        const NetMode *mode = NetModes_Get(s->mode);
+        float px, pz;
+        if (Floor_SpawnPoint(&s->map, Floor_SpawnRoomFor(&s->map, mode->teams > 0 ? me->team : me->id, mode->teams > 0 ? mode->teams : NET_MAX_PLAYERS), &px, &pz, &a)
+            || Floor_StartPoint(&s->map, 0, &px, &pz, &a)) { baseX = px; baseZ = pz; }
+    }
+    if (yaw) *yaw = a;
     Vector2 others[NET_MAX_PLAYERS]; int n = 0;
     for (int j = 0; j < NET_MAX_PLAYERS; ++j) {                                          // the players in play: not the one who spawns, not those who are out
         const NetServerClient *o = &s->c[j];
-        if (o == me || !o->used || !o->welcomed || o->vit.status == NETV_AUDIENCE) continue;
+        if (o == me || !o->used || !o->welcomed || o->vit.status == NETV_AUDIENCE || o->up) continue;
         others[n++] = (Vector2){ o->player.position.x, o->player.position.z };
     }
-    NetSim_SpawnSpot(&s->map, s->map.startX, s->map.startZ, others, n, x, z);
+    NetSim_SpawnSpot(&s->map, baseX, baseZ, others, n, x, z);
 }
 
-static void Respawn(NetServer *s, NetServerClient *cl)
+// A player as one who has just joined: at a spawn spot, at full health, with nothing but their fists. Team and cheats stay.
+static void FreshPlayer(NetServer *s, NetServerClient *cl)
 {
     float sx, sz;
-    SpawnSpot(s, cl, &sx, &sz);                                                          // clear of the others (docs/spawn.md)
+    SpawnSpot(s, cl, &sx, &sz, NULL);                                                    // clear of the others (docs/spawn.md)
     NetSim_Spawn(&cl->player, sx, sz);
-    cl->shieldT = NetModes_Get(s->mode)->protectSecs;
     Arsenal_Init(&cl->arsenal);
     NetVitals_Init(&cl->vit, VitalsConfig_Get());
     cl->hurtSeen = cl->vit.hp + cl->vit.extra;                                          // coming back at full health is not a fall of it
     Inventory_Init(&cl->inv); Flashlight_Init(&cl->torch);
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->outT = 0.0f;
+}
+
+static void Respawn(NetServer *s, NetServerClient *cl)
+{
+    FreshPlayer(s, cl);
+    cl->shieldT = NetModes_Get(s->mode)->protectSecs;
+}
+
+// ---- floors (merge WP5, docs/floor_run.md "In a session") -------------------------------------------------------------------------
+// The rules are single play's (floor_game.c). What is the server's own: several players on one floor. A player who steps into an open
+// portal, or rides the elevator, has gone up and waits; when nobody standing is left on the floor the next one is built and everyone is put
+// on it (the downed who were left behind die). In a mode with no respawn, when everyone is out the run starts again at its first floor.
+static bool InGame(const NetServerClient *cl) { return cl->used && cl->welcomed && cl->started; }
+
+static void Broadcast(NetServer *s, int only, const NetFloorEvent *e)          // only: a slot, or -1 for everyone
+{
+    NetMsg m; memset(&m, 0, sizeof m);
+    m.kind = NET_MSG_FLOOR;
+    m.u.floor = *e;
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) if ((only < 0 || only == i) && s->c[i].used && s->c[i].welcomed) Send(&s->c[i].tp, &m, true);
+}
+
+static void Tell(NetServer *s, int only, const char *text)
+{
+    NetFloorEvent e; memset(&e, 0, sizeof e);
+    snprintf(e.text, sizeof e.text, "%s", text);
+    Broadcast(s, only, &e);
+}
+
+static void Ring(NetServer *s, SimSound sound, int arg)
+{
+    NetFloorEvent e; memset(&e, 0, sizeof e);
+    e.kind = 1; e.sound = (uint8_t)sound; e.arg = (int16_t)arg;
+    Broadcast(s, -1, &e);
+}
+
+static void ChangeFloor(NetServer *s, int number, bool restart)
+{
+    bool lift = false;
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) lift = lift || (InGame(&s->c[i]) && s->c[i].up && s->c[i].upByLift);
+    lift = lift && !restart;
+    FreeFloor(s);
+    BuildFloor(s, number, lift);
+    NetHistory_Init(&s->hist);                                                   // nothing of the old floor is judged against
+    memset(&s->mhist, 0, sizeof s->mhist);
+    s->goingUp = s->wipedSecs = 0.0f;
+    s->fxN = 0;
+    bool inCar[NET_MAX_PLAYERS] = { false };
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {                                  // those not riding up are taken off the floor first, so spots are dealt afresh
+        NetServerClient *cl = &s->c[i];
+        inCar[i] = lift && cl->up && cl->upByLift;
+        if (!inCar[i]) cl->player.position = (Vector3){ -1000.0f, 0.0f, -1000.0f };
+        cl->up = cl->upByLift = false;
+    }
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        NetServerClient *cl = &s->c[i];
+        if (!cl->used || !cl->welcomed) continue;
+        if (restart) { FreshPlayer(s, cl); continue; }
+        float x = cl->player.position.x, z = cl->player.position.z, yaw = cl->player.yaw;
+        if (!inCar[i]) SpawnSpot(s, cl, &x, &z, &yaw);                           // (the car is in the same place on every floor: a rider stays)
+        TeleportPlayer(&cl->player, (Vector3){ x, 0.0f, z }, yaw);
+    }
+}
+
+// Who has gone up this tick, and whether the floor is done with.
+static void StepClimb(NetServer *s)
+{
+    const bool open = FloorGame_PortalOpen(&s->clock);
+    bool standing = false, waiting = false;
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        NetServerClient *cl = &s->c[i];
+        if (!InGame(cl)) continue;
+        if (open && !cl->up && cl->vit.status == NETV_ALIVE && Stair_PortalNear(&s->map, cl->player.position) >= 0) {
+            cl->up = true; cl->upByLift = false;
+            Ring(s, SIMSND_DOOR, 0);
+            char text[NET_FLOOR_TEXT]; snprintf(text, sizeof text, "P%d WENT UP", i + 1);
+            for (int j = 0; j < NET_MAX_PLAYERS; ++j) if (j != i && s->c[j].used && s->c[j].welcomed) Tell(s, j, text);
+        }
+        standing = standing || (!cl->up && cl->vit.status == NETV_ALIVE);
+        waiting = waiting || cl->up;
+    }
+    if (!waiting || standing) { s->goingUp = 0.0f; return; }
+    s->goingUp += NET_TICK_SECS / DOOR_FADE_SECS;                                // the screens fade, as single play's does
+    if (s->goingUp < 1.0f) return;
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i)                                    // left behind: the downed die
+        if (InGame(&s->c[i]) && !s->c[i].up && s->c[i].vit.status == NETV_DOWNED) NetVitals_Kill(&s->c[i].vit);
+    ChangeFloor(s, s->floorNumber + 1, false);
+}
+
+// A mode with no respawn: when everyone is out, the run starts again, with nothing in hand.
+static void StepWipe(NetServer *s)
+{
+    int players = 0, left = 0;
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        if (!InGame(&s->c[i])) continue;
+        ++players;
+        if (s->c[i].vit.status != NETV_AUDIENCE) ++left;
+    }
+    if (NetModes_Get(s->mode)->respawnSecs > 0.0f || players == 0 || left > 0) { s->wipedSecs = 0.0f; return; }
+    s->wipedSecs += NET_TICK_SECS;
+    if (s->wipedSecs < NET_WIPE_SECS) return;
+    ChangeFloor(s, s->startFloor, true);
+    Tell(s, -1, "EVERYONE IS OUT. THE TOWER STARTS AGAIN");
+}
+
+// The clock's tick, with every player on the floor, and what it asks for.
+static void StepClock(NetServer *s)
+{
+    FloorPlayer players[NET_MAX_PLAYERS];
+    memset(players, 0, sizeof players);
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        const NetServerClient *cl = &s->c[i];
+        if (!InGame(cl)) continue;
+        const bool held = (cl->buttons & NET_BTN_USEHELD) != 0;
+        players[i] = (FloorPlayer){ cl->player.position, cl->vit.status == NETV_ALIVE && !cl->up, held, (cl->buttons & NET_BTN_USE) != 0, held };
+    }
+    SimEventQueue q;
+    SimEvents_Clear(&q);
+    FloorGameOut out;
+    uint32_t fallen = 0;
+    FloorGame_TickPlayers(&s->clock, &s->map, players, NET_MAX_PLAYERS, &q, &out, &fallen);
+    SimEvent ev;
+    while (SimEvents_Pop(&q, &ev)) {
+        if (ev.kind == SIMEV_TOAST) Tell(s, -1, ev.text);
+        else if (ev.kind == SIMEV_SOUND) Ring(s, (SimSound)ev.sound, ev.arg);
+    }
+#if TOWER_GVEX
+    for (int i = 0; i < out.monsterCount; ++i)                                   // the ones the console and the generator call, already hunting
+        GvexWorld_SpawnAt(s->gvex, out.monsters[i].x, out.monsters[i].z, s->floorNumber, EnemyHash32(0xC0FFEEu + (s->clock.calls + (uint32_t)i) * 0x9e3779b1U));
+    GvexWorld_SetRage(s->gvex, FloorGame_Rage(&s->clock));
+#endif
+    Floor_ElevatorDoorSet(&s->map, FloorGame_ElevatorPassable(&s->clock));       // the elevator's door is part of the map
+    for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
+        NetServerClient *cl = &s->c[i];
+        if (!InGame(cl) || cl->up) continue;
+        if (out.elevatorArrived && cl->vit.status == NETV_ALIVE && Floor_ElevatorInside(&s->map, cl->player.position.x, cl->player.position.z, cl->player.position.y)) {
+            cl->up = cl->upByLift = true;
+            continue;
+        }
+        const bool gone = ((fallen >> i) & 1u) != 0
+                       || (cl->vit.status == NETV_DOWNED && s->clock.live && FloorRun_Gone(&s->clock.run, cl->player.position.x, cl->player.position.z));
+        if (gone) { NetVitals_Kill(&cl->vit); Tell(s, i, "THE FLOOR GAVE WAY"); }
+    }
 }
 
 // Health comes back, the downed bleed, and a teammate heals: a downed player is being healed while another player of THEIR TEAM who is standing, within the revive range
@@ -722,7 +889,7 @@ static void TickVitals(NetServer *s)
         if (cl->vit.status == NETV_DOWNED) {
             for (int j = 0; j < NET_MAX_PLAYERS && !healed; ++j) {
                 const NetServerClient *o = &s->c[j];
-                if (j == i || !o->used || !o->welcomed || !o->started || o->team != cl->team || o->vit.status != NETV_ALIVE || !(o->buttons & NET_BTN_USEHELD)) continue;
+                if (j == i || !o->used || !o->welcomed || !o->started || o->team != cl->team || o->vit.status != NETV_ALIVE || o->up || cl->up || !(o->buttons & NET_BTN_USEHELD)) continue;
                 const float dx = o->player.position.x - cl->player.position.x, dz = o->player.position.z - cl->player.position.z, dy = o->player.position.y - cl->player.position.y;
                 healed = dx * dx + dz * dz <= vc->reviveRange * vc->reviveRange && fabsf(dy) <= 1.5f;
             }
@@ -769,6 +936,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             ++cl->ticksNeutral;
         }
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
+        if (cl->up) { cmd.moveX = cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = cmd.dropSlot = 0; }    // gone up: only looking is left
         cl->buttons = cmd.buttons;
         if (cmd.useItem) UseFromBag(cl, (ItemId)cmd.useItem);                               // before the step, as single play does it: a stim shot works from this tick on
         if (cmd.buttons & NET_BTN_LIGHT) TorchRules_Toggle(&cl->inv, &cl->torch, cl->vit.status == NETV_ALIVE, NULL);   // the LIGHT button
@@ -776,12 +944,18 @@ void NetServer_Tick(NetServer *s, double nowMs)
         if (!Arsenal_AimReady(&cl->arsenal)) cmd.buttons = (uint16_t)(cmd.buttons & ~NET_BTN_AIM);   // the sights are for a gun in hand that is ready (docs/aim_lean.md); the client takes the bit out the same way before it predicts
         NetSim_SetGun(&cl->player, cl->arsenal.current, cl->vit.status == NETV_ALIVE);              // and the lean is for a gun in hand too
         NetSim_StepWith(&cl->player, &cmd, &s->map, cl->cheat);                             // under the cheats that are on for this player (none unless the server allows them)
+        if (cl->player.landedDrop > PLAYER_FALL_SAFE_DROP && cl->vit.status == NETV_ALIVE && !(cl->cheat & NET_CHEAT_GOD)) {     // a long fall (off a deck) costs health, as in single play
+            NetVitals_Damage(&cl->vit, VitalsConfig_Get(), PlayerFallDamage(cl->player.landedDrop));
+            cl->player.hitGrace = PLAYER_HIT_GRACE_SECS;
+        }
         if (cl->player.stimLeft < stimBefore)                                               // a stim shot's health comes back to the session's health, not to the controller's
             NetVitals_Heal(&cl->vit, VitalsConfig_Get(), cl->player.stimHealRate * (stimBefore - cl->player.stimLeft));
         RunGear(s, cl, &cmd);
-        if (cl->vit.status == NETV_ALIVE) BagRules_CollectAmmo(&cl->inv, &s->items, cl->player.position, NULL);   // rounds on the floor are picked up by walking over them
+        if (cl->vit.status == NETV_ALIVE && !cl->up) BagRules_CollectAmmo(&cl->inv, &s->items, cl->player.position, NULL);   // rounds on the floor are picked up by walking over them
         RunHands(s, cl, &cmd);
     }
+    StepClimb(s);                                                                            // a floor changes here, before anything of it is stepped
+    StepWipe(s);
     TickVitals(s);
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) {
         NetServerClient *c = &s->c[i];
@@ -800,6 +974,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
     StepSwarm(s);
     if (s->swarm) NetSwarm_Remember(s->swarm, T);
 #endif
+    StepClock(s);
     NetHistory_Begin(&s->hist, T);                                                          // where everyone is after this tick, for the shots of the next ones
 #if TOWER_GVEX
     NetMonHistory_Begin(&s->mhist, T);                                                      // and every creature, as the snapshot below says (millimetres)
@@ -846,12 +1021,13 @@ void NetServer_Tick(NetServer *s, double nowMs)
             o->hits = cl->hitSeq; o->kills = cl->killSeq;
             m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }
+        NetFloor_Tell(&s->clock, s->floorNumber, cl->up, &m.u.snap.floor);
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
             if (j == i || !s->c[j].used || !s->c[j].welcomed) continue;
             NetRemote *r = &m.u.snap.remote[m.u.snap.nRemote++];
             NetSim_Remote(&s->c[j].player, s->c[j].id, r);
-            if (s->c[j].vit.status == NETV_DOWNED) r->flags |= NET_REM_DOWNED;
-            else if (s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;
+            if (s->c[j].up || s->c[j].vit.status == NETV_AUDIENCE) r->flags |= NET_REM_AUDIENCE;        // not in the world: out, or gone up
+            else if (s->c[j].vit.status == NETV_DOWNED) r->flags |= NET_REM_DOWNED;
             r->flags |= (uint8_t)((unsigned)s->c[j].arsenal.current << NET_REM_WEAPON_SHIFT);        // and what they hold, for the others' screens to draw
             r->act = NetServer_Act(&s->c[j].arsenal);                                                // and what their hands are doing
             r->lamp = s->c[j].torch.on ? 1 : 0;                                                      // and whether their light is on

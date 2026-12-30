@@ -797,15 +797,9 @@ void GameSim_CheatPowerOn(GameSim *s) { FloorGame_CheatPowerOn(&s->floorGame); }
 
 void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev)
 {
-    *nearGen = s->seq == SEQ_NONE && s->player.alive && FloorGame_NearGenerator(&s->floorGame, s->player.position);
+    *nearGen = false;
     *elev = 0;
-    if (s->seq != SEQ_NONE || !s->player.alive || FloorGame_ElevatorPhase(&s->floorGame) == 0) return;
-    const bool inside = Floor_ElevatorInside(s->map, s->player.position.x, s->player.position.z, s->player.position.y);
-    if (!inside && !Floor_ElevatorNearButton(s->map, s->player.position.x, s->player.position.z, s->player.position.y)) return;
-    const int ph = FloorGame_ElevatorPhase(&s->floorGame);
-    if (ph == ELEV_SHUT && !inside) *elev = 1;
-    else if (ph == ELEV_OPEN && inside) *elev = 2;
-    else if (ph == ELEV_LOCKED) *elev = 3;
+    if (s->seq == SEQ_NONE && s->player.alive) FloorGame_Sites(&s->floorGame, s->map, s->player.position, nearGen, elev);       // the rule a session's screen uses
 }
 
 #define SIM_FLOOR_SEARCH 999      // the panel's highest floor number (SOLO_FLOOR_MAX)
