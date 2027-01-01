@@ -12,7 +12,6 @@
 #include "../dungeon/staircase.h"
 #include "../enemies/enemy_plan.h"
 #include "../gvex/gvex_world.h"
-#include "../hud/cheat_panel.h"
 #include "../hud/hud.h"
 #include "../input/input.h"
 #include "../net/net_modes.h"
@@ -41,7 +40,7 @@ Color PlayUI_PlayerColor(int id)
 }
 
 static NetFloorView g_floor;                // this screen's copy of the floor's stair clock (net_floor.h)
-static int   g_litFloor;                    // the floor the lights were built for
+static int   g_litFloor, g_litWidth;        // the floor the lights were built for
 static float g_floorFade;                   // black, 1 down to 0, as a floor climbed to appears
 static char  g_toast[NET_FLOOR_TEXT];       // the floor's latest message
 static float g_toastT;                      // seconds it stays up
@@ -50,7 +49,7 @@ void PlayUI_Begin(const NetSession *s)
 {
     Lighting_BuildForFloor(&s->client.map, s->client.floorNumber);     // the session's floor, not the one solo play was on
     memset(&g_floor, 0, sizeof g_floor);
-    g_litFloor = s->client.floorNumber; g_floorFade = 0.0f; g_toastT = 0.0f;
+    g_litFloor = s->client.floorNumber; g_litWidth = s->client.map.w; g_floorFade = 0.0f; g_toastT = 0.0f;
 }
 
 void PlayUI_Toast(const char *text)
@@ -71,9 +70,9 @@ static void FollowFloorView(const NetClient *c)
 {
     SimEventQueue q;
     SimEvents_Clear(&q);
-    if (NetFloorView_Update(&g_floor, &c->map, c->floorNumber, &c->floorNow, &q) && g_litFloor != c->floorNumber) {
+    if (NetFloorView_Update(&g_floor, &c->map, c->floorNumber, &c->floorNow, &q) && (g_litFloor != c->floorNumber || g_litWidth != c->map.w)) {
         Lighting_BuildForFloor(&c->map, c->floorNumber);
-        g_litFloor = c->floorNumber; g_floorFade = 1.0f;
+        g_litFloor = c->floorNumber; g_litWidth = c->map.w; g_floorFade = 1.0f;
         PlayFx_Reset();                                     // no tracers or bodies of the floor below
     }
     SimEvent ev;
@@ -468,8 +467,7 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
             DrawText(label, 400 - MeasureText(label, 14) / 2, 310, 14, Fade(kv.useLocked ? GRAY : WHITE, 0.9f));
         }
     }
-    DrawText(TextFormat("FLOOR %d", c->floorNumber), 10, 42, 12, Fade(WHITE, 0.7f));
-    DrawText(TextFormat("P%d   %d / %d PLAYERS   PING %d MS", c->id + 1, players, NET_MAX_PLAYERS, (int)c->rttMs), 10, 8, 14, Fade(WHITE, 0.85f));
+    DrawText(TextFormat("P%d   %d / %d PLAYERS   FLOOR %d   PING %d MS", c->id + 1, players, NET_MAX_PLAYERS, c->floorNumber, (int)c->rttMs), 10, 8, 14, Fade(WHITE, 0.85f));
     DrawText(s->hosting ? TextFormat("HOSTING  %s", s->name) : TextFormat("JOINED  %s", s->name), 10, 26, 12, Fade(YELLOW, 0.8f));
 
     // NO SIGNAL: nothing heard from the other side for a second and a half. The game goes on (the player is predicted), and the link ends by itself at ten seconds.
@@ -578,5 +576,4 @@ void PlayUI_DrawOverlay(const NetSession *s, bool showKeys, bool leaveArmed, Qui
         DrawText("STATS", (int)sb.x + 14, (int)sb.y + 7, 14, WHITE);
         if (statsOpen) { HudView sv = { 0 }; FillStatsView(c, p, &sv); HudStats_Draw(&sv); }
     }
-    if (c->cheats) CheatPanel_Draw(c->cheatFlags);                                                   // over everything: the cheat panel, when the server allows cheats (docs/cheats.md)
 }

@@ -3,6 +3,7 @@
 // live in docs/net.md, section "net_proto.h and net_proto.c"
 // ============================================================================
 #include "net_proto.h"
+#include "../dungeon/dungeon_types.h"      // MAP_MAX
 #include "net_modes.h"
 
 #include <math.h>
@@ -220,7 +221,7 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
             const NetFloorRec *f = &s->floor;
             if ((f->you & ~(NET_FLOOR_UP | NET_FLOOR_CLOCK)) || ((f->flags >> 2) & 3) > 3 || (f->flags & 3) > 2) return 0;
             NetW_U16(&w, f->floor); NetW_U8(&w, f->flags); NetW_U8(&w, f->progress); NetW_U8(&w, f->genProgress); NetW_U8(&w, f->lift); NetW_U8(&w, f->you);
-            NetW_U16(&w, f->countdown); NetW_U16(&w, f->wave); NetW_U16(&w, f->genLeft);
+            NetW_U16(&w, f->countdown); NetW_U16(&w, f->wave); NetW_U16(&w, f->genLeft); NetW_U8(&w, f->tiles);
         }
         break; }
     default: return 0;
@@ -341,7 +342,8 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         {
             NetFloorRec *f = &s->floor;
             f->floor = NetR_U16(&r); f->flags = NetR_U8(&r); f->progress = NetR_U8(&r); f->genProgress = NetR_U8(&r); f->lift = NetR_U8(&r); f->you = NetR_U8(&r);
-            f->countdown = NetR_U16(&r); f->wave = NetR_U16(&r); f->genLeft = NetR_U16(&r);
+            f->countdown = NetR_U16(&r); f->wave = NetR_U16(&r); f->genLeft = NetR_U16(&r); f->tiles = NetR_U8(&r);
+            if (f->tiles > MAP_MAX) return false;
             if ((f->you & ~(NET_FLOOR_UP | NET_FLOOR_CLOCK)) || (f->flags & 3) > 2) return false;
         }
         break; }

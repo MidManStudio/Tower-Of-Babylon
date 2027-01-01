@@ -1,11 +1,11 @@
 # The cheat panel (for testing)
 
 ## Overview
-A list of predefined cheats you can tap in a session, so a tester can get to the thing under test without playing up to it: **god mode, infinite stamina, double speed, infinite ammo**, a full heal, extra health, getting downed and revived, any weapon, killing every ghoul, going to the nearest ghoul, and putting the floor's weapons back. A small **CHEAT** button sits under the session's header (top left); it opens a panel where the stats popup is in single play, with one button per cheat. The four **switches** (god, infinite ammo, infinite stamina, double speed) stay on until tapped again and show ON or OFF; the rest happen once.
+A panel of cheats you can tap, so a tester can get to the thing under test without playing up to it. There is **one panel** for single play and for a session ("One panel", below).
 
 **It is the server that decides.** A cheat is a request (`NET_MSG_CHEAT`, reliable) and the server does it only if it **allows cheats**; otherwise it counts the request and ignores it. The Welcome tells every client whether cheats are allowed, and the panel and its button are not shown when they are not. A game hosted from a phone allows them while the build has `TOWER_CHEATS` 1 (platform.h; it is 1 now, because the owner is testing; a release build passes `-DTOWER_CHEATS=0`); the dedicated server allows them only with `--cheats`. They are per player: god mode on one phone is not on for the other.
 
-**Single play has its own panel** (2026-12-08, below, "Single play"): the same idea without a server, and with a way to jump to a floor of any size.
+**In a session it is the server that does them**; in single play the game does them itself. The sections below about the session's old panel (`cheat_panel.h`) are history.
 
 ## The cheats (`net_cheat.h`)
 | Cheat | What it does |
@@ -34,6 +34,21 @@ The list (`CheatOp`), `Cheat_IsSwitch`, `Cheat_Flag` and `Cheat_Label`. A compil
 
 ### `cheat_panel.h` and `cheat_panel.c`
 The layout and the taps, with no drawing (so tests need no raylib; `cheat_panel_draw.c` draws): the button at (10, 44), the panel where the stats popup is (clear of every touch control, tested), two columns of buttons at least 120 x 24 (switches, health and revive on the left; weapons and the world on the right). `CheatPanel_Tap` takes the button, the X, a cheat's button and any gap of an open panel (a tap on the panel is never a tap on the game behind it), and gives the cheat tapped; with the panel shut only the button takes taps.
+
+## One panel (2026-12-31)
+
+Asked for by the owner: the same panel in single player and multiplayer. It is `solo_cheats.h`. In a session:
+
+- The button sits under the header (10, 44) and there is a fourth page, **MORE**: extra health, restock weapons, go to a ghoul, get downed, revive. Single play has no downed state, so it has no such page.
+- A tap is a request (`NetClient_SendCheatArg`); the server does it only when it allows cheats.
+- **FLOOR** (GO) and **POWER ON** change the one floor, so they happen for **everyone**. GO: everyone is put on the floor picked, at the size picked, up and at full health, keeping what they carry.
+- The **go-to** places (console, stair foot, portal, elevator, generator, spawn room, deck stair) move **only the player who tapped**. One who has gone up cannot be moved back.
+- Protocol 22: the floor's size travels in every snapshot, so a screen builds the same floor.
+
+**Old session panel:** `cheat_panel.c`, `cheat_panel.h`, `cheat_panel_draw.c` and `tests/cheat_panel_headless.c` are left empty, because an update tarball cannot delete files. Delete them when convenient.
+
+### `floor_places.h` and `floor_places.c`
+**What it does:** where each place of a floor is (`FloorPlace`), and the panel's next stacked or themed floor. `GameSim_Cheat*` and the server's `NetServer_CheatArg` both call it, so there is one answer.
 
 ## Single play (2026-12-08)
 _Round R4 (2026-12-10) added to the FLOOR tab a LEVELS: n entry in the line about the picked floor (blue when the recipe asks for a stacked zone), a **NEXT STACKED** button that picks the next floor above the one picked (wrapping at 999) whose recipe asks for a stack (`GameSim_NextStackedFloor`; the build can still give none on a small floor, about 1 in 9 at size 45), and to the CHEATS tab GO TO DECK STAIR. The panel is 270 high, so the 13th button's row is 31 apart._

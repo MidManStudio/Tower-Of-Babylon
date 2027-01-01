@@ -22,6 +22,15 @@ const char *Cheat_Label(CheatOp op)
         case CHEAT_KILL_ALL:     return "KILL ALL GHOULS";
         case CHEAT_TP_CREATURE:  return "GO TO A GHOUL";
         case CHEAT_RESTOCK:      return "RESTOCK WEAPONS";
+        case CHEAT_TO_CONSOLE:   return "GO TO CONSOLE";
+        case CHEAT_TO_GENERATOR: return "GO TO GENERATOR";
+        case CHEAT_TO_BAY:       return "GO TO STAIR FOOT";
+        case CHEAT_TO_PORTAL:    return "GO TO PORTAL";
+        case CHEAT_TO_ELEVATOR:  return "GO TO ELEVATOR";
+        case CHEAT_TO_STAIR:     return "GO TO DECK STAIR";
+        case CHEAT_TO_SPAWN:     return "GO TO SPAWN ROOM";
+        case CHEAT_POWER_ON:     return "POWER ON";
+        case CHEAT_GO_FLOOR:     return "GO TO FLOOR";
         default:                 return "";
     }
 }

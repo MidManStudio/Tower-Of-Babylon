@@ -5,7 +5,7 @@
 // The floors of a session (net_server.c "floors", src/net/net_floor.c): the stair clock with several players, who goes up and when the floor
 // changes, the elevator, the collapse, the restart when everyone is out, what the snapshot says and what a screen makes of it.
 // Build and run from the project root (tests/gvex_check.sh builds it; the raylib sources are only read for their headers):
-//   cc -O1 -std=c99 -DNET_FLOOR_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_floor_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/net/net_floor.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/core/timers.c src/core/fixed_step.c src/sim/sim_events.c src/net/net_swarm.c src/net/net_spiders.c src/enemies/spider.c src/enemies/spider_ai.c src/swarm/swarm.c src/swarm/swarm_config.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_floor_test
+//   cc -O1 -std=c99 -DNET_FLOOR_HEADLESS_TEST -DTOWER_GVEX=1 -Isrc -Iraylib/src -Ithird_party/flecs tests/net_floor_test.c src/net/net_wire.c src/net/net_proto.c src/net/net_loopback.c src/net/net_move_sim.c src/net/net_server.c src/floor/floor_places.c src/net/net_floor.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/core/timers.c src/core/fixed_step.c src/sim/sim_events.c src/net/net_swarm.c src/net/net_spiders.c src/enemies/spider.c src/enemies/spider_ai.c src/swarm/swarm.c src/swarm/swarm_config.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/inventory/inventory.c src/inventory/item_types.c src/inventory/item_load.c src/net/net_modes.c src/weapons/weapons.c src/net/net_vitals.c src/net/net_gear.c src/weapons/pickups.c src/net/net_vitals_load.c src/config/game_config.c src/config/config_baked.c src/config/mdix_doc.c src/config/mdix_web.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/flashlight/flashlight.c src/net/net_history.c src/net/net_client.c src/net/net_shoot.c src/net/net_shot.c src/weapons/gunfire_plan.c src/dungeon/dungeon_raycast.c src/gvex/gvex_world.c src/enemies/monsters_config.c third_party/flecs/tob_flecs.c src/player/player_controller.c src/dungeon/staircase.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c -lm -lpthread -o net_floor_test
 #ifdef NET_FLOOR_HEADLESS_TEST
 #include <math.h>
 #include <stdio.h>
@@ -17,6 +17,7 @@
 #include "dungeon/floor_elevator.h"
 #include "dungeon/staircase.h"
 #include "floor/floor_game.h"
+#include "floor/floor_places.h"
 #include "gvex/gvex_world.h"
 #include "inventory/item_types.h"
 #include "net/net_client.h"
@@ -403,11 +404,66 @@ int main(void)
         Finish();
     }
 
+    printf("the cheat panel in a session\n");
+    {
+        World("team");
+        Place(0, Landing()); Place(1, Landing()); Ticks(5);
+        const Vector3 b0 = g_s.c[0].player.position, b1 = g_s.c[1].player.position;
+        g_s.cheats = false;
+        Check(!NetServer_CheatArg(&g_s, 0, CHEAT_TO_CONSOLE, 0) && !NetServer_CheatArg(&g_s, 0, CHEAT_GO_FLOOR, CheatFloor_Arg(3, 45)) && g_s.floorNumber == 1 && Flat(g_s.c[0].player.position, b0) < 0.01f,
+              "with cheats off the server does none of it");
+        g_s.cheats = true;
+        Check(NetServer_CheatArg(&g_s, 0, CHEAT_TO_CONSOLE, 0) && Flat(g_s.c[0].player.position, Console()) < 0.01f && Flat(g_s.c[1].player.position, b1) < 0.01f, "a go-to moves the one who asked, and nobody else");
+        const int stairs = FloorPlace_Stairs(&g_s.map);
+        NetServer_CheatArg(&g_s, 0, CHEAT_TO_BAY, 0); const Vector3 first = g_s.c[0].player.position;
+        Check(stairs >= 1 && NetServer_CheatArg(&g_s, 0, CHEAT_TO_BAY, stairs) && Flat(g_s.c[0].player.position, first) < 0.01f, "the count of staircases wraps round, however often it is tapped");
+        Check(NetServer_CheatArg(&g_s, 1, CHEAT_POWER_ON, 0), "the power can be put on");
+        Ticks(3);
+        NetFloorView_Update(&view, &g_cl[0].map, 1, &g_cl[0].floorNow, NULL);
+        Check(g_s.clock.run.power == POWER_ON && FloorGame_PowerPhase(&view.game) == (int)POWER_ON, "and it is everyone's floor: the other screen sees it on");
+
+        NetVitals_Damage(&g_s.c[0].vit, VitalsConfig_Get(), 100000.0f);
+        Arsenal_Give(&g_s.c[1].arsenal, WEAPON_PISTOL);
+        g_s.c[1].vit.hp = 20.0f;
+        Check(g_s.c[0].vit.status == NETV_DOWNED, "(set up: one down, the other hurt, with a pistol)");
+        Check(NetServer_CheatArg(&g_s, 1, CHEAT_GO_FLOOR, CheatFloor_Arg(5, 64)) && g_s.floorNumber == 5 && g_s.floorTiles == 64 && g_s.map.w == 64, "GO takes the game to the floor and size picked");
+        Check(g_s.c[0].vit.status == NETV_ALIVE && g_s.c[0].vit.hp == 100.0f && g_s.c[1].vit.hp == 100.0f && Arsenal_IsEquipped(&g_s.c[1].arsenal, WEAPON_PISTOL), "everyone up, at full health, with what they had");
+        float sx, sz, a; Floor_SpawnPoint(&g_s.map, Floor_SpawnRoomFor(&g_s.map, 0, 1), &sx, &sz, &a);
+        Check(Flat(g_s.c[0].player.position, (Vector3){ sx, 0, sz }) < 6.0f && Flat(g_s.c[1].player.position, (Vector3){ sx, 0, sz }) < 6.0f, "at its spawn room");
+        Gods(); Ticks(3);
+        Check(g_cl[0].floorNumber == 5 && g_cl[0].map.w == 64 && SameTiles(&g_cl[0].map, &g_s.map) && SameTiles(&g_cl[1].map, &g_s.map), "both screens build that floor at that size");
+        Check(NetFloorView_Update(&view, &g_cl[0].map, 5, &g_cl[0].floorNow, NULL), "and make its clock again");
+
+        OpenPortals(); Place(0, PortalSpot()); Place(1, PortalSpot()); Ticks(20); Quiet(); Gods();
+        Check(g_s.floorNumber == 6 && g_s.map.w == 64, "climbing from there keeps the size");
+        Ticks(3); NetFloorView_Update(&view, &g_cl[0].map, 6, &g_cl[0].floorNow, NULL);
+        NetServer_CheatArg(&g_s, 0, CHEAT_GO_FLOOR, CheatFloor_Arg(6, 45)); Quiet(); Ticks(3);
+        Check(NetFloorView_Update(&view, &g_cl[0].map, 6, &g_cl[0].floorNow, NULL), "the same floor at another size is a new floor to the screen's clock");
+        Check(g_s.map.w == 45 && g_s.floorTiles == 0 && g_cl[0].map.w == 45, "the same floor can be asked for at the usual size again");
+        NetServer_CheatArg(&g_s, 0, CHEAT_GO_FLOOR, CheatFloor_Arg(0, 3)); Quiet();
+        const bool low = g_s.floorNumber == 1 && g_s.map.w == FLOOR_TILES_MIN;
+        NetServer_CheatArg(&g_s, 0, CHEAT_GO_FLOOR, CheatFloor_Arg(5000, 4000)); Quiet();
+        Check(low && g_s.floorNumber == 999 && g_s.map.w == FLOOR_TILES_MAX && g_s.floorTiles == FLOOR_TILES_MAX, "a floor or a size out of range is brought into it");
+        OpenPortals(); Place(0, PortalSpot()); Ticks(2);
+        Check(g_s.c[0].up && !NetServer_CheatArg(&g_s, 0, CHEAT_TO_CONSOLE, 0), "one who has gone up cannot be moved back onto the floor");
+        NetVitals_Kill(&g_s.c[0].vit); NetVitals_Kill(&g_s.c[1].vit); g_s.c[0].up = false;
+        Ticks((int)(NET_WIPE_SECS * 30.0f) + 5);
+        Check(g_s.floorNumber == 1 && g_s.map.w == 45, "a restart goes back to floor one at the usual size");
+        Finish();
+    }
+    {   // over the wire, the way a tap goes
+        World("team"); g_s.cheats = true;
+        Check(NetClient_SendCheatArg(&g_cl[1], CHEAT_GO_FLOOR, CheatFloor_Arg(4, 45)), "a screen sends its tap");
+        Run(600.0);
+        Check(g_s.floorNumber == 4 && g_cl[0].floorNumber == 4 && g_cl[1].floorNumber == 4, "and it happens for both");
+        Finish();
+    }
+
     printf("the wire\n");
     {
         NetMsg m; memset(&m, 0, sizeof m);
         m.kind = NET_MSG_SNAPSHOT;
-        m.u.snap.floor = (NetFloorRec){ 12, 0x80 | (4 << 4) | (2 << 2) | 2, 200, 40, 255, NET_FLOOR_UP | NET_FLOOR_CLOCK, 2999, 12345, 1 };
+        m.u.snap.floor = (NetFloorRec){ 12, 0x80 | (4 << 4) | (2 << 2) | 2, 200, 40, 255, NET_FLOOR_UP | NET_FLOOR_CLOCK, 2999, 12345, 1, 0 };
         uint8_t buf[NET_MTU];
         const size_t n = NetProto_Encode(&m, buf, sizeof buf);
         NetMsg back;
@@ -415,10 +471,14 @@ int main(void)
               && back.u.snap.floor.genProgress == 40 && back.u.snap.floor.lift == 255 && back.u.snap.floor.you == m.u.snap.floor.you && back.u.snap.floor.countdown == 2999
               && back.u.snap.floor.wave == 12345 && back.u.snap.floor.genLeft == 1, "the floor's record comes back as it went");
         uint8_t bad[NET_MTU];
-        memcpy(bad, buf, n); bad[n - 11] = 3;
+        memcpy(bad, buf, n); bad[n - 12] = 3;
         Check(!NetProto_Decode(bad, n, &back), "a clock phase that does not exist is refused");
-        memcpy(bad, buf, n); bad[n - 7] = 4;
+        memcpy(bad, buf, n); bad[n - 8] = 4;
         Check(!NetProto_Decode(bad, n, &back) && !NetProto_Decode(buf, n - 1, &back), "so are an unknown flag and a record cut short");
+        m.u.snap.floor.tiles = 128; const size_t n2 = NetProto_Encode(&m, buf, sizeof buf);
+        const bool big = NetProto_Decode(buf, n2, &back) && back.u.snap.floor.tiles == 128;
+        buf[n2 - 1] = 129;
+        Check(big && !NetProto_Decode(buf, n2, &back), "the floor's size travels, and one past the largest is refused");
 
         FloorTold t; NetFloor_Read(&m.u.snap.floor, &t);
         Check(t.live && t.held && t.phase == 2 && t.power == 2 && t.elev == 4 && fabsf(t.countdown - 29.99f) < 0.001f && fabsf(t.wave - 123.45f) < 0.01f && fabsf(t.liftOpen - 1.0f) < 0.001f, "and reads back in the clock's own terms");

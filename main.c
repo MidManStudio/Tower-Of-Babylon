@@ -56,11 +56,12 @@
 #include "lobby/lobby_ui.h"
 #include "lobby/lobby_net.h"
 #include "lobby/session_ui.h"
-#include "hud/cheat_panel.h"
 #include "lobby/play_hands.h"
 #include "lobby/play_fx.h"
 #include "lobby/touch_view.h"
 #include "lobby/play_ui.h"
+#include "net/net_cheat.h"
+#include "floor/floor_places.h"
 #include "security/tower_gindema.h"
 #include "net/net_session.h"
 #include "net/net_play.h"
@@ -143,6 +144,16 @@ static void ApplySimEvents(void)
                 break;
         }
     }
+}
+
+// What the recipe says of the floor picked on the cheat panel (an integer roll of the floor's number and the tower).
+static void FillRecipe(SoloCheatView *cv, uint32_t towerSeed)
+{
+    FgRecipe rec;
+    GenerateRecipeFor(SoloCheat_Floor(), towerSeed, &rec);
+    cv->recBoss = rec.kind == FLOOR_KIND_BOSS; cv->recSafe = rec.safe; cv->recRooms = rec.missionS + rec.missionM + rec.missionL + rec.special;
+    cv->recLevels = rec.stackLevels;
+    cv->recTheme = rec.theme;
 }
 
 // The single-play cheat panel's buttons (docs/cheats.md, "Single play"): what each one does is the sim's (GameSim_Cheat*, GameSim_JumpToFloor).
@@ -336,8 +347,65 @@ static void LobbyFrame(void)
 // A hosted or joined game. Until the game answers (the host's own connection to itself takes a frame or two) the screen says CONNECTING; then the
 // player walks in the session's floor, sees the others, and leaves with the LEAVE button (or Tab twice on a keyboard). The game ending by itself
 // (the host left, the connection was lost) returns to the lobby with the reason in red.
+// The one cheat panel (hud/solo_cheats.h) in a session: what single play does itself, a session asks the server for. Floor changes and the
+// power are everyone's; a "go to" moves only the player who tapped it.
+static void DoSessionCheat(SoloCheatOp op)
+{
+    static int bay = 0, portal = 0, room = 0;          // the places that count up, tap by tap
+    NetClient *c = &g_session.client;
+    int ask = CHEAT_NONE, arg = 0;
+    switch (op) {
+        case SCO_GOD:          ask = CHEAT_GOD; break;
+        case SCO_AMMO:         ask = CHEAT_INF_AMMO; break;
+        case SCO_STAMINA:      ask = CHEAT_INF_STAMINA; break;
+        case SCO_FAST:         ask = CHEAT_FAST; break;
+        case SCO_HEAL:         ask = CHEAT_HEAL; break;
+        case SCO_KILL:         ask = CHEAT_KILL_ALL; break;
+        case SCO_PIPE:         ask = CHEAT_GIVE_PIPE; break;
+        case SCO_PISTOL:       ask = CHEAT_GIVE_PISTOL; break;
+        case SCO_SHOTGUN:      ask = CHEAT_GIVE_SHOTGUN; break;
+        case SCO_RIFLE:        ask = CHEAT_GIVE_RIFLE; break;
+        case SCO_TO_CONSOLE:   ask = CHEAT_TO_CONSOLE; break;
+        case SCO_TO_DOOR:      ask = CHEAT_TO_PORTAL; break;
+        case SCO_TO_STAIR:     ask = CHEAT_TO_STAIR; break;
+        case SCO_TO_BAY:       ask = CHEAT_TO_BAY; arg = bay++; break;
+        case SCO_TO_PORTAL:    ask = CHEAT_TO_PORTAL; arg = portal++; break;
+        case SCO_TO_ELEVATOR:  ask = CHEAT_TO_ELEVATOR; break;
+        case SCO_TO_GENERATOR: ask = CHEAT_TO_GENERATOR; break;
+        case SCO_POWER_ON:     ask = CHEAT_POWER_ON; break;
+        case SCO_TO_SPAWN:     ask = CHEAT_TO_SPAWN; arg = room++; break;
+        case SCO_EXTRA:        ask = CHEAT_EXTRA; break;
+        case SCO_RESTOCK:      ask = CHEAT_RESTOCK; break;
+        case SCO_TO_CREATURE:  ask = CHEAT_TP_CREATURE; break;
+        case SCO_DOWN:         ask = CHEAT_DOWN; break;
+        case SCO_REVIVE:       ask = CHEAT_REVIVE; break;
+        case SCO_NEXT_STACK:   SoloCheat_Select(Floor_NextStacked(c->floorSeed, SoloCheat_Floor()), SoloCheat_Size()); break;
+        case SCO_NEXT_THEME: { static const int ORDER[4] = { THEME_FLORAL, THEME_FUNGAL, THEME_MECHANICAL, THEME_CORPORATE }; g_lastTheme = ORDER[g_themeStep]; g_themeStep = (g_themeStep + 1) & 3;
+                               SoloCheat_Select(Floor_NextThemed(c->floorSeed, SoloCheat_Floor(), g_lastTheme), SoloCheat_Size()); } break;
+        case SCO_GO:           ask = CHEAT_GO_FLOOR; arg = CheatFloor_Arg(SoloCheat_Floor(), SoloCheat_Size()); SoloCheat_Close(); break;
+        default: break;
+    }
+    if (ask != CHEAT_NONE) NetClient_SendCheatArg(c, (uint8_t)ask, arg);
+}
+
+static void DrawSessionCheats(void)
+{
+    const NetClient *c = &g_session.client;
+    if (!c->cheats) return;
+    SoloCheatView cv = { 0 };
+    if (c->cheatFlags & NET_CHEAT_GOD) cv.onMask |= 1u << SCO_GOD;
+    if (c->cheatFlags & NET_CHEAT_INF_AMMO) cv.onMask |= 1u << SCO_AMMO;
+    if (c->cheatFlags & NET_CHEAT_INF_STAMINA) cv.onMask |= 1u << SCO_STAMINA;
+    if (c->cheatFlags & NET_CHEAT_FAST) cv.onMask |= 1u << SCO_FAST;
+    cv.nowFloor = c->floorNumber; cv.nowSize = c->floorTiles ? c->floorTiles : MAP_WIDTH; cv.lastTheme = g_lastTheme;
+    if (SoloCheat_IsOpen() && SoloCheat_Page() == SCP_FLOOR) FillRecipe(&cv, c->floorSeed);
+    SoloCheat_Draw(&cv);
+}
+
 static void EndNet(bool notice)
 {
+    SoloCheat_SetSession(false);                          // the panel is single play's again
+    SoloCheat_Reset(g_sim.window.currentFloor, g_sim.window.tiles);
     if (notice) Lobby_SetNotice(&g_lobby, g_session.error);
     NetSession_Leave(&g_session);
     Lobby_BackHome(&g_lobby);
@@ -389,7 +457,8 @@ static void NetWalkFrame(void)
         PlayUI_Begin(&g_session);
         PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
         PlayFx_Reset();                                   // no tracers and no hit marker from an earlier game
-        CheatPanel_Reset();                               // and the cheat panel starts shut
+        SoloCheat_SetSession(true);                       // the one cheat panel, in its session form, shut
+        SoloCheat_Reset(g_session.client.floorNumber, g_session.client.floorTiles ? g_session.client.floorTiles : MAP_WIDTH);
         g_netBagOpen = false; g_netBagSel = -1; Hud_SetStatsOpen(false);           // and the bag closed, and the stats popup
         Flashlight_Init(&g_netTorch); g_netTorchWasOn = false; g_netTorchCharge = 0.0f;       // and the light off
         RemoteAudio_Reset(&g_remoteAudio); AudioEvents_Reset();                                // and the sounds of a new game
@@ -425,7 +494,7 @@ static void NetWalkFrame(void)
     ictx.blocked[ictx.blockedCount++] = SessionUI_Inv();
     if (g_session.client.vit.status != NETV_AUDIENCE) ictx.blocked[ictx.blockedCount++] = SessionUI_Stats(g_session.client.cheats);                 // the STATS button, and the popup while it is open
     if (Hud_StatsOpen()) ictx.blocked[ictx.blockedCount++] = HudLayout_StatsPanel();
-    if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
+    if (g_session.client.cheats) ictx.blockedCount += SoloCheat_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
     InputFrame in;
     Input_Update(&ictx, &in);
     NetPlay_SetSights(&g_netPlay, me->adsFov, me->aimBlend);   // the view turns less per pixel while zoomed in
@@ -460,17 +529,17 @@ static void NetWalkFrame(void)
     bool leave = false;
     Vector2 tap = { 0 };
     if (Input_NewTap(&tap)) {
-        int cheatOp = 0;
+        SoloCheatOp cheatOp = SCO_NONE;
         if (g_netBagOpen) DoSessionBagTap(tap);           // the inventory screen is over everything: a tap outside it closes it
-        else if (g_session.client.cheats && CheatPanel_Tap(tap.x, tap.y, &cheatOp)) { if (cheatOp) NetClient_SendCheat(&g_session.client, (uint8_t)cheatOp); Hud_SetStatsOpen(false); }    // the cheat panel (docs/cheats.md)
-        else if (g_session.client.vit.status != NETV_AUDIENCE && UiRect_Contains(SessionUI_Stats(g_session.client.cheats), tap.x, tap.y)) { Hud_ToggleStats(); CheatPanel_Reset(); }     // the STATS popup, as single play has it
+        else if (g_session.client.cheats && SoloCheat_Tap(tap.x, tap.y, &cheatOp)) { DoSessionCheat(cheatOp); Hud_SetStatsOpen(false); }    // the cheat panel (docs/cheats.md)
+        else if (g_session.client.vit.status != NETV_AUDIENCE && UiRect_Contains(SessionUI_Stats(g_session.client.cheats), tap.x, tap.y)) { Hud_ToggleStats(); SoloCheat_Close(); }     // the STATS popup, as single play has it
         else if (Hud_StatsOpen() && UiRect_Contains(HudLayout_StatsClose(), tap.x, tap.y)) Hud_SetStatsOpen(false);
         else if (Hud_StatsOpen() && UiRect_Contains(HudLayout_StatsPanel(), tap.x, tap.y)) { /* the popup swallows a tap on itself */ }
-        else if (standing && UiRect_Contains(SessionUI_Inv(), tap.x, tap.y)) { g_netBagOpen = true; CheatPanel_Reset(); }
+        else if (standing && UiRect_Contains(SessionUI_Inv(), tap.x, tap.y)) { g_netBagOpen = true; SoloCheat_Close(); }
         else if (UiRect_Contains(SessionUI_Leave(), tap.x, tap.y)) leave = true;
     }
     if (in.inventoryToggle && standing) g_netBagOpen = !g_netBagOpen;                       // TAB or I, as in single play
-    if (in.statsToggle && g_session.client.vit.status != NETV_AUDIENCE && !g_netBagOpen) { Hud_ToggleStats(); CheatPanel_Reset(); }     // P, as in single play
+    if (in.statsToggle && g_session.client.vit.status != NETV_AUDIENCE && !g_netBagOpen) { Hud_ToggleStats(); SoloCheat_Close(); }     // P, as in single play
     if (g_netBagOpen || g_session.client.vit.status == NETV_AUDIENCE) Hud_SetStatsOpen(false);
     if (in.leaveKey) { if (g_leaveArmed > 0.0f) leave = true; else g_leaveArmed = 3.0f; }     // BACKSPACE twice
     if (g_leaveArmed > 0.0f) g_leaveArmed -= dt;
@@ -571,6 +640,7 @@ static void NetWalkFrame(void)
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
         PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f, &g_quickUse, g_netBagOpen, Hud_StatsOpen());
+        DrawSessionCheats();                              // over everything: the cheat panel, when the server allows cheats
         {   // the bag: its button while it is closed, the same screen single play has while it is open
             Inventory bag;
             SessionBag_Fill(&g_session.client, &bag);
@@ -912,13 +982,7 @@ static void Frame(void)
                 if (g_sim.cheat & SIMCHEAT_STAMINA) cv.onMask |= 1u << SCO_STAMINA;
                 if (g_sim.cheat & SIMCHEAT_FAST) cv.onMask |= 1u << SCO_FAST;
                 cv.nowFloor = g_sim.window.currentFloor; cv.nowSize = g_sim.window.tiles; cv.lastTheme = g_lastTheme;
-                if (SoloCheat_IsOpen() && SoloCheat_Page() == SCP_FLOOR) {                  // what the recipe says of the floor picked (an integer roll of the floor's number and the tower)
-                    FgRecipe rec;
-                    GenerateRecipeFor(SoloCheat_Floor(), g_sim.window.towerSeed, &rec);
-                    cv.recBoss = rec.kind == FLOOR_KIND_BOSS; cv.recSafe = rec.safe; cv.recRooms = rec.missionS + rec.missionM + rec.missionL + rec.special;
-                    cv.recLevels = rec.stackLevels;
-                    cv.recTheme = rec.theme;
-                }
+                if (SoloCheat_IsOpen() && SoloCheat_Page() == SCP_FLOOR) FillRecipe(&cv, g_sim.window.towerSeed);
                 SoloCheat_Draw(&cv);
             }
         }

@@ -11,6 +11,10 @@ static bool g_open = false;
 static int  g_page = SCP_CHEATS;
 static int  g_floor = 1;
 static int  g_size = FLOOR_TILES_MIN;
+static bool g_session = false;
+
+void SoloCheat_SetSession(bool session) { g_session = session; if (!session && g_page == SCP_MORE) g_page = SCP_CHEATS; }
+int  SoloCheat_Pages(void) { return g_session ? SCP_COUNT + 1 : SCP_COUNT; }
 
 static int ClampFloor(int f) { return f < 1 ? 1 : (f > SOLO_FLOOR_MAX ? SOLO_FLOOR_MAX : f); }
 static int ClampSize(int s)  { return s < FLOOR_TILES_MIN ? FLOOR_TILES_MIN : (s > FLOOR_TILES_MAX ? FLOOR_TILES_MAX : s); }
@@ -33,7 +37,7 @@ const char *SoloCheat_Label(int op)
         case SCO_STAMINA:    return "INFINITE STAMINA";
         case SCO_FAST:       return "DOUBLE SPEED";
         case SCO_HEAL:       return "FULL HEAL";
-        case SCO_KILL:       return "KILL ALL GHOULS";
+        case SCO_KILL:       return "KILL ALL";
         case SCO_PIPE:       return "GIVE PIPE";
         case SCO_PISTOL:     return "GIVE PISTOL";
         case SCO_SHOTGUN:    return "GIVE SHOTGUN";
@@ -50,18 +54,37 @@ const char *SoloCheat_Label(int op)
         case SCO_POWER_ON:     return "POWER ON";
         case SCO_TO_SPAWN:     return "GO TO SPAWN ROOM";
         case SCO_GO:         return "GO";
+        case SCO_EXTRA:      return "+25 EXTRA HEALTH";
+        case SCO_RESTOCK:    return "RESTOCK WEAPONS";
+        case SCO_TO_CREATURE:return "GO TO A GHOUL";
+        case SCO_DOWN:       return "GET DOWNED";
+        case SCO_REVIVE:     return "REVIVE ME";
         default:             return "";
     }
 }
 
-UiRect SoloCheat_Button(void) { return (UiRect){ 92.0f, 8.0f, 78.0f, 32.0f }; }              // right of STATS (8 to 86), on the same row
+UiRect SoloCheat_Button(void)
+{
+    if (g_session) return (UiRect){ 10.0f, 44.0f, 82.0f, 28.0f };          // under the session's two header lines, above its STATS
+    return (UiRect){ 92.0f, 8.0f, 78.0f, 32.0f };                          // right of STATS (8 to 86), on the same row
+}
 UiRect SoloCheat_Panel(void)  { return HudLayout_StatsPanel(); }
 UiRect SoloCheat_Exit(void)   { return HudLayout_StatsClose(); }
 
 UiRect SoloCheat_Tab(int page)
 {
     const UiRect p = SoloCheat_Panel();
+    if (page < 0 || page >= SoloCheat_Pages()) return (UiRect){ 0.0f, 0.0f, 0.0f, 0.0f };
+    if (g_session) return (UiRect){ p.x + 10.0f + (float)page * 66.0f, p.y + 8.0f, 63.0f, 30.0f };      // four of them, clear of the X
     return (UiRect){ p.x + 10.0f + (float)page * 104.0f, p.y + 8.0f, 98.0f, 30.0f };
+}
+
+// MORE: one column of the session's own buttons.
+UiRect SoloCheat_MoreRow(int op)
+{
+    if (op < SCO_MORE_FIRST || op > SCO_MORE_LAST) return (UiRect){ 0.0f, 0.0f, 0.0f, 0.0f };
+    const UiRect p = SoloCheat_Panel();
+    return (UiRect){ p.x + 10.0f, p.y + 48.0f + (float)(op - SCO_MORE_FIRST) * 31.0f, p.w - 20.0f, 28.0f };
 }
 
 // CHEATS: two columns under the tabs: ops 1 to 6 on the left, 7 to 12 on the right; op 13 has a row of its own across both.
@@ -132,10 +155,13 @@ bool SoloCheat_Tap(float x, float y, SoloCheatOp *op)
     if (UiRect_Contains(SoloCheat_Button(), x, y)) { g_open = !g_open; return true; }
     if (!g_open) return false;
     if (UiRect_Contains(SoloCheat_Exit(), x, y)) { g_open = false; return true; }
-    for (int pg = 0; pg < SCP_COUNT; ++pg) if (UiRect_Contains(SoloCheat_Tab(pg), x, y)) { g_page = pg; return true; }
+    for (int pg = 0; pg < SoloCheat_Pages(); ++pg) if (UiRect_Contains(SoloCheat_Tab(pg), x, y)) { g_page = pg; return true; }
     if (g_page == SCP_CHEATS) {
         for (int i = 1; i <= SCO_PAGE_OPS; ++i)
             if (UiRect_Contains(SoloCheat_Row(i), x, y)) { if (op) *op = (SoloCheatOp)i; return true; }
+    } else if (g_page == SCP_MORE) {
+        for (int i = SCO_MORE_FIRST; i <= SCO_MORE_LAST; ++i)
+            if (UiRect_Contains(SoloCheat_MoreRow(i), x, y)) { if (op) *op = (SoloCheatOp)i; return true; }
     } else if (g_page == SCP_PLACES) {
         for (int i = SCO_PLACE_FIRST; i <= SCO_PLACE_LAST; ++i)
             if (UiRect_Contains(SoloCheat_PlaceRow(i), x, y)) { if (op) *op = (SoloCheatOp)i; return true; }

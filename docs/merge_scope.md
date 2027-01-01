@@ -165,9 +165,9 @@ WP4 is done except the deletion of `enemy_manager` and the file-scope enemy stat
 | Package | What is left | Size (opinion) |
 |---|---|---|
 | Creatures on stairs | a session's ghouls climb them as single play's do (`gvex_world.c`) | 1 delivery |
-| WP6 shots | travelling bullets (single play) or judged shots (a session): **one of the two has to win**; pickups are already the server's, and single play's "props" are one leftover test crate (`obstacles.c`), to delete | 1 |
+| WP6 shots | **decided: instant for now** (the owner, 2026-12-30), and always the server's call; travelling bullets come back per weapon in the weapon rework. Left: single play takes the judged shot at the switch; its one leftover test crate (`obstacles.c`) goes | with WP8 |
 | WP7 events | creature and other sounds, markers, toasts posted by the server (the stair clock's are done) | 1 |
-| WP8 the switch | single play runs as a local session; cheats and HUD merge; `GameSim` and the old enemy code are deleted; their tests move | 2 |
+| WP8 the switch | single play runs as a local session (the SOLO mode: no downed state); HUD merges; shots become the judged ones; `GameSim` and the old enemy code are deleted; their tests move. The cheat panel is merged already | 2 |
 
 Done: WP0, WP1's floor side, WP3, WP4, WP5, and WP2 (every rule takes several players). In effort about two thirds.
 

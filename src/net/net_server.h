@@ -88,6 +88,8 @@ typedef struct {
     int         startFloor;          // where the run began, and begins again
     float       goingUp;             // 0..1 while nobody standing is left on the floor and somebody has gone up: at 1 the next floor loads
     float       wipedSecs;           // how long nobody has been left to play, in a mode with no respawn
+    int         floorTiles;          // the floor's size on a side, 0 the usual one (a tester can ask for another)
+    bool        moved;               // the floor has changed at least once: players appear at its spawn room
 } NetServer;
 
 #define NET_WIPE_SECS 4.0f           // everyone out, no respawn: the run starts again after this long
@@ -109,6 +111,8 @@ bool NetServer_CanHurt(const NetServer *s, int a, int b);
 // Does one cheat of the panel for the player in slot `slot` (docs/cheats.md). False when the server does not allow cheats, the player is not in the game, or the cheat
 // had nothing to do (a revive of a standing player, a go-to with no creature). The switches (CHEAT_GOD to CHEAT_FAST) toggle.
 bool NetServer_Cheat(NetServer *s, int slot, CheatOp op);
+// The same with a number: which staircase or spawn room, or CheatFloor_Arg.
+bool NetServer_CheatArg(NetServer *s, int slot, CheatOp op, int32_t arg);
 bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 *pos, float *yaw);
 // The creatures a melee attack of `def` hits: a swing from `eye`, facing `yaw`, by a player whose screen showed the creatures `viewLag` ticks before the
 // tick being run (clamped to NET_REWIND_MAX). Each creature is taken where that screen had it (the shared rule of enemy_plan.h, EnemyMelee_Reaches: the

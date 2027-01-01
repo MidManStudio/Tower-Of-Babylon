@@ -10,7 +10,7 @@
 // the clamps hold. (4) The cheats: god mode, infinite stamina, double speed, infinite ammo, a full heal, killing every ghoul, each weapon, the console and the stairs door.
 // Inside a macro so mray's build, which compiles every .c file, does not pick up a second main().
 // Build (one line, from the project root):
-//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/ui/weapon_wheel.c src/sim/game_sim.c src/net/net_vitals.c src/net/net_modes.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
+//   cc -O2 -std=c99 -DSOLO_CHEATS_HEADLESS_TEST -Isrc -Iraylib/src tests/solo_cheats_headless.c src/hud/solo_cheats.c src/hud/hud_layout.c src/input/touch_controls.c src/ui/weapon_wheel.c src/sim/game_sim.c src/floor/floor_places.c src/net/net_vitals.c src/net/net_modes.c src/inventory/torch_rules.c src/inventory/bag_rules.c src/sim/sim_events.c src/floor/floor_game.c src/floor/floor_run.c src/floor/floor_config.c src/weapons/weapons.c src/weapons/parts.c src/weapons/pickups.c src/weapons/pickups_solo.c src/weapons/gunfire.c src/weapons/gunfire_plan.c src/projectiles/projectiles.c src/projectiles/projectile_config.c src/projectiles/projectile_patterns.c src/projectiles/projectile_simulation.c src/flashlight/flashlight.c src/config/game_config.c src/config/mdix_doc.c src/config/mdix_web.c src/config/config_baked.c src/enemies/enemy_manager.c src/enemies/monsters_config.c src/enemies/spider.c src/enemies/spider_ai.c src/enemies/spider_draw.c src/dungeon/dungeon_raycast.c src/dungeon/stair_collision.c src/dungeon/dungeon_generator.c src/dungeon/dungeon_probes.c src/dungeon/staircase.c src/dungeon/floor_window.c src/player/player_controller.c src/inventory/item_types.c src/inventory/item_load.c src/inventory/inventory.c src/core/timers.c src/core/fixed_step.c src/swarm/swarm.c src/swarm/swarm_config.c src/swarm/swarm_register.c src/obstacles/obstacles.c -lm -o solo_cheats_headless
 // Run:
 //   ./solo_cheats_headless
 #ifdef SOLO_CHEATS_HEADLESS_TEST
@@ -32,6 +32,7 @@
 #include "floorgen/fg_levels.h"
 #include "hud/hud_layout.h"
 #include "hud/solo_cheats.h"
+#include "lobby/session_ui.h"
 #include "input/touch_controls.h"
 #include "inventory/inventory.h"
 #include "obstacles/obstacles.h"
@@ -497,6 +498,42 @@ int main(void)
             if (sim.cheat & SIMCHEAT_GOD) GameSim_CheatToggle(&sim, SIMCHEAT_GOD);
             Check(fabsf(PlayerFallDamage(6.0f) - 28.0f) < 0.01f && PlayerFallDamage(2.5f) == 0.0f && PlayerFallDamage(100.0f) == PLAYER_FALL_DAMAGE_MAX, "(the numbers: 6 m is 28, 2.5 m is nothing, no fall costs more than 60)");
         }
+    }
+
+    printf("\nThe same panel in a session\n");
+    {
+        SoloCheat_Reset(1, FLOOR_TILES_MIN);
+        SoloCheat_SetSession(false);
+        const UiRect solo = SoloCheat_Button();
+        Check(SoloCheat_Pages() == 3 && SoloCheat_Tab(SCP_MORE).w == 0.0f, "single play has three pages: nothing of a session's");
+        SoloCheat_SetSession(true);
+        const UiRect b = SoloCheat_Button(), p = SoloCheat_Panel();
+        Check(SoloCheat_Pages() == 4 && b.y >= 40.0f && !UiRect_Overlaps(b, SessionUI_Stats(true)) && !UiRect_Overlaps(b, SessionUI_Leave()) && !UiRect_Overlaps(b, SessionUI_Inv()) && (b.x != solo.x || b.y != solo.y),
+              "a session has a fourth page, and its button sits under the header, clear of STATS, the bag and LEAVE");
+        Check(!UiRect_Overlaps(p, SessionUI_Leave()), "the panel does not cover LEAVE");
+        int tabs = 1;
+        for (int i = 0; i < SoloCheat_Pages(); ++i) {
+            const UiRect t = SoloCheat_Tab(i);
+            if (t.w < 60.0f || t.x < p.x || t.x + t.w > p.x + p.w || UiRect_Overlaps(t, SoloCheat_Exit())) tabs = 0;
+            for (int j = i + 1; j < SoloCheat_Pages(); ++j) if (UiRect_Overlaps(t, SoloCheat_Tab(j))) tabs = 0;
+        }
+        Check(tabs, "the four tabs fit, do not overlap, and are clear of the X");
+        SoloCheatOp op = SCO_NONE;
+        SoloCheat_Tap(b.x + b.w * 0.5f, b.y + b.h * 0.5f, &op);
+        SoloCheat_Tap(SoloCheat_Tab(SCP_MORE).x + 4.0f, SoloCheat_Tab(SCP_MORE).y + 4.0f, &op);
+        Check(SoloCheat_IsOpen() && SoloCheat_Page() == SCP_MORE, "MORE opens");
+        int rows = 1;
+        for (int i = SCO_MORE_FIRST; i <= SCO_MORE_LAST; ++i) {
+            const UiRect r = SoloCheat_MoreRow(i);
+            op = SCO_NONE;
+            if (!(r.h >= 24.0f && r.x >= p.x && r.y >= p.y + 40.0f && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h)) rows = 0;
+            if (!SoloCheat_Tap(r.x + r.w * 0.5f, r.y + r.h * 0.5f, &op) || (int)op != i || !SoloCheat_Label(i)[0]) rows = 0;
+            for (int j = i + 1; j <= SCO_MORE_LAST; ++j) if (UiRect_Overlaps(r, SoloCheat_MoreRow(j))) rows = 0;
+        }
+        Check(rows, "each of its buttons fits, is big enough for a thumb, and gives its own cheat");
+        SoloCheat_SetSession(false);
+        Check(SoloCheat_Page() == SCP_CHEATS && SoloCheat_Pages() == 3, "leaving the session, MORE is gone and the page goes back");
+        SoloCheat_Close();
     }
 
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);

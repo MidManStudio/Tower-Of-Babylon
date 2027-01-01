@@ -15,13 +15,13 @@
 // The stair clock of a session, the part both ends share: the clock as a snapshot tells it, and the screen's own copy of it. The server runs
 // the clock itself (net_server.c, "floors"); the rules are floor_game.c's, the same single play runs.
 
-// What the server tells: the clock of floor `floorNumber`, for a player who has (up) or has not gone up.
-void NetFloor_Tell(const FloorGame *clock, int floorNumber, bool up, NetFloorRec *out);
+// What the server tells: the clock of floor `floorNumber` of `tiles` on a side (0: the usual), for a player who has (up) or has not gone up.
+void NetFloor_Tell(const FloorGame *clock, int floorNumber, int tiles, bool up, NetFloorRec *out);
 // The same back as the clock's own terms.
 void NetFloor_Read(const NetFloorRec *in, FloorTold *out);
 
 // ---- a screen's ----
-typedef struct { FloorGame game; uint32_t seed; int floorNumber; bool made; } NetFloorView;
+typedef struct { FloorGame game; uint32_t seed; int floorNumber, width; bool made; } NetFloorView;
 
 // Once a frame: makes the screen's clock for the floor when that changes (the console, the portals and the rest stand where the server's do)
 // and writes what the server last said into it. rec NULL: nothing heard yet. True when a new floor was made: the screen builds its lights

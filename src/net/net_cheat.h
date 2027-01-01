@@ -26,6 +26,10 @@ typedef enum {
     CHEAT_KILL_ALL,          // every creature on the floor dies
     CHEAT_TP_CREATURE,       // to a spot beside the nearest creature
     CHEAT_RESTOCK,           // the floor's weapons put back where they were laid
+    // To a place of the floor (floor/floor_places.h): only the player who asks moves. arg: which staircase or spawn room, counting up.
+    CHEAT_TO_CONSOLE, CHEAT_TO_GENERATOR, CHEAT_TO_BAY, CHEAT_TO_PORTAL, CHEAT_TO_ELEVATOR, CHEAT_TO_STAIR, CHEAT_TO_SPAWN,
+    CHEAT_POWER_ON,          // the floor's power is on at once: everyone's floor
+    CHEAT_GO_FLOOR,          // everyone goes to a floor. arg: the floor number + 65536 times the tiles on a side (CheatFloor_Arg)
     CHEAT_COUNT
 } CheatOp;
 
@@ -35,5 +39,7 @@ static inline bool Cheat_IsSwitch(CheatOp op) { return op >= CHEAT_GOD && op <= 
 // The NET_CHEAT_* bit of a switch; 0 for the others.
 static inline uint8_t Cheat_Flag(CheatOp op) { return Cheat_IsSwitch(op) ? (uint8_t)(1u << ((int)op - (int)CHEAT_GOD)) : 0; }
 const char *Cheat_Label(CheatOp op);
+
+static inline int32_t CheatFloor_Arg(int floorNumber, int tiles) { return (int32_t)((floorNumber & 0xFFFF) | ((tiles & 0x7FFF) << 16)); }
 
 #endif

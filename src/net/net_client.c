@@ -48,7 +48,7 @@ static void OnWelcome(NetClient *c, const NetWelcome *w, double nowMs)
     c->mode = w->mode; c->team = w->team;
     c->id = w->playerId; c->maxPlayers = w->maxPlayers; c->floorSeed = w->floorSeed; c->floorNumber = w->floorNumber;
     GenerateFloorMap(&c->map, w->floorNumber, w->floorSeed);
-    c->floorTick = w->serverTick; c->floorEvN = 0;
+    c->floorTick = w->serverTick; c->floorEvN = 0; c->floorTiles = 0;
     memset(&c->floorNow, 0, sizeof c->floorNow);
     NetSim_Spawn(&c->player, w->spawnX, w->spawnZ);
     c->rttMs = nowMs - c->helloSentMs;
@@ -87,10 +87,11 @@ static bool FollowFloor(NetClient *c, const NetSnapshot *s)
 {
     const NetFloorRec *f = &s->floor;
     if (f->floor == 0) return true;                                                    // (a snapshot that says nothing of floors)
-    if ((int)f->floor != c->floorNumber) {
+    if ((int)f->floor != c->floorNumber || (int)f->tiles != c->floorTiles) {
         if (s->serverTick <= c->floorTick) return false;
-        c->floorNumber = (int)f->floor;
-        GenerateFloorMap(&c->map, c->floorNumber, c->floorSeed);
+        c->floorNumber = (int)f->floor; c->floorTiles = (int)f->tiles;
+        if (c->floorTiles) GenerateFloorMapSized(&c->map, c->floorNumber, c->floorSeed, c->floorTiles, c->floorTiles);
+        else GenerateFloorMap(&c->map, c->floorNumber, c->floorSeed);
         c->snapCount = 0;
         c->errOffset = (Vector3){ 0 };
     }
@@ -263,11 +264,13 @@ int NetClient_Update(NetClient *c, double nowMs, NetCmdFn fn, void *user)
     return ran;
 }
 
-bool NetClient_SendCheat(NetClient *c, uint8_t op)
+bool NetClient_SendCheat(NetClient *c, uint8_t op) { return NetClient_SendCheatArg(c, op, 0); }
+
+bool NetClient_SendCheatArg(NetClient *c, uint8_t op, int32_t arg)
 {
     if (c->state != NETC_PLAYING) return false;
     NetMsg m; memset(&m, 0, sizeof m);
-    m.kind = NET_MSG_CHEAT; m.u.cheat.op = op;
+    m.kind = NET_MSG_CHEAT; m.u.cheat.op = op; m.u.cheat.arg = arg;
     Send(c, &m, true);
     return true;
 }

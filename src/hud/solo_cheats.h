@@ -9,11 +9,13 @@
 
 #include "../input/ui_rect.h"
 
-// The cheat panel of single play (docs/cheats.md, "Single play"): a CHEAT button beside STATS and, when it is tapped, a panel where the stats popup is, with two pages. CHEATS: the
-// switches (god mode, infinite ammo, infinite stamina, double speed), a full heal, killing every ghoul, any weapon, and a jump to the console or the stairs door. FLOOR: pick a floor
+// THE cheat panel, single play's and a session's (docs/cheats.md, "One panel"): in a session the button sits under the header, what a button
+// does is asked of the server (NetClient_SendCheat), and there is a fourth page, MORE, with what only a session has (being downed, revived).
+// A CHEAT button and, when it is tapped, a panel where the stats popup is, with these pages. CHEATS: the
+// switches (god mode, infinite ammo, infinite stamina, double speed), a full heal, killing every creature, any weapon, and a jump to the console or the stairs door. FLOOR: pick a floor
 // number and a size of floor (45 to 128 tiles on a side, the cap) and go there, with what the recipe says about that floor so a tester can look for a boss floor or a safe zone.
 // This file is the layout and the taps and has no raylib in it, so the tests need nothing but a C compiler; the drawing is in solo_cheats_draw.c, what a cheat does is in
-// game_sim.c (GameSim_Cheat*, GameSim_JumpToFloor). The net panel (cheat_panel.h) is the sessions' and is not touched.
+// game_sim.c (GameSim_Cheat*, GameSim_JumpToFloor) in single play and in net_server.c (NetServer_CheatArg) in a session.
 typedef enum {
     SCO_NONE = 0,
     SCO_GOD, SCO_AMMO, SCO_STAMINA, SCO_FAST,            // 1 to 4: switches
@@ -26,12 +28,15 @@ typedef enum {
     SCO_TO_BAY, SCO_TO_PORTAL, SCO_TO_ELEVATOR,          // 16 to 18: the PLACES page (round R5): the foot of the next staircase, the top of it, the elevator
     SCO_TO_GENERATOR, SCO_POWER_ON, SCO_TO_SPAWN,        // 19 to 21: the generator, the power on at once, the next spawn room (north, east, south, west)
     SCO_NEXT_THEME,                                      // 22: the FLOOR page (round R6): pick the next floor of the next theme (floral, fungal, mechanical, corporate)
+    SCO_EXTRA, SCO_RESTOCK, SCO_TO_CREATURE, SCO_DOWN, SCO_REVIVE,      // 23 to 27: the MORE page, a session's only
     SCO_COUNT
 } SoloCheatOp;
 #define SCO_PAGE_OPS 13                                  // ops 1 to 13 are the buttons of the CHEATS page
 
-typedef enum { SCP_CHEATS = 0, SCP_FLOOR = 1, SCP_PLACES = 2 } SoloCheatPage;
-#define SCP_COUNT 3
+typedef enum { SCP_CHEATS = 0, SCP_FLOOR = 1, SCP_PLACES = 2, SCP_MORE = 3 } SoloCheatPage;
+#define SCP_COUNT 3                                       // the pages both programs have; a session has SCP_MORE too
+#define SCO_MORE_FIRST SCO_EXTRA
+#define SCO_MORE_LAST  SCO_REVIVE
 #define SCO_PLACE_FIRST SCO_TO_BAY                        // ops 16 to 21 are the buttons of the PLACES page
 #define SCO_PLACE_LAST  SCO_TO_SPAWN
 
@@ -49,6 +54,9 @@ typedef struct {
 } SoloCheatView;
 
 void   SoloCheat_Reset(int floor, int size);             // closed, on the CHEATS page, with this floor and size picked (clamped)
+void   SoloCheat_SetSession(bool session);               // in a session: the button under the header, and the MORE page
+int    SoloCheat_Pages(void);                            // 3, or 4 in a session
+UiRect SoloCheat_MoreRow(int op);                        // a button of the MORE page (SCO_MORE_FIRST to SCO_MORE_LAST); empty otherwise
 bool   SoloCheat_IsOpen(void);
 void   SoloCheat_Close(void);
 int    SoloCheat_Page(void);

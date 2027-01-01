@@ -3,6 +3,7 @@
 // live in docs/sim.md, section "game_sim.h and game_sim.c"
 // ============================================================================
 #include "game_sim.h"
+#include "../floor/floor_places.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -723,75 +724,23 @@ bool GameSim_CheatGiveWeapon(GameSim *s, WeaponId id)
     return true;
 }
 
-bool GameSim_CheatToConsole(GameSim *s)
+// Where each place is, is FloorPlace's answer (floor/floor_places.h), the same a session's server gives.
+static bool GoTo(GameSim *s, FloorPlaceKind kind, int n)
 {
-    float x, z;
-    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_ConsolePosition(&s->floorGame, &x, &z)) return false;
-    TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, s->player.yaw);
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-// The corner of the n-th staircase that is built (0 first), or -1.
-static int NthStair(const FloorMap *map, int n)
-{
-    for (int c = 0; c < CORNERS; ++c) if (Floor_StairActive(map, c) && n-- == 0) return c;
-    return -1;
-}
-
-bool GameSim_CheatToBay(GameSim *s, int n)
-{
-    const int c = NthStair(s->map, n);
-    if (c < 0 || !s->player.alive || s->seq != SEQ_NONE) return false;
-    Vector3 pos; float yaw;
-    Staircase_FootPoint(s->map, c, &pos, &yaw);
+    Vector3 pos; float yaw = s->player.yaw;
+    if (!s->player.alive || s->seq != SEQ_NONE || !FloorPlace(s->map, &s->floorGame, kind, n, &pos, &yaw)) return false;
     TeleportPlayer(&s->player, pos, yaw);
     s->prevEye = s->player.camera.position;
     return true;
 }
 
-bool GameSim_CheatToPortal(GameSim *s, int n)
-{
-    const int c = NthStair(s->map, n);
-    if (c < 0 || !s->player.alive || s->seq != SEQ_NONE) return false;
-    Vector3 pos; float yaw;
-    Staircase_TopPoint(s->map, c, &pos, &yaw);
-    TeleportPlayer(&s->player, pos, yaw);
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-bool GameSim_CheatToElevator(GameSim *s)
-{
-    float dx, dz;
-    const Socket *k = Floor_ElevatorSocket(s->map);
-    if (!k || !s->player.alive || s->seq != SEQ_NONE || !Floor_ElevatorDoorPoint(s->map, &dx, &dz)) return false;
-    float ox = 0.0f, oz = 0.0f;                                  // two tiles out from the door
-    switch (k->dir) { case DIR_EAST: ox = 4.0f; break; case DIR_WEST: ox = -4.0f; break; case DIR_SOUTH: oz = 4.0f; break; default: oz = -4.0f; break; }
-    TeleportPlayer(&s->player, (Vector3){ dx + ox, 0.0f, dz + oz }, atan2f(-ox, -oz));
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-bool GameSim_CheatToGenerator(GameSim *s)
-{
-    float x, z;
-    if (!s->player.alive || s->seq != SEQ_NONE || !FloorGame_GeneratorPosition(&s->floorGame, &x, &z)) return false;
-    TeleportPlayer(&s->player, (Vector3){ x + 1.2f, 0.0f, z }, -1.5708f);
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-bool GameSim_CheatToSpawn(GameSim *s, int room)
-{
-    float x, z, a;
-    if (!s->player.alive || s->seq != SEQ_NONE || !Floor_SpawnPoint(s->map, room & 3, &x, &z, &a)) return false;
-    TeleportPlayer(&s->player, (Vector3){ x, 0.0f, z }, a);
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-void GameSim_CheatToDoor(GameSim *s) { GameSim_CheatToPortal(s, 0); }
+bool GameSim_CheatToConsole(GameSim *s)        { return GoTo(s, PLACE_CONSOLE, 0); }
+bool GameSim_CheatToBay(GameSim *s, int n)     { return GoTo(s, PLACE_BAY, n); }
+bool GameSim_CheatToPortal(GameSim *s, int n)  { return GoTo(s, PLACE_PORTAL, n); }
+bool GameSim_CheatToElevator(GameSim *s)       { return GoTo(s, PLACE_ELEVATOR, 0); }
+bool GameSim_CheatToGenerator(GameSim *s)      { return GoTo(s, PLACE_GENERATOR, 0); }
+bool GameSim_CheatToSpawn(GameSim *s, int room){ return GoTo(s, PLACE_SPAWN, room); }
+void GameSim_CheatToDoor(GameSim *s)           { GameSim_CheatToPortal(s, 0); }
 
 void GameSim_CheatPowerOn(GameSim *s) { FloorGame_CheatPowerOn(&s->floorGame); }
 
@@ -802,40 +751,9 @@ void GameSim_FindNearSites(const GameSim *s, bool *nearGen, int *elev)
     if (s->seq == SEQ_NONE && s->player.alive) FloorGame_Sites(&s->floorGame, s->map, s->player.position, nearGen, elev);       // the rule a session's screen uses
 }
 
-#define SIM_FLOOR_SEARCH 999      // the panel's highest floor number (SOLO_FLOOR_MAX)
+bool GameSim_CheatToStair(GameSim *s) { return GoTo(s, PLACE_STAIR, 0); }
 
-bool GameSim_CheatToStair(GameSim *s)
-{
-    if (!s->player.alive || s->seq != SEQ_NONE || s->map->stack.levels < 2) return false;
-    const Connector *c = &s->map->stack.conn[0];             // the first one always goes up from the floor
-    int x, z;
-    FgStack_EndTile(c, false, 1, &x, &z);
-    static const float YAW[4] = { 1.5708f, -1.5708f, 0.0f, 3.14159f };          // by DIR_*: facing the way the stair climbs
-    TeleportPlayer(&s->player, (Vector3){ (float)x * TILE_SIZE, 0.0f, (float)z * TILE_SIZE }, YAW[c->dir]);
-    s->prevEye = s->player.camera.position;
-    return true;
-}
-
-int GameSim_NextStackedFloor(const GameSim *s, int after)
-{
-    for (int i = 1; i <= SIM_FLOOR_SEARCH; ++i) {
-        const int n = 1 + (after - 1 + i) % SIM_FLOOR_SEARCH;
-        FgRecipe rec;
-        GenerateRecipeFor(n, s->window.towerSeed, &rec);
-        if (rec.stackLevels >= 2) return n;
-    }
-    return after;
-}
-
-int GameSim_NextThemedFloor(const GameSim *s, int after, int theme)
-{
-    for (int i = 1; i <= SIM_FLOOR_SEARCH; ++i) {
-        const int n = 1 + (after - 1 + i) % SIM_FLOOR_SEARCH;
-        FgRecipe rec;
-        GenerateRecipeFor(n, s->window.towerSeed, &rec);
-        if (rec.theme == theme) return n;
-    }
-    return after;
-}
+int GameSim_NextStackedFloor(const GameSim *s, int after)           { return Floor_NextStacked(s->window.towerSeed, after); }
+int GameSim_NextThemedFloor(const GameSim *s, int after, int theme) { return Floor_NextThemed(s->window.towerSeed, after, theme); }
 
 bool GameSim_PopEvent(GameSim *s, SimEvent *out) { return SimEvents_Pop(&s->events, out); }

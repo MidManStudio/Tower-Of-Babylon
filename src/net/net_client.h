@@ -90,6 +90,7 @@ typedef struct {
     // the floor (docs/floor_run.md, "In a session"): the map follows the floor number of the newest snapshot
     NetFloorRec     floorNow;                  // the newest word on the floor and its stair clock
     uint32_t        floorTick;                 // the server tick it came with: an older packet of another floor is not believed
+    int             floorTiles;                // its size on a side, 0 the usual one
     NetFloorEvent   floorEv[16];               // the clock's sounds and messages waiting for the screen (NetClient_TakeFloorEvents)
     int             floorEvN;
     uint32_t        vitTick;                   // the server tick of it
@@ -102,6 +103,8 @@ int  NetClient_Update(NetClient *c, double nowMs, NetCmdFn fn, void *user);
 void NetClient_Leave(NetClient *c);
 // Asks the server for one of the cheat panel's cheats (a CheatOp, net_cheat.h; reliable). A server that does not allow cheats ignores it. False if not connected.
 bool NetClient_SendCheat(NetClient *c, uint8_t op);                                                         // tells the server and closes
+// The same with a number: which staircase or spawn room, or CheatFloor_Arg (net_cheat.h).
+bool NetClient_SendCheatArg(NetClient *c, uint8_t op, int32_t arg);
 // How the connection stands (NETLINK_NO_SIGNAL is what to show as NO SIGNAL), when the transport watches it (net_driver.h): false for a transport that does not.
 bool NetClient_Link(const NetClient *c, NetLinkInfo *out);
 // The creatures the server told us about, interpolated like the other players (shown NET_INTERP_TICKS behind the newest snapshot). A creature is shown once two

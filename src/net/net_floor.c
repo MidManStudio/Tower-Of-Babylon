@@ -12,12 +12,13 @@
 static uint8_t Unit(float v) { return !(v > 0.0f) ? 0 : (v >= 1.0f ? 255 : (uint8_t)lroundf(v * 255.0f)); }
 static uint16_t Hundredths(float v) { return !(v > 0.0f) ? 0 : (v >= 655.35f ? 65535 : (uint16_t)lroundf(v * 100.0f)); }
 
-void NetFloor_Tell(const FloorGame *clock, int floorNumber, bool up, NetFloorRec *out)
+void NetFloor_Tell(const FloorGame *clock, int floorNumber, int tiles, bool up, NetFloorRec *out)
 {
     FloorTold t;
     FloorGame_Tell(clock, &t);
     memset(out, 0, sizeof *out);
     out->floor = (uint16_t)(floorNumber < 0 ? 0 : floorNumber);
+    out->tiles = (uint8_t)tiles;
     out->flags = (uint8_t)((t.phase & 3) | ((t.power & 3) << 2) | ((t.elev & 7) << 4) | (t.held ? 0x80 : 0));
     out->progress = Unit(t.progress); out->genProgress = Unit(t.genProgress); out->lift = Unit(t.liftOpen);
     out->you = (uint8_t)((up ? NET_FLOOR_UP : 0) | (t.live ? NET_FLOOR_CLOCK : 0));
@@ -37,10 +38,10 @@ void NetFloor_Read(const NetFloorRec *in, FloorTold *out)
 bool NetFloorView_Update(NetFloorView *v, const FloorMap *map, int floorNumber, const NetFloorRec *rec, SimEventQueue *events)
 {
     bool fresh = false;
-    if (!v->made || v->seed != map->seed || v->floorNumber != floorNumber) {
+    if (!v->made || v->seed != map->seed || v->floorNumber != floorNumber || v->width != map->w) {
         memset(v, 0, sizeof *v);
         FloorGame_NewFloor(&v->game, map, floorNumber, false, false, events);
-        v->made = true; v->seed = map->seed; v->floorNumber = floorNumber;
+        v->made = true; v->seed = map->seed; v->floorNumber = floorNumber; v->width = map->w;
         fresh = true;
     }
     if (rec && rec->floor == (uint16_t)floorNumber) {

@@ -324,3 +324,7 @@ The snapshot ends with a count of living Aracnids and an 18-byte `NetSpiderRec` 
 ## Protocol 21: floors
 
 Every snapshot ends with a 13-byte `NetFloorRec`; the server sends `NET_MSG_FLOOR` (reliable) for the stair clock's messages and sounds (`floor_run.md`, "In a session"). The floor number can change during a game. Builds of different protocol versions do not join each other.
+
+## Protocol 22: one cheat panel
+
+`NET_MSG_CHEAT` carries a number (`arg`: which staircase or spawn room, or the floor and size). New ops in `net_cheat.h`. `NetFloorRec` carries the floor's size.

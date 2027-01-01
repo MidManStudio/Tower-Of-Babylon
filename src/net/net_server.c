@@ -13,6 +13,7 @@
 #include "../dungeon/floor_elevator.h"
 #include "../dungeon/stair_collision.h"
 #include "net_floor.h"
+#include "../floor/floor_places.h"
 #include "../enemies/enemy_plan.h"
 #include "../inventory/bag_rules.h"
 #include "../inventory/torch_rules.h"
@@ -54,7 +55,8 @@ static void Send(NetTransport *tp, const NetMsg *m, bool reliable)
 static void BuildFloor(NetServer *s, int number, bool viaLift)
 {
     s->floorNumber = number;
-    GenerateFloorMap(&s->map, number, s->floorSeed);
+    if (s->floorTiles) GenerateFloorMapSized(&s->map, number, s->floorSeed, s->floorTiles, s->floorTiles);
+    else GenerateFloorMap(&s->map, number, s->floorSeed);
     StockFloor(s);
     FloorGame_NewFloor(&s->clock, &s->map, number, false, viaLift, NULL);      // (a screen shows the floor's opening message itself)
     Floor_ElevatorDoorSet(&s->map, viaLift);
@@ -92,7 +94,23 @@ bool NetServer_RewoundPose(const NetServer *s, uint8_t viewLag, int id, Vector3 
     return NetHistory_PoseAt(&s->hist, NetHistory_RewindTick(s->tick, viewLag), id, pos, yaw);
 }
 
-bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
+static void ChangeFloor(NetServer *s, int number, bool restart, bool jump);
+
+// A tester's move to a place of the floor: the one who asks, and nobody else.
+static bool CheatTo(NetServer *s, NetServerClient *cl, FloorPlaceKind kind, int n)
+{
+    if (cl->vit.status != NETV_ALIVE || cl->up) return false;
+    const int stairs = FloorPlace_Stairs(&s->map);
+    if ((kind == PLACE_BAY || kind == PLACE_PORTAL) && stairs > 0) n = (int)((unsigned)n % (unsigned)stairs);    // the panel counts up
+    Vector3 pos; float yaw = cl->player.yaw;
+    if (!FloorPlace(&s->map, &s->clock, kind, n, &pos, &yaw)) return false;
+    TeleportPlayer(&cl->player, pos, yaw);
+    return true;
+}
+
+bool NetServer_Cheat(NetServer *s, int slot, CheatOp op) { return NetServer_CheatArg(s, slot, op, 0); }
+
+bool NetServer_CheatArg(NetServer *s, int slot, CheatOp op, int32_t arg)
 {
     if (!s->cheats || slot < 0 || slot >= NET_MAX_PLAYERS || op <= CHEAT_NONE || op >= CHEAT_COUNT) return false;
     NetServerClient *cl = &s->c[slot];
@@ -149,6 +167,26 @@ bool NetServer_Cheat(NetServer *s, int slot, CheatOp op)
 #else
     case CHEAT_KILL_ALL: case CHEAT_TP_CREATURE: return false;
 #endif
+    case CHEAT_TO_CONSOLE:   return CheatTo(s, cl, PLACE_CONSOLE, 0);
+    case CHEAT_TO_GENERATOR: return CheatTo(s, cl, PLACE_GENERATOR, 0);
+    case CHEAT_TO_BAY:       return CheatTo(s, cl, PLACE_BAY, arg);
+    case CHEAT_TO_PORTAL:    return CheatTo(s, cl, PLACE_PORTAL, arg);
+    case CHEAT_TO_ELEVATOR:  return CheatTo(s, cl, PLACE_ELEVATOR, 0);
+    case CHEAT_TO_STAIR:     return CheatTo(s, cl, PLACE_STAIR, 0);
+    case CHEAT_TO_SPAWN:     return CheatTo(s, cl, PLACE_SPAWN, arg);
+    case CHEAT_POWER_ON:
+        FloorGame_CheatPowerOn(&s->clock);                  // the floor's power: everyone's
+        return true;
+    case CHEAT_GO_FLOOR: {
+        int floorNumber = (int)(arg & 0xFFFF), tiles = (int)((arg >> 16) & 0x7FFF);
+        if (floorNumber < 1) floorNumber = 1;
+        if (floorNumber > 999) floorNumber = 999;
+        if (tiles < FLOOR_TILES_MIN) tiles = FLOOR_TILES_MIN;
+        if (tiles > FLOOR_TILES_MAX) tiles = FLOOR_TILES_MAX;
+        s->floorTiles = tiles == MAP_WIDTH ? 0 : tiles;
+        ChangeFloor(s, floorNumber, false, true);           // the whole game goes
+        return true;
+    }
     default: return false;
     }
 }
@@ -253,7 +291,7 @@ static void OnCheat(NetServer *s, NetServerClient *cl, const NetCheat *c)
 {
     if (!cl->welcomed) { ++cl->badPackets; return; }
     if (!s->cheats) { ++s->cheatsRefused; return; }
-    NetServer_Cheat(s, (int)(cl - s->c), (CheatOp)c->op);
+    NetServer_CheatArg(s, (int)(cl - s->c), (CheatOp)c->op, c->arg);
 }
 
 static void OnInput(NetServer *s, NetServerClient *cl, const NetInputMsg *in)
@@ -701,7 +739,7 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 static void SpawnSpot(const NetServer *s, const NetServerClient *me, float *x, float *z, float *yaw)
 {
     float baseX = s->map.startX, baseZ = s->map.startZ, a = 0.0f;
-    if (s->floorNumber != s->startFloor) {             // a floor climbed to: in front of its spawn room, as single play puts its player (round R5)
+    if (s->moved) {                                    // a floor climbed to: in front of its spawn room, as single play puts its player (round R5)
         const NetMode *mode = NetModes_Get(s->mode);
         float px, pz;
         if (Floor_SpawnPoint(&s->map, Floor_SpawnRoomFor(&s->map, mode->teams > 0 ? me->team : me->id, mode->teams > 0 ? mode->teams : NET_MAX_PLAYERS), &px, &pz, &a)
@@ -765,12 +803,15 @@ static void Ring(NetServer *s, SimSound sound, int arg)
     Broadcast(s, -1, &e);
 }
 
-static void ChangeFloor(NetServer *s, int number, bool restart)
+// restart: everyone starts over, with nothing. jump: a tester's: the same gear, full health, up again.
+static void ChangeFloor(NetServer *s, int number, bool restart, bool jump)
 {
     bool lift = false;
     for (int i = 0; i < NET_MAX_PLAYERS; ++i) lift = lift || (InGame(&s->c[i]) && s->c[i].up && s->c[i].upByLift);
-    lift = lift && !restart;
+    lift = lift && !restart && !jump;
     FreeFloor(s);
+    s->moved = true;
+    if (restart) s->floorTiles = 0;
     BuildFloor(s, number, lift);
     NetHistory_Init(&s->hist);                                                   // nothing of the old floor is judged against
     memset(&s->mhist, 0, sizeof s->mhist);
@@ -787,6 +828,7 @@ static void ChangeFloor(NetServer *s, int number, bool restart)
         NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed) continue;
         if (restart) { FreshPlayer(s, cl); continue; }
+        if (jump) { ResetPlayerHit(&cl->player); NetVitals_Init(&cl->vit, VitalsConfig_Get()); cl->outT = 0.0f; }
         float x = cl->player.position.x, z = cl->player.position.z, yaw = cl->player.yaw;
         if (!inCar[i]) SpawnSpot(s, cl, &x, &z, &yaw);                           // (the car is in the same place on every floor: a rider stays)
         TeleportPlayer(&cl->player, (Vector3){ x, 0.0f, z }, yaw);
@@ -815,7 +857,7 @@ static void StepClimb(NetServer *s)
     if (s->goingUp < 1.0f) return;
     for (int i = 0; i < NET_MAX_PLAYERS; ++i)                                    // left behind: the downed die
         if (InGame(&s->c[i]) && !s->c[i].up && s->c[i].vit.status == NETV_DOWNED) NetVitals_Kill(&s->c[i].vit);
-    ChangeFloor(s, s->floorNumber + 1, false);
+    ChangeFloor(s, s->floorNumber + 1, false, false);
 }
 
 // A mode with no respawn: when everyone is out, the run starts again, with nothing in hand.
@@ -830,7 +872,7 @@ static void StepWipe(NetServer *s)
     if (NetModes_Get(s->mode)->respawnSecs > 0.0f || players == 0 || left > 0) { s->wipedSecs = 0.0f; return; }
     s->wipedSecs += NET_TICK_SECS;
     if (s->wipedSecs < NET_WIPE_SECS) return;
-    ChangeFloor(s, s->startFloor, true);
+    ChangeFloor(s, s->startFloor, true, false);
     Tell(s, -1, "EVERYONE IS OUT. THE TOWER STARTS AGAIN");
 }
 
@@ -1021,7 +1063,7 @@ void NetServer_Tick(NetServer *s, double nowMs)
             o->hits = cl->hitSeq; o->kills = cl->killSeq;
             m.u.snap.nItem = (uint8_t)NetGear_ItemsNear(&s->items, cl->player.position, 40.0f, m.u.snap.item, NET_ITEMS_SENT);   // what lies within the 40 m the screen draws, nearest first
         }
-        NetFloor_Tell(&s->clock, s->floorNumber, cl->up, &m.u.snap.floor);
+        NetFloor_Tell(&s->clock, s->floorNumber, s->floorTiles, cl->up, &m.u.snap.floor);
         for (int j = 0; j < NET_MAX_PLAYERS; ++j) {
             if (j == i || !s->c[j].used || !s->c[j].welcomed) continue;
             NetRemote *r = &m.u.snap.remote[m.u.snap.nRemote++];
