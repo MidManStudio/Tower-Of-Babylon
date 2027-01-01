@@ -19,7 +19,7 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 1. **The session bag: done** (`inventory.md`, "The bag in a session"). Left from it: a medkit will take time to administer (instant now), the arsenal's two weapon slots become bag items when the two games are merged.
 2. **The flashlight and batteries in a session: done** (`flashlight.md`). Left from it: another player's torch lighting the world (the beam shader takes one light), and the light being predicted on your own screen (it waits for the server's answer).
-3. **Floors: done** (protocol 21; `floor_run.md`, "In a session"). Left from it: ghouls in a session do not climb stairs.
+3. **Floors: done** (protocol 21; `floor_run.md`, "In a session"), and a session's ghouls climb the stairs (`enemy_walk.h`).
 4. **The creatures: the ghoul, the worm swarm and the Aracnid are in a session.** Left: the Prime Specimen and the Aracnid's webs and light blinding (in neither mode yet), spawn pacing, creature sounds, drops.
 5. **Feel parity.** **Aim-down-sights and lean: done** (`aim_lean.md`; other players do not see them), sounds for what *creatures* do (positional; **other players' steps, slides, jumps, swings and shots, and your own hurt / heartbeat / death / pickup / item sounds are done**: `audio.md`), a flash or health bar on a hurt player's figure (done, `play_fx.c`), the single-play HUD pieces (the damage vignette was already in a session; **the stats popup is now too**, `hud.md`), and a settings screen, which is still missing. **Spawn spreading and protection after a respawn are done** (`spawn.md`), and so are **the sound of another player being hurt** and **the pump of another player's shotgun** (`audio.md`).
 6. **Match flow for the modes.** A score, a limit, a winner, a way to end and restart a round, a team choice in the lobby, the mode in the list of games.
@@ -38,7 +38,7 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 The stairs are instance code (they take the `FloorMap`), so a client, a server and the single player share them, and `play_ui.c` draws the four flights with no
 code of its own. `FloorRun` (pure rules, no raylib) now holds the portals, the generator and the elevator, so a server can host the same rules; `floor_elevator.h`
-is header only and works on any `FloorMap`. Both programs now run `FloorGame`: single play one per `GameSim`, a session one in `NetServer` (`floor_run.md`, "In a session"). What is still two paths on a floor: the session's ghouls (`gvex_world.c`) walk with `EnemyWalk_Blocked` (the stairs closed) and measure by plan distance (a ghoul under a deck can reach a player on it).
+is header only and works on any `FloorMap`. Both programs now run `FloorGame`: single play one per `GameSim`, a session one in `NetServer` (`floor_run.md`, "In a session"). The two programs' ghouls walk by one rule (`enemies/enemy_walk.h`). Still two paths: single play staggers a ghoul for a moment when it is hit and looks at a lying player's lower eye; a session does neither.
 
 ## Round R5 follow-up: broken railings
 

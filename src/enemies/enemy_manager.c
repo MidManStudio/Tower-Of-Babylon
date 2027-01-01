@@ -13,9 +13,8 @@
 #include "../dungeon/stair_collision.h"
 #include "../dungeon/staircase.h"
 #include "enemy_plan.h"
+#include "enemy_walk.h"
 #include "spider.h"
-
-#define ENEMY_PLAYER_HEIGHT 1.8f   // the player's height, for whether a blow can reach
 
 static Enemy g_enemies[MAX_FLOOR_ENEMIES];
 
@@ -80,25 +79,6 @@ int Enemies_SpawnAt(Vector3 pos, int tier, bool alerted)
     return -1;
 }
 
-// ---- walking on the stairs ---------------------------------------------------------------------------------
-#define ENEMY_FALL_SPEED 9.0f      // m/s when the ground drops away under it
-
-static bool StairBlocked(const Enemy *e, const FloorMap *map, float x, float z)
-{
-    const float r = e->radius < ENEMY_STAIR_CLEARANCE ? e->radius : ENEMY_STAIR_CLEARANCE;
-    return Staircase_Blocked(map, x, z, r, e->position.y, e->height);
-}
-
-// An enemy stands on whatever is under it: the floor, or a step of the flight (a step up of a quarter metre is nothing to it).
-static void FollowGround(Enemy *e, float dt, const FloorMap *map)
-{
-    float gy = map ? Staircase_GroundHeight(map, e->position.x, e->position.z, e->position.y) : 0.0f;
-    if (map) { const float dg = Floor_DeckGround(map, e->position.x, e->position.z, e->position.y); if (dg > gy) gy = dg; }       // a deck, or a connector stair (round R4)
-    if (gy >= e->position.y) { e->position.y = gy; return; }
-    e->position.y -= ENEMY_FALL_SPEED * dt;
-    if (e->position.y < gy) e->position.y = gy;
-}
-
 void Enemies_SetRage(float speedMultiplier) { g_rage = speedMultiplier < 1.0f ? 1.0f : speedMultiplier; }
 
 static float g_renderAlpha = 1.0f;
@@ -148,35 +128,22 @@ void UpdateEnemiesSystem(float dt, Vector3 playerPos, const FloorMap *floorMap)
         else if (e->alertTimer > 0.0f) e->alertTimer -= dt;
 
         // It can swing at a player only on its own level: one on the deck above it is not in reach, and it must go round by the stair.
-        const bool level = playerPos.y < e->position.y + e->height && playerPos.y + ENEMY_PLAYER_HEIGHT > e->position.y;
+        const bool level = EnemyWalk_SameLevel(e->position.y, e->height, playerPos.y, ENEMY_PLAYER_HEIGHT);
         if (dist <= e->attackRange && level) e->state = ENEMY_STATE_ATTACK;
         else if (e->alertTimer > 0.0f)   e->state = ENEMY_STATE_CHASE;
         else                             e->state = ENEMY_STATE_IDLE;
 
-        FollowGround(e, dt, floorMap);
+        EnemyWalk_FollowGround(floorMap, &e->position, dt);          // enemy_walk.h: how it walks, the same in a session
         if (e->state != ENEMY_STATE_CHASE || dist < 0.01f || !floorMap) continue;
         if (e->hurtTimer > 0.0f) continue;                 // staggered by a hit
 
-        // Where to walk: straight at the player, unless the stairs are in the way (either of them on the flight), then
-        // along the switchback to the next corner, up or down.
-        float gx = playerPos.x, gz = playerPos.z, wx, wz;
-        if (Stair_ChaseWaypoint(floorMap, e->position, playerPos, &wx, &wz)) { gx = wx; gz = wz; }
-        else if (EnemyWalk_LevelWaypoint(floorMap, e->position, playerPos, &wx, &wz)) { gx = wx; gz = wz; }     // a stair of the stacked zone (round R4)
+        float gx, gz;
+        EnemyWalk_Heading(floorMap, e->position, playerPos, &gx, &gz);
         float mx = gx - e->position.x, mz = gz - e->position.z;
         const float ml = sqrtf(mx * mx + mz * mz);
         if (ml < 0.01f) continue;
         mx /= ml; mz /= ml;
-
-        // Axis-separated movement lets an enemy slide along a wall instead of sticking to it. A block or railing of the flight
-        // stops it like a wall, unless it is a step it can climb.
-        const float step = e->moveSpeed * g_rage * dt;
-        const float nx = e->position.x + mx * step;
-        if (!EnemyWalk_BlockedAt(floorMap, nx, e->position.z, e->radius, e->position.y, e->height) && !StairBlocked(e, floorMap, nx, e->position.z) &&
-            !EnemyWalk_Ledge(floorMap, nx, e->position.z, e->position.y)) e->position.x = nx;
-        const float nz = e->position.z + mz * step;
-        if (!EnemyWalk_BlockedAt(floorMap, e->position.x, nz, e->radius, e->position.y, e->height) && !StairBlocked(e, floorMap, e->position.x, nz) &&
-            !EnemyWalk_Ledge(floorMap, e->position.x, nz, e->position.y)) e->position.z = nz;
-        FollowGround(e, dt, floorMap);
+        EnemyWalk_Advance(floorMap, &e->position, e->radius, e->height, mx, mz, e->moveSpeed * g_rage * dt, dt);
     }
 }
 
@@ -248,9 +215,7 @@ int EnemiesMeleeHit(const FloorMap *floorMap, Vector3 eye, float fx, float fz, f
         }
         // Knock it back along the line from the player, one axis at a time so it slides along walls.
         if (floorMap && knockback > 0.0f && dist > 0.01f) {
-            const float nx = e->position.x + dx / dist * knockback, nz = e->position.z + dz / dist * knockback;
-            if (!EnemyWalk_BlockedAt(floorMap, nx, e->position.z, e->radius, e->position.y, e->height) && !StairBlocked(e, floorMap, nx, e->position.z)) e->position.x = nx;
-            if (!EnemyWalk_BlockedAt(floorMap, e->position.x, nz, e->radius, e->position.y, e->height) && !StairBlocked(e, floorMap, e->position.x, nz)) e->position.z = nz;
+            EnemyWalk_Shove(floorMap, &e->position, e->radius, e->height, dx / dist * knockback, dz / dist * knockback);
         }
     }
 

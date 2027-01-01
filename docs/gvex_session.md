@@ -56,6 +56,7 @@ Single-player keeps its own enemy modules until the Flecs ones reach parity, the
 ## `gvex_world.h` and `gvex_world.c`
 
 **What it does:** one Flecs world per `GvexWorld`, no file-scope state (two worlds in one process do not touch: tested), compiled only with `TOWER_GVEX` (`platform.h`: native only, an `#error` on the web; otherwise an empty unit). `GvexWorld_Create(map, tier)` spawns the floor's ghouls from `EnemyPlan_Spawns`; `GvexWorld_Step(w, targets, n, dt)` runs the pipeline once with the players as `GvexTarget`s (a position and the noise they make); `GvexWorld_Records` reads the living out in id order; `GvexWorld_Damage` hurts or kills one; `Gvex_Designation` and `Gvex_Name` give the dossier's words for a kind.
+**Walking** is `enemies/enemy_walk.h`, the same calls single play makes (2027-01-01): the ghouls stand on steps and decks, take the stairs to a player on another level, and attack only one whose body overlaps theirs in height.
 **Decisions:** components are plain data and are defined from C by name and size (`ecs_component`), the ids kept in the world so that two worlds never share a global; systems are declared with a query string, which needs the query DSL addon; the targets reach the systems through the system context, not through globals; a creature's id is its spawn index, which both ends know and which seeds its looks; the world does not know about the network.
 
 ## Not built: what the weapons need

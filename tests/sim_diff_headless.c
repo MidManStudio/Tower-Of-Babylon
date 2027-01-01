@@ -73,9 +73,9 @@ static void Check(int ok, const char *what) { ++g_checks; printf("  [%s] %s\n", 
 
 // ---- what is compared ------------------------------------------------------------------------------------------------
 enum { O_X, O_Y, O_Z, O_STAMINA, O_FLAGS, O_SPEED, O_HP, O_EXTRA, O_MAG, O_RESERVE, O_MEDKITS, O_AIM, O_LEAN, O_HELD, O_SWARM_X, O_SWARM_Z, O_SWARM_HP, O_SPIDER_X, O_SPIDER_Y, O_SPIDER_Z, O_SPIDER_HP,
-       O_FLOOR, O_CLOCK, O_PROGRESS, O_COUNTDOWN, O_POWER, O_LIFT, O_SIZE, O_COUNT };
-static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand", "swarm x", "swarm z", "swarm health", "spider x", "spider y", "spider z", "spider health", "floor number", "clock phase", "console progress", "countdown", "generator", "elevator", "floor size" };
-static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f, 0.002f, 0.002f, 0.01f, 0.002f, 0.002f, 0.002f, 0.01f, 0.5f, 0.5f, 0.002f, 0.02f, 0.5f, 0.5f, 0.5f };
+       O_FLOOR, O_CLOCK, O_PROGRESS, O_COUNTDOWN, O_POWER, O_LIFT, O_SIZE, O_GHOUL_X, O_GHOUL_Y, O_GHOUL_Z, O_COUNT };
+static const char *const OBS_NAME[O_COUNT] = { "x", "y", "z", "stamina", "flags", "speed", "health", "extra health", "magazine", "reserve rounds", "medkits", "sights", "lean", "weapon in hand", "swarm x", "swarm z", "swarm health", "spider x", "spider y", "spider z", "spider health", "floor number", "clock phase", "console progress", "countdown", "generator", "elevator", "floor size", "ghoul x", "ghoul y", "ghoul z" };
+static const float OBS_TOL[O_COUNT] = { 0.002f, 0.002f, 0.002f, 0.05f, 0.5f, 0.01f, 0.01f, 0.01f, 0.5f, 0.5f, 0.5f, 0.01f, 0.01f, 0.5f, 0.002f, 0.002f, 0.01f, 0.002f, 0.002f, 0.002f, 0.01f, 0.5f, 0.5f, 0.002f, 0.02f, 0.5f, 0.5f, 0.5f, 0.002f, 0.002f, 0.002f };
 typedef struct { float v[O_COUNT]; } Obs;
 
 static float Flags(const PlayerController *p)
@@ -114,7 +114,8 @@ enum { TO_CONSOLE, TO_PORTAL, TO_GENERATOR, TO_LIFT_DOOR, TO_LIFT_CAR,      // s
        C_CONSOLE, C_BAY, C_PORTAL, C_GENERATOR, C_LIFT, C_SPAWN, C_POWER, C_JUMP };     // a cheat panel button, tapped in each program
 typedef struct { int tick, to; } Act;
 typedef struct { const char *name; int ticks; void (*cmd)(int i, NetCmd *c); int prep; const Act *acts; } Script;
-enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2, PREP_SWARM = 3, PREP_SPIDER = 4, PREP_FLOOR = 5 };   // PREP_FLOOR: the stair clock's scripts, with god mode on both sides (what the clock calls must not matter)   // PREP_SWARM, PREP_SPIDER: that creature is put 5 m from the start on both sides (the run with creatures only)   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
+enum { PREP_NONE = 0, PREP_HURT = 1, PREP_CREATURE = 2, PREP_SWARM = 3, PREP_SPIDER = 4, PREP_FLOOR = 5, PREP_CLIMB = 6 };   // PREP_FLOOR: the stair clock's scripts, with god mode on both sides (what the clock calls must not matter)   // PREP_SWARM, PREP_SPIDER: that creature is put 5 m from the start on both sides (the run with creatures only)   // PREP_HURT: health 40 on both sides before the first tick (the medkit script); PREP_CREATURE: the player stands beside single play's first creature (the others
+                                     // PREP_CLIMB: one ghoul at the foot of a corner flight, the player two runs up it (god mode: the walk is what is compared)
                                                             // scripts run with single play's creatures put out: the session of this build has none, and where the plan puts them depends on the floor generator)
 
 static NetCmd Cmd(float mx, float my, float yaw, float pitch, unsigned buttons) { return NetCmd_Make(mx, my, yaw, pitch, (uint16_t)buttons); }
@@ -164,6 +165,7 @@ static const Script SCRIPTS[] = {
 #ifdef TOWER_GVEX
     { "stand by the swarm",     240, S_stand,  PREP_SWARM },     // it wakes, crawls over, bites until the player falls (single play starts the run again 2.6 s later: not in the script)
     { "stand by the spider",    240, S_stand,  PREP_SPIDER },    // it comes over and bites until the player falls
+    { "a ghoul follows up the stairs", 300, S_stand, PREP_CLIMB },  // enemy_walk.h: one walk for both
 #endif
 };
 #define N_SCRIPTS ((int)(sizeof SCRIPTS / sizeof SCRIPTS[0]))
@@ -191,6 +193,33 @@ static Obs g_a[MAX_TICKS], g_b[MAX_TICKS];       // single play, the session
 static Vector3 g_foe;                             // the creature beside the player in the creature script (single play's first)
 static int g_simEvents;                           // events single play posted over the script (the session posts none: WP7)
 static Vector3 g_swarmAt;                         // where the swarm script puts the swarm, on both sides
+#ifdef TOWER_GVEX
+static Vector3 g_ghoulAt;                         // where the climbing script puts its ghoul, the foot of a flight
+static uint32_t g_ghoulHash;                      // a hash that gives the session's ghoul single play's one's body, and the medium grade (times 1)
+static int g_ghoulSlot;
+
+static void FillGhoul(Obs *o, Vector3 p) { o->v[O_GHOUL_X] = p.x; o->v[O_GHOUL_Y] = p.y; o->v[O_GHOUL_Z] = p.z; }
+
+static void SetUpClimb(GameSim *s)
+{
+    int c = 0;
+    while (c < CORNERS - 1 && !Floor_StairActive(s->map, c)) ++c;
+    const int w = s->map->w, h = s->map->h;
+    TeleportPlayer(&s->player, (Vector3){ Bay_WorldX(w, c, 74.5f), 8.0f, Bay_WorldZ(h, c, 13.5f) }, 0.0f);      // the landing two runs up (stair_layout.h)
+    s->prevEye = s->player.camera.position;
+    g_ghoulAt = (Vector3){ Bay_WorldX(w, c, 74.5f), 0.0f, Bay_WorldZ(h, c, 8.0f) };                            // the foot of the first run
+    g_ghoulSlot = Enemies_SpawnAt(g_ghoulAt, 1, true);
+    const Enemy *e = Enemies_At(g_ghoulSlot);
+    bool found = false;
+    for (uint32_t k = 0; e && k < 4000000u && !found; ++k) {
+        float height, radius; Color tint;
+        g_ghoulHash = (1u << 24) + k;
+        EnemyLook(g_ghoulHash, &height, &radius, &tint);
+        found = height == e->height && radius == e->radius;
+    }
+    Check(found, "(set up: a ghoul for each side, with the same body)");
+}
+#endif
 
 typedef struct { PlayerController player; Arsenal arsenal; Inventory inv; Flashlight torch; float hp; } Start;
 static Start g_start;                             // single play's state at the start of a script: the session is given the same
@@ -262,6 +291,9 @@ static void RunSingle(const Script *sc)
             break;
         }
     } else GameSim_CheatKillAll(&g_sim);
+#ifdef TOWER_GVEX
+    if (sc->prep == PREP_CLIMB) SetUpClimb(&g_sim);
+#endif
     Swarm_Clear(&g_sim.swarm);                                     // the worm swarm is only in its own script
     SpiderPack_Clear(Spiders_Pack());                              // and so are the Aracnids
     if (sc->prep == PREP_SPIDER) {
@@ -287,7 +319,7 @@ static void RunSingle(const Script *sc)
     SimEvent ev;
     while (GameSim_PopEvent(&g_sim, &ev)) {}
     g_simEvents = 0;
-    if (sc->prep == PREP_FLOOR) g_sim.cheat |= SIMCHEAT_GOD;
+    if (sc->prep == PREP_FLOOR || sc->prep == PREP_CLIMB) g_sim.cheat |= SIMCHEAT_GOD;
     for (int i = 0; i < sc->ticks; ++i) {
         NetCmd c; sc->cmd(i, &c);
         for (int k = 0; sc->acts && sc->acts[k].tick >= 0; ++k) if (sc->acts[k].tick == i) { Climb(&g_sim, sc->acts[k].to); g_to[k] = g_sim.player.position; }
@@ -297,6 +329,9 @@ static void RunSingle(const Script *sc)
         FillFloor(&g_a[i], g_sim.window.currentFloor, g_sim.window.tiles, &g_sim.floorGame);
         if (sc->prep == PREP_SWARM) FillSwarm(&g_a[i], &g_sim.swarm);
         if (sc->prep == PREP_SPIDER) FillSpider(&g_a[i], &Spiders_Pack()->s[0]);
+#ifdef TOWER_GVEX
+        if (sc->prep == PREP_CLIMB) { const Enemy *e = Enemies_At(g_ghoulSlot); if (e) FillGhoul(&g_a[i], e->position); }
+#endif
     }
 }
 
@@ -349,6 +384,7 @@ static bool RunSession(const Script *sc)
         float best = 1e9f;
         if (sc->prep == PREP_CREATURE) for (int k = 0; k < n; ++k) { const float d = hypotf(rec[k].x - g_foe.x, rec[k].z - g_foe.z); if (d < best) { best = d; keep = k; } }
         for (int k = 0; k < n; ++k) if (k != keep) GvexWorld_Damage(g_ls.server.gvex, rec[k].id, 100000.0f);
+        if (sc->prep == PREP_CLIMB && !GvexWorld_SpawnAt(g_ls.server.gvex, g_ghoulAt.x, g_ghoulAt.z, 1, g_ghoulHash)) Check(0, "(set up: the session's ghoul was spawned)");
     }
     NetSwarm *sw = g_ls.server.swarm;                       // and its swarm, the same way: none, or the same one in the same place
     if (sw) {
@@ -372,7 +408,7 @@ static bool RunSession(const Script *sc)
 #endif
     for (int i = 0; i < sc->ticks; ++i) {
         const uint32_t want = feed.base + (uint32_t)i;                                         // the tick that ran command i of the script
-        if (sc->prep == PREP_FLOOR) cl->cheat = NET_CHEAT_GOD;
+        if (sc->prep == PREP_FLOOR || sc->prep == PREP_CLIMB) cl->cheat = NET_CHEAT_GOD;
         for (int k = 0; sc->acts && sc->acts[k].tick >= 0; ++k) {
             if (sc->acts[k].tick != i) continue;
             const int to = sc->acts[k].to;
@@ -389,6 +425,10 @@ static bool RunSession(const Script *sc)
 #ifdef TOWER_GVEX
         if (sc->prep == PREP_SWARM) FillSwarm(&g_b[i], &g_ls.server.swarm->s);
         if (sc->prep == PREP_SPIDER) FillSpider(&g_b[i], &g_ls.server.spiders->pack.s[0]);
+        if (sc->prep == PREP_CLIMB) {
+            GvexRecord r;
+            if (GvexWorld_Records(g_ls.server.gvex, &r, 1) == 1) FillGhoul(&g_b[i], (Vector3){ r.x, r.y, r.z });
+        }
 #endif
     }
     g_late = (int)(cl->cmdsLate + cl->ticksRepeated + cl->ticksNeutral);
@@ -448,6 +488,7 @@ int main(void)
         if (sc->prep == PREP_FLOOR) {
             Check(g_a[sc->ticks - 1].v[O_FLOOR] > 1.0f && g_b[sc->ticks - 1].v[O_FLOOR] > 1.0f, "(both did leave floor one: the script compares a climb)");
         }
+        if (sc->prep == PREP_CLIMB) Check(g_a[sc->ticks - 1].v[O_GHOUL_Y] > 7.9f && g_b[sc->ticks - 1].v[O_GHOUL_Y] > 7.9f, "(both ghouls did get up the two runs: the script compares a climb)");
         if (sc->prep == PREP_SWARM || sc->prep == PREP_SPIDER) {
             float least = 1000.0f;
             for (int i = 0; i < sc->ticks; ++i) if (g_a[i].v[O_HP] < least) least = g_a[i].v[O_HP];

@@ -14,6 +14,7 @@
 
 #include "../enemies/enemy_manager.h"
 #include "../enemies/enemy_plan.h"
+#include "../enemies/enemy_walk.h"
 #include "../enemies/monsters_config.h"
 #include "../enemies/enemy_types.h"
 #include "../../third_party/flecs/tob_flecs.h"
@@ -36,7 +37,7 @@ typedef struct { uint16_t id; uint8_t kind, variant; } GvIdent;
 typedef struct { float sight, alert; } GvSenses;                  // alert: seconds of chasing left
 typedef struct { float speed, attackRange; } GvMove;
 typedef struct { uint8_t v; } GvState;
-typedef struct { float x, z, dist; uint8_t has; int8_t idx; } GvTarget;   // who it is after this tick (idx: its index in the targets of GvexWorld_Step)
+typedef struct { float x, y, z, dist; uint8_t has; int8_t idx; } GvTarget;   // who it is after this tick (idx: its index in the targets of GvexWorld_Step)
 typedef struct { float windup, cooldown; int8_t target; } GvAttack;       // a windup in progress (windup > 0) and who it is for; the wait after a blow
 
 struct GvexWorld {
@@ -72,7 +73,6 @@ static void GhoulSense(ecs_iter_t *it)
     GvState *st = ecs_field(it, GvState, 3);
     GvTarget *tg = ecs_field(it, GvTarget, 4);
     const GvMove *mv = ecs_field(it, GvMove, 5);
-    (void)body;
     bool anyStanding = false;                                                       // a downed player is only picked when nobody standing is in the game
     for (int t = 0; t < g->nTargets; ++t) if (g->targets[t].present && !g->targets[t].downed) anyStanding = true;
     for (int i = 0; i < it->count; ++i) {
@@ -92,15 +92,17 @@ static void GhoulSense(ecs_iter_t *it)
         else if (sn[i].alert > 0.0f) sn[i].alert -= it->delta_time;
         const int pick = nearestSensed >= 0 ? nearestSensed : nearest;
         const float d = nearestSensed >= 0 ? dSensed : dNearest;
-        tg[i].has = 1; tg[i].idx = (int8_t)pick; tg[i].x = g->targets[pick].x; tg[i].z = g->targets[pick].z; tg[i].dist = d;
+        tg[i].has = 1; tg[i].idx = (int8_t)pick; tg[i].x = g->targets[pick].x; tg[i].y = g->targets[pick].y; tg[i].z = g->targets[pick].z; tg[i].dist = d;
         const bool attacking = st[i].v == GVEX_STATE_ATTACK;                    // the state it had last tick: a creature that is attacking holds on to it across a wider band than it started in
-        if (d <= mv[i].attackRange || (attacking && d <= mv[i].attackRange * MonstersConfig_Get()->attackHold)) st[i].v = GVEX_STATE_ATTACK;
+        const bool level = EnemyWalk_SameLevel(pos[i].y, body[i].height, tg[i].y, ENEMY_PLAYER_HEIGHT);     // one on the deck above or high on a stair is not in reach
+        if (level && (d <= mv[i].attackRange || (attacking && d <= mv[i].attackRange * MonstersConfig_Get()->attackHold))) st[i].v = GVEX_STATE_ATTACK;
         else if (sn[i].alert > 0.0f)     st[i].v = GVEX_STATE_CHASE;
         else                             st[i].v = GVEX_STATE_IDLE;
     }
 }
 
-// Walk at its target, a wall at a time so it slides along walls instead of sticking to them; face it while chasing or attacking.
+// Stand on the ground under it, then walk at its target, by the stairs when they are in the way (enemy_walk.h: single play's ghoul walks the same
+// way); face where it walks while chasing, and the target while attacking.
 static void GhoulMove(ecs_iter_t *it)
 {
     const GvexWorld *g = (const GvexWorld *)it->ctx;
@@ -111,22 +113,31 @@ static void GhoulMove(ecs_iter_t *it)
     const GvState *st = ecs_field(it, GvState, 4);
     const GvTarget *tg = ecs_field(it, GvTarget, 5);
     for (int i = 0; i < it->count; ++i) {
+        Vector3 at = { pos[i].x, pos[i].y, pos[i].z };
+        EnemyWalk_FollowGround(g->map, &at, it->delta_time);
+        pos[i].y = at.y;
         if (!tg[i].has || st[i].v == GVEX_STATE_IDLE) continue;
-        float mx = tg[i].x - pos[i].x, mz = tg[i].z - pos[i].z;
-        const float ml = sqrtf(mx * mx + mz * mz);
+        float mx = tg[i].x - at.x, mz = tg[i].z - at.z;
+        float ml = sqrtf(mx * mx + mz * mz);
         if (ml < 0.01f) continue;
-        mx /= ml; mz /= ml;
-        yaw[i].v = atan2f(mx, mz);
         // It walks while chasing, and also while attacking a player who is in the hold band (past its reach, not yet far enough to give up the attack):
         // it closes up to its reach and no further, so it neither stands swinging at the air nor walks into the player.
         const bool closing = st[i].v == GVEX_STATE_ATTACK && tg[i].dist > mv[i].attackRange;
-        if (st[i].v != GVEX_STATE_CHASE && !closing) continue;
+        const bool walking = st[i].v == GVEX_STATE_CHASE || closing;
+        if (walking) {
+            float gx, gz;
+            EnemyWalk_Heading(g->map, at, (Vector3){ tg[i].x, tg[i].y, tg[i].z }, &gx, &gz);
+            mx = gx - at.x; mz = gz - at.z;
+            ml = sqrtf(mx * mx + mz * mz);
+            if (ml < 0.01f) continue;
+        }
+        mx /= ml; mz /= ml;
+        yaw[i].v = atan2f(mx, mz);
+        if (!walking) continue;
         float step = mv[i].speed * (g->rage > 1.0f ? g->rage : 1.0f) * it->delta_time;
         if (closing) { const float room = tg[i].dist - mv[i].attackRange * 0.98f; if (step > room) step = room; }
-        const float nx = pos[i].x + mx * step;
-        if (!EnemyWalk_Blocked(g->map, nx, pos[i].z, body[i].radius)) pos[i].x = nx;
-        const float nz = pos[i].z + mz * step;
-        if (!EnemyWalk_Blocked(g->map, pos[i].x, nz, body[i].radius)) pos[i].z = nz;
+        EnemyWalk_Advance(g->map, &at, body[i].radius, body[i].height, mx, mz, step, it->delta_time);
+        pos[i].x = at.x; pos[i].y = at.y; pos[i].z = at.z;
     }
 }
 
@@ -203,7 +214,7 @@ static void SpawnGhoul(GvexWorld *g, int index, const EnemySpawn *sp, int tier)
     SET(g, e, cSenses, GvSenses, { mc->sightRange, 0.0f });
     SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), mc->attackRange });
     SET(g, e, cState, GvState, { GVEX_STATE_IDLE });
-    SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0, -1 });
+    SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0.0f, 0, -1 });
     SET(g, e, cAttack, GvAttack, { -1.0f, 0.0f, -1 });
     g->byId[index] = e;
 }
@@ -319,11 +330,9 @@ bool GvexWorld_Knock(GvexWorld *g, int id, float fromX, float fromZ, float metre
     if (!p || !b) return false;
     const float dx = p->x - fromX, dz = p->z - fromZ, d = sqrtf(dx * dx + dz * dz);
     if (d < 0.01f) return false;
-    bool moved = false;
-    const float nx = p->x + dx / d * metres;
-    if (!EnemyWalk_Blocked(g->map, nx, p->z, b->radius)) { p->x = nx; moved = true; }
-    const float nz = p->z + dz / d * metres;
-    if (!EnemyWalk_Blocked(g->map, p->x, nz, b->radius)) { p->z = nz; moved = true; }
+    Vector3 at = { p->x, p->y, p->z };
+    const bool moved = EnemyWalk_Shove(g->map, &at, b->radius, b->height, dx / d * metres, dz / d * metres);
+    p->x = at.x; p->z = at.z;
     return moved;
 }
 

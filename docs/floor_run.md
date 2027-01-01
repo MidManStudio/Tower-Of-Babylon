@@ -63,7 +63,7 @@ The server runs the stair clock itself (protocol 21), with the same rules as sin
 
 **Changes to `floor_game.c` for this:** `FloorGame_TickPlayers` (several players; `FloorGame_Tick` is it with one, single play unchanged), `FloorGame_Sites` (what USE offers, used by `GameSim_FindNearSites` too), `FloorGame_Tell` / `FloorGame_Told`, and the drawing moved to **`floor_game_draw.c`** so the server links the rules without a renderer. `DOOR_FADE_SECS` moved here from `game_sim.h`.
 
-**Not done:** ghouls in a session walk with the stairs closed (single play's climb them); the screen's creature voices; no floor cheats in the session's panel.
+**Not done:** the screen's creature voices. (Ghouls climb the stairs in a session since 2027-01-01: `enemies.md`, `enemy_walk.h`. The floor cheats are in the one panel: `cheats.md`.)
 
 ## Tests
 

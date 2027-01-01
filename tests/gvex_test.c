@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "dungeon/dungeon_generator.h"
+#include "dungeon/floor_access.h"
 #include "enemies/enemy_manager.h"
 #include "enemies/enemy_plan.h"
 #include "enemies/enemy_types.h"
@@ -83,6 +84,16 @@ static int FindClearSide(int tier, int *outId, float *dx, float *dz)
         if (found) return 1;
     }
     return 0;
+}
+
+// Every ghoul put out but one new one at (x, z); returns its id.
+static int OnlyGhoulAt(GvexWorld *w, float x, float z)
+{
+    GvexRecord rec[GVEX_MAX_CREATURES];
+    const int n = GvexWorld_Records(w, rec, GVEX_MAX_CREATURES);
+    for (int i = 0; i < n; ++i) GvexWorld_Damage(w, rec[i].id, 1000000.0f);
+    GvexWorld_SpawnAt(w, x, z, 1, 0x01000007u);
+    return GvexWorld_Records(w, rec, 1) == 1 ? rec[0].id : -1;
 }
 
 int main(void)
@@ -615,6 +626,87 @@ int main(void)
         GvexTarget t = Target(rec[0].x + 4.0f, rec[0].z, 60.0f);
         for (int i = 0; i < 30; ++i) GvexWorld_Step(w, &t, 1, DT);
         Check(GvexWorld_Count(w) == n0 - 1, "the world goes on without it");
+        GvexWorld_Destroy(w);
+    }
+
+    printf("stairs\n");
+    {
+        // A corner flight of g_map: the ghoul at the foot of its first run, the player on the landing two runs (8 m) up, then the same spot
+        // straight above. Then the connector stair of a floor with a stacked zone.
+        int c = 0;
+        while (c < CORNERS - 1 && !Floor_StairActive(&g_map, c)) ++c;
+        const float footX = Bay_WorldX(g_map.w, c, 74.5f), footZ = Bay_WorldZ(g_map.h, c, 8.0f), topZ = Bay_WorldZ(g_map.h, c, 13.5f);
+        GvexWorld *w = GvexWorld_Create(&g_map, 1);
+        OnlyGhoulAt(w, footX, footZ);
+        GvexTarget up = { true, footX, 8.0f, topZ, 80.0f, false };
+        int early = 0, hits = 0;
+        GvexHit hit[GVEX_MAX_CREATURES];
+        for (int i = 0; i < 360; ++i) {
+            GvexWorld_Step(w, &up, 1, DT);
+            const int n = GvexWorld_Hits(w, hit, GVEX_MAX_CREATURES);
+            GvexWorld_Records(w, rec, 1);
+            hits += n;
+            if (n && rec[0].y < 8.0f - 2.0f) ++early;
+        }
+        Check(Floor_StairActive(&g_map, c) && rec[0].y > 7.9f && hypotf(rec[0].x - up.x, rec[0].z - up.z) <= 2.2f, "a ghoul at the foot of a flight climbs both runs to a player 8 m up");
+        Check(hits > 0 && early == 0, "it lands blows once it is up there, and none from below");
+        GvexWorld_Destroy(w);
+
+        w = GvexWorld_Create(&g_map, 1);
+        OnlyGhoulAt(w, footX, footZ);
+        GvexTarget above = { true, footX + 0.5f, 8.0f, footZ, 80.0f, false };            // half a metre away in the plan, 8 m up
+        GvexWorld_Step(w, &above, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        const int first = rec[0].state;
+        int below = 0;
+        for (int i = 0; i < 45; ++i) { GvexWorld_Step(w, &above, 1, DT); below += GvexWorld_Hits(w, hit, GVEX_MAX_CREATURES); }
+        Check(first == GVEX_STATE_CHASE && below == 0, "a player straight above is not in reach: it chases, it does not attack through the height");
+        GvexWorld_Destroy(w);
+
+        // beside the first run, knocked towards it: the steps stop it as they stop a walker
+        w = GvexWorld_Create(&g_map, 1);
+        const float sideX = Bay_WorldX(g_map.w, c, 81.0f), sideZ = Bay_WorldZ(g_map.h, c, 10.0f), fromZ = Bay_WorldZ(g_map.h, c, 11.0f);
+        const int id = OnlyGhoulAt(w, sideX, sideZ);
+        GvexWorld_Knock(w, id, sideX, fromZ, 1.0f);
+        GvexWorld_Records(w, rec, 1);
+        Check(fabsf(rec[0].z - sideZ) < 1e-4f, "knocked into the side of a flight, it stays on its own side of it");
+        GvexWorld_Destroy(w);
+    }
+    {
+        static FloorMap two;
+        GenerateFloorMap(&two, 2, 4251u);
+        Check(two.stack.levels == 2 && two.stack.connectorCount == 1, "(a floor with a stacked zone and one stair)");
+        const Connector *cn = &two.stack.conn[0];
+        float fx, fz, tx, tz;
+        Floor_StairPoint(cn, -1.5f, &fx, &fz);
+        Floor_StairPoint(cn, FLOOR_STAIR_LEN + 1.5f, &tx, &tz);
+        GvexWorld *w = GvexWorld_Create(&two, 2);
+        OnlyGhoulAt(w, fx, fz);
+        GvexTarget t = { true, tx, LEVEL_HEIGHT, tz, 80.0f, false };
+        int hits = 0;
+        GvexHit hit[GVEX_MAX_CREATURES];
+        for (int i = 0; i < 300; ++i) { GvexWorld_Step(w, &t, 1, DT); hits += GvexWorld_Hits(w, hit, GVEX_MAX_CREATURES); }
+        GvexWorld_Records(w, rec, 1);
+        Check(fabsf(rec[0].y - LEVEL_HEIGHT) < 0.1f && hypotf(rec[0].x - tx, rec[0].z - tz) <= 2.2f && hits > 0, "it climbs the stair of the stacked zone to a player on the deck and hits there");
+        t.x = fx; t.y = 0.0f; t.z = fz;                                                  // the player is back at the foot: down it comes
+        for (int i = 0; i < 300; ++i) GvexWorld_Step(w, &t, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        Check(rec[0].y < 0.6f && hypotf(rec[0].x - fx, rec[0].z - fz) <= 2.2f, "and comes down again when the player does");        // (within reach from the bottom step it stops there)
+        // knocked off the deck into the stairwell with nobody left to go after: an idle ghoul still falls
+        GvexWorld_Destroy(w);
+        w = GvexWorld_Create(&two, 2);
+        OnlyGhoulAt(w, fx, fz);
+        t.x = tx; t.y = LEVEL_HEIGHT; t.z = tz;
+        for (int i = 0; i < 300; ++i) GvexWorld_Step(w, &t, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        float x0, x1, z0, z1;
+        Floor_StairRect(cn, &x0, &x1, &z0, &z1);
+        const float dx = (x0 + x1) * 0.5f - rec[0].x, dz = (z0 + z1) * 0.5f - rec[0].z, d = hypotf(dx, dz);
+        const float was = rec[0].y;
+        GvexWorld_Knock(w, rec[0].id, rec[0].x - dx / d, rec[0].z - dz / d, d);
+        for (int i = 0; i < 30; ++i) GvexWorld_Step(w, NULL, 0, DT);
+        GvexWorld_Records(w, rec, 1);
+        Check(was > LEVEL_HEIGHT - 0.1f && rec[0].state == GVEX_STATE_IDLE && rec[0].y < LEVEL_HEIGHT - 1.0f, "knocked off the deck with nobody to go after, it falls all the same");
         GvexWorld_Destroy(w);
     }
 
