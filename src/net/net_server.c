@@ -108,6 +108,15 @@ static bool CheatTo(NetServer *s, NetServerClient *cl, FloorPlaceKind kind, int 
     return true;
 }
 
+// GIVE of a gun: loaded, with a box of its rounds in the bag, as single play gives. Without the rounds there is nothing to reload from.
+static bool CheatGun(NetServerClient *cl, WeaponId w)
+{
+    if (!NetGear_Grant(&cl->arsenal, w)) return false;
+    const AmmoType t = Weapon_Def(w)->ammo;
+    Inventory_Add(&cl->inv, Item_ForAmmo(t), Ammo_BoxAmount(t));
+    return true;
+}
+
 bool NetServer_Cheat(NetServer *s, int slot, CheatOp op) { return NetServer_CheatArg(s, slot, op, 0); }
 
 bool NetServer_CheatArg(NetServer *s, int slot, CheatOp op, int32_t arg)
@@ -129,9 +138,9 @@ bool NetServer_CheatArg(NetServer *s, int slot, CheatOp op, int32_t arg)
         cl->vit.status = NETV_ALIVE; cl->vit.hp = vc->maxHealth * vc->reviveHealth; cl->vit.sinceHit = 0.0f; cl->vit.bleed = 0.0f; cl->vit.heal = 0.0f;
         return true;
     case CHEAT_GIVE_PIPE:    return NetGear_Grant(&cl->arsenal, WEAPON_PIPE);
-    case CHEAT_GIVE_PISTOL:  return NetGear_Grant(&cl->arsenal, WEAPON_PISTOL);
-    case CHEAT_GIVE_SHOTGUN: return NetGear_Grant(&cl->arsenal, WEAPON_SHOTGUN);
-    case CHEAT_GIVE_RIFLE:   return NetGear_Grant(&cl->arsenal, WEAPON_RIFLE);
+    case CHEAT_GIVE_PISTOL:  return CheatGun(cl, WEAPON_PISTOL);
+    case CHEAT_GIVE_SHOTGUN: return CheatGun(cl, WEAPON_SHOTGUN);
+    case CHEAT_GIVE_RIFLE:   return CheatGun(cl, WEAPON_RIFLE);
     case CHEAT_RESTOCK:
         StockFloor(s);
         return true;

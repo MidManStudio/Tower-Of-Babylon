@@ -80,6 +80,9 @@ typedef struct {
 void VmModel_DrawArm(const VmArmPose *pose, VmSide side, Vector3 lightDir, float brightness);
 // eye: triangles facing away from it are not sent at all (about half of a gun).
 void VmModel_DrawGun(const VmGunPlace *gun, Vector3 lightDir, float brightness, Vector3 eye);
+// A gun on the floor: VM_GUN_AK or VM_GUN_DEAGLE with its magazine or slide in place, upright, the middle of the whole at `centre` and the muzzle
+// toward (cos yaw, 0, sin yaw). Nothing for any other mesh.
+void VmModel_DrawFloorGun(int mesh, Vector3 centre, float yaw, Vector3 lightDir, float brightness, Vector3 eye);
 // The skinned right or left arm's vertices in the world (VmModel_ArmVertexCount of them belong to both arms together; only the
 // asked side's are written). For tests.
 int  VmModel_ArmVertexCount(void);

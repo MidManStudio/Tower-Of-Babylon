@@ -11,6 +11,7 @@
 
 #include "../flashlight/flashlight.h"
 #include "parts.h"
+#include "vm_model.h"
 #include "weapons.h"
 
 // ---- the single-player game's one pool, behind the old names ----
@@ -32,35 +33,53 @@ bool Pickups_Take(int i, PickupKind *kind)                                      
 
 static Vector3 V(float x, float y, float z) { return (Vector3){ x, y, z }; }
 
-void Pickups_Draw(Vector3 viewer, float t)
+// Where a thing on the floor is shown: over the floor, bobbing, its long axis turning.
+static float Bob(float t, float phase)  { return 0.62f + sinf(t * 2.0f + phase) * 0.07f; }
+static float Turn(float t, float phase) { return t * 1.2f + phase; }
+
+static const Vector3 LIGHT = { 0.35f, 0.80f, 0.45f };
+
+// A flat glowing ring and a thin beam, so a thing can be seen across a dark room.
+static void GroundMark(float x, float z, float beamFrom)
 {
-    const Vector3 light = { 0.35f, 0.80f, 0.45f };
+    const Vector3 up = V(0, 1, 0);
+    Part_Draw(&(Part){ V(x, 0.02f, z), V(x, 0.05f, z), 0.55f, 0.50f, 8, 1.0f, 0.0f, up, (Color){ 120, 100, 40, 255 } }, LIGHT);
+    Part_Draw(&(Part){ V(x, beamFrom, z), V(x, 2.3f, z), 0.025f, 0.015f, 4, 1.0f, 0.0f, up, (Color){ 235, 220, 150, 255 } }, LIGHT);
+}
+
+#define GUN_MODEL_REACH 25.0f     // metres: farther out only the ring and beam (a model is thousands of triangles and a few pixels there)
+
+bool Pickups_DrawGun(PickupKind kind, float x, float z, float phase, float t, Vector3 eye, float placeLight)
+{
+    if (kind != PICKUP_PISTOL && kind != PICKUP_RIFLE) return false;
+    GroundMark(x, z, 0.90f);                                              // the beam starts above the gun, not through it
+    if (hypotf(x - eye.x, z - eye.z) <= GUN_MODEL_REACH)                  // lit by the held gun's rule (viewmodel.c)
+        VmModel_DrawFloorGun(kind == PICKUP_RIFLE ? VM_GUN_AK : VM_GUN_DEAGLE, V(x, Bob(t, phase), z), Turn(t, phase), LIGHT, 0.22f + 0.78f * placeLight, eye);
+    return true;
+}
+
+void Pickups_Draw(Vector3 eye, float t, float (*lightAt)(Vector3))
+{
+    const Vector3 light = LIGHT;
     for (int i = 0; i < MAX_PICKUPS; ++i) {
         const Pickup *p = &g_pickups[i];
         if (!p->active) continue;
-        if (hypotf(p->pos.x - viewer.x, p->pos.z - viewer.z) > 40.0f) continue;
+        if (hypotf(p->pos.x - eye.x, p->pos.z - eye.z) > 40.0f) continue;
+        if (Pickups_DrawGun(p->kind, p->pos.x, p->pos.z, p->phase, t, eye, lightAt ? lightAt((Vector3){ p->pos.x, Bob(t, p->phase), p->pos.z }) : 1.0f)) continue;
 
-        const float bob = 0.62f + sinf(t * 2.0f + p->phase) * 0.07f;
-        const float ang = t * 1.2f + p->phase;
+        const float bob = Bob(t, p->phase);
+        const float ang = Turn(t, p->phase);
         const Vector3 dir = V(cosf(ang), 0.0f, sinf(ang));          // the prop's long axis, turning
         const Vector3 side = V(-dir.z, 0.0f, dir.x);
         const Vector3 c = V(p->pos.x, bob, p->pos.z);
         const Vector3 up = V(0, 1, 0);
-
-        // Where it lies: a flat glowing ring and a thin beam, so it can be seen across a dark room.
-        Part_Draw(&(Part){ V(p->pos.x, 0.02f, p->pos.z), V(p->pos.x, 0.05f, p->pos.z), 0.55f, 0.50f, 8, 1.0f, 0.0f, up, (Color){ 120, 100, 40, 255 } }, light);
-        Part_Draw(&(Part){ V(p->pos.x, 0.05f, p->pos.z), V(p->pos.x, 2.3f, p->pos.z), 0.025f, 0.015f, 4, 1.0f, 0.0f, up, (Color){ 235, 220, 150, 255 } }, light);
+        GroundMark(p->pos.x, p->pos.z, 0.05f);
 
         if (p->kind == PICKUP_PIPE) {
             const Vector3 a = V(c.x - dir.x * 0.42f, c.y, c.z - dir.z * 0.42f), b = V(c.x + dir.x * 0.42f, c.y, c.z + dir.z * 0.42f);
             Part_Draw(&(Part){ a, b, 0.032f, 0.032f, 6, 1.0f, 0.0f, up, (Color){ 128, 132, 140, 255 } }, light);
             Part_Draw(&(Part){ V(c.x - dir.x * 0.42f, c.y, c.z - dir.z * 0.42f), V(c.x - dir.x * 0.22f, c.y, c.z - dir.z * 0.22f), 0.042f, 0.042f, 6, 1.0f, 0.0f, up, (Color){ 30, 30, 34, 255 } }, light);
             Part_Draw(&(Part){ V(c.x + dir.x * 0.30f, c.y, c.z + dir.z * 0.30f), V(c.x + dir.x * 0.34f, c.y, c.z + dir.z * 0.34f), 0.041f, 0.041f, 6, 1.0f, 0.0f, up, (Color){ 170, 30, 30, 255 } }, light);
-        } else if (p->kind == PICKUP_PISTOL) {
-            const Color dark = (Color){ 50, 52, 58, 255 };
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.17f, c.y + 0.03f, c.z - dir.z * 0.17f), V(c.x + dir.x * 0.17f, c.y + 0.03f, c.z + dir.z * 0.17f), 0.03f, 0.03f, 4, 1.15f, 0.78539816f, up, dark }, light);
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.10f, c.y + 0.0f, c.z - dir.z * 0.10f), V(c.x - dir.x * 0.13f, c.y - 0.14f, c.z - dir.z * 0.13f), 0.026f, 0.026f, 4, 1.0f, 0.78539816f, side, (Color){ 76, 56, 42, 255 } }, light);
-            Part_Draw(&(Part){ V(c.x + dir.x * 0.17f, c.y + 0.03f, c.z + dir.z * 0.17f), V(c.x + dir.x * 0.27f, c.y + 0.03f, c.z + dir.z * 0.27f), 0.014f, 0.014f, 6, 1.0f, 0.0f, up, (Color){ 30, 30, 34, 255 } }, light);
         } else if (p->kind == PICKUP_SHOTGUN) {
             // Long barrel with a tube under it, a wooden pump and stock, and a boxy receiver.
             const Color steel = (Color){ 74, 78, 90, 255 }, dark = (Color){ 44, 46, 52, 255 }, wood = (Color){ 110, 80, 56, 255 };
@@ -69,15 +88,6 @@ void Pickups_Draw(Vector3 viewer, float t)
             Part_Draw(&(Part){ V(c.x + dir.x * 0.10f, c.y - 0.025f, c.z + dir.z * 0.10f), V(c.x + dir.x * 0.25f, c.y - 0.025f, c.z + dir.z * 0.25f), 0.026f, 0.026f, 4, 0.9f, 0.78539816f, up, wood }, light);
             Part_Draw(&(Part){ V(c.x - dir.x * 0.18f, c.y + 0.0f, c.z - dir.z * 0.18f), V(c.x - dir.x * 0.02f, c.y + 0.0f, c.z - dir.z * 0.02f), 0.032f, 0.032f, 4, 1.2f, 0.78539816f, up, steel }, light);
             Part_Draw(&(Part){ V(c.x - dir.x * 0.46f, c.y - 0.045f, c.z - dir.z * 0.46f), V(c.x - dir.x * 0.18f, c.y - 0.005f, c.z - dir.z * 0.18f), 0.033f, 0.027f, 4, 1.1f, 0.78539816f, up, wood }, light);
-        } else if (p->kind == PICKUP_RIFLE) {
-            const Color steel = (Color){ 74, 78, 90, 255 }, dark = (Color){ 44, 46, 52, 255 }, black = (Color){ 30, 30, 34, 255 };
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.20f, c.y, c.z - dir.z * 0.20f), V(c.x + dir.x * 0.08f, c.y, c.z + dir.z * 0.08f), 0.031f, 0.031f, 4, 1.15f, 0.78539816f, up, dark }, light);
-            Part_Draw(&(Part){ V(c.x + dir.x * 0.08f, c.y + 0.012f, c.z + dir.z * 0.08f), V(c.x + dir.x * 0.50f, c.y + 0.012f, c.z + dir.z * 0.50f), 0.011f, 0.011f, 8, 1.0f, 0.0f, up, steel }, light);
-            Part_Draw(&(Part){ V(c.x + dir.x * 0.08f, c.y + 0.008f, c.z + dir.z * 0.08f), V(c.x + dir.x * 0.30f, c.y + 0.008f, c.z + dir.z * 0.30f), 0.024f, 0.024f, 4, 0.95f, 0.78539816f, up, steel }, light);
-            Part_Draw(&(Part){ V(c.x + dir.x * 0.48f, c.y + 0.012f, c.z + dir.z * 0.48f), V(c.x + dir.x * 0.53f, c.y + 0.012f, c.z + dir.z * 0.53f), 0.017f, 0.017f, 6, 1.0f, 0.0f, up, black }, light);
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.44f, c.y - 0.03f, c.z - dir.z * 0.44f), V(c.x - dir.x * 0.20f, c.y - 0.005f, c.z - dir.z * 0.20f), 0.027f, 0.024f, 4, 1.15f, 0.78539816f, up, black }, light);
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.01f, c.y - 0.02f, c.z - dir.z * 0.01f), V(c.x + dir.x * 0.03f, c.y - 0.16f, c.z + dir.z * 0.03f), 0.019f, 0.019f, 4, 0.8f, 0.78539816f, side, dark }, light);
-            Part_Draw(&(Part){ V(c.x - dir.x * 0.12f, c.y + 0.034f, c.z - dir.z * 0.12f), V(c.x - dir.x * 0.07f, c.y + 0.034f, c.z - dir.z * 0.07f), 0.012f, 0.012f, 4, 1.0f, 0.78539816f, up, black }, light);
         } else if (p->kind == PICKUP_SHELLS) {
             // A red box with a brass band.
             Part_Draw(&(Part){ V(c.x - dir.x * 0.11f, c.y, c.z - dir.z * 0.11f), V(c.x + dir.x * 0.11f, c.y, c.z + dir.z * 0.11f), 0.08f, 0.08f, 4, 0.75f, 0.78539816f, up, (Color){ 150, 38, 34, 255 } }, light);

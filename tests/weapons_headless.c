@@ -524,7 +524,7 @@ int main(void)
     int other = -1;
     for (int i = 0; i < MAX_PICKUPS; ++i) if (Pickups_Get(i)->active) { other = i; break; }
     g_nTris = 0;
-    if (other >= 0) Pickups_Draw(Pickups_Get(other)->pos, 1.0f);
+    if (other >= 0) Pickups_Draw(Pickups_Get(other)->pos, 1.0f, NULL);
     Check(g_nTris > 0, "pickups draw something");
 
     printf("Melee against enemies\n");
@@ -860,11 +860,41 @@ int main(void)
             Pickups_Clear();
             Check(Pickups_Drop(&g_floor, (Vector3){ g_floor.startX, 0.0f, g_floor.startZ }, 1.0f, 0.0f, (PickupKind)k, 1), "(set up: a thing can be dropped where a player starts)");
             g_nTris = 0;
-            for (int i = 0; i < MAX_PICKUPS; ++i) if (Pickups_Get(i)->active) Pickups_Draw(Pickups_Get(i)->pos, 1.0f);
+            for (int i = 0; i < MAX_PICKUPS; ++i) if (Pickups_Get(i)->active) Pickups_Draw(Pickups_Get(i)->pos, 1.0f, NULL);
             char what[64]; snprintf(what, sizeof what, "pickup kind %d draws a model (more than the ring and beam)", k);
             Check(g_nTris > 24, what);
         }
         Pickups_Clear();
+    }
+
+    printf("Guns on the floor\n");
+    {
+        const PickupKind guns[2] = { PICKUP_PISTOL, PICKUP_RIFLE };
+        const float longest[2] = { 0.20f, 0.70f };                  // metres: less than this along the floor would not be that gun at its own size
+        for (int k = 0; k < 2; ++k) {
+            const Vector3 eye = { 3.0f, 1.6f, 0.0f };
+            g_nTris = 0;
+            g_nTris = 0;
+            Pickups_DrawGun(guns[k], 0.0f, 0.0f, 0.0f, 0.0f, (Vector3){ 30.0f, 1.6f, 0.0f }, 1.0f);
+            const int mark = g_nTris;                             // the ring and beam alone, which come first
+            Check(mark > 0 && mark < 100, "far away only the ring and beam");
+            g_nTris = 0;
+            Check(Pickups_DrawGun(guns[k], 0.0f, 0.0f, 0.0f, 0.0f, eye, 1.0f), "a pistol and a rifle are drawn as guns");
+            const int near = g_nTris;
+            float x0 = 99.0f, x1 = -99.0f, off = 0.0f;
+            for (int i = mark; i < g_nTris; ++i) {
+                const Vector3 v[3] = { g_tris[i].a, g_tris[i].b, g_tris[i].c };
+                for (int j = 0; j < 3; ++j) {
+                    if (v[j].x < x0) x0 = v[j].x;
+                    if (v[j].x > x1) x1 = v[j].x;
+                    const float r = hypotf(v[j].x, v[j].z); if (r > off) off = r;
+                }
+            }
+            Check(near > 500, "with the model's own triangles, not a few boxes");
+            Check(x1 - x0 > longest[k] && off < 0.75f, "at its own size, over the middle of the ring");
+        }
+        g_nTris = 0;
+        Check(!Pickups_DrawGun(PICKUP_SHOTGUN, 0.0f, 0.0f, 0.0f, 0.0f, (Vector3){ 3.0f, 1.6f, 0.0f }, 1.0f) && g_nTris == 0, "the shotgun has no model, so it is left to its own drawing");
     }
 
     printf("New guns: first person models\n");

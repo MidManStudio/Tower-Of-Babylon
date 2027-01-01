@@ -876,7 +876,7 @@ static void Frame(void)
             SubNote(SUB_WORLD, tWorld0, GetTime());
             const double tEnts0 = GetTime();
             DrawObstaclesSystem();
-            Pickups_Draw(g_sim.player.position, (float)GetTime());
+            Pickups_Draw(viewCam.position, (float)GetTime(), Lighting_AtPoint);
             DrawEnemiesSystem(g_sim.player.position); // Render the enemies, with attack and hit animations
             Swarm_Draw(&g_sim.swarm, viewCam.position, alpha);     // the worm swarm and, as a thin red frame, its health box
 

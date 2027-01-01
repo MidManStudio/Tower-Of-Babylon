@@ -18,7 +18,7 @@ A panel of cheats you can tap, so a tester can get to the thing under test witho
 | +25 EXTRA HEALTH | up to the cap; refused when full |
 | GET DOWNED | the health goes to 0 (the extra health goes first, so it is a big blow), to try the downed state, healing and the audience |
 | REVIVE ME | up again from downed or from the audience, with a revive's health |
-| GIVE PIPE / PISTOL / SHOTGUN / RIFLE | into the hand without a floor item (`NetGear_Grant`): a free slot, else it replaces the one in hand (two at most; nothing is dropped); a gun comes loaded; one already held is made fresh |
+| GIVE PIPE / PISTOL / SHOTGUN / RIFLE | into the hand without a floor item (`NetGear_Grant`): a free slot, else it replaces the one in hand (two at most; nothing is dropped); a gun comes loaded, with a box of its rounds in the bag to reload from (every tap adds a box); one already held is made fresh. With INFINITE AMMO on, the magazine stays full, so there is nothing to reload |
 | KILL ALL GHOULS | every creature on the floor dies (false when there are none) |
 | GO TO A GHOUL | the player is put 2.2 m from the nearest ghoul, on a side with clear floor and sight, wherever they were |
 | RESTOCK WEAPONS | the floor's weapons are put back as they were laid |

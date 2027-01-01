@@ -407,3 +407,22 @@ void VmModel_DrawGun(const VmGunPlace *g, Vector3 lightDir, float brightness, Ve
     }
     rlEnd();
 }
+
+void VmModel_DrawFloorGun(int mesh, Vector3 centre, float yaw, Vector3 lightDir, float brightness, Vector3 eye)
+{
+    if (mesh != VM_GUN_AK && mesh != VM_GUN_DEAGLE) return;
+    // The middle of the gun and the part that goes with it (the next mesh: magazine or slide), in gun space.
+    int lo[3] = { 32767, 32767, 32767 }, hi[3] = { -32768, -32768, -32768 };
+    for (int k = mesh; k <= mesh + 1; ++k)
+        for (int i = 0; i < VM_MESH[k].verts; ++i) {
+            const int at[3] = { VM_MESH[k].vert[i].x, VM_MESH[k].vert[i].y, VM_MESH[k].vert[i].z };
+            for (int a = 0; a < 3; ++a) { if (at[a] < lo[a]) lo[a] = at[a]; if (at[a] > hi[a]) hi[a] = at[a]; }
+        }
+    const float half = 0.5f * UNIT;
+    VmGunPlace g = { .mesh = mesh, .forward = V(cosf(yaw), 0.0f, sinf(yaw)), .up = V(0, 1, 0) };
+    g.right = VCross(g.forward, g.up);                    // as a camera's: the gun is not mirrored
+    g.origin = VSub(centre, VAdd(VAdd(VMul(g.right, (float)(lo[0] + hi[0]) * half), VMul(g.up, (float)(lo[1] + hi[1]) * half)), VMul(g.forward, (float)(lo[2] + hi[2]) * half)));
+    VmModel_DrawGun(&g, lightDir, brightness, eye);
+    g.mesh = mesh + 1;
+    VmModel_DrawGun(&g, lightDir, brightness, eye);
+}

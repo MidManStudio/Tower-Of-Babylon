@@ -114,6 +114,10 @@ bool Pickups_Take(int i, PickupKind *kind);
 const char *Pickup_Label(PickupKind kind);
 
 // Draws the pickups within 40 m of viewer: a bobbing, turning prop, a glowing ring and a thin beam.
-void Pickups_Draw(Vector3 viewer, float timeSecs);
+// lightAt: how lit a place is, 0 to 1 (Lighting_AtPoint); NULL: fully.
+void Pickups_Draw(Vector3 eye, float timeSecs, float (*lightAt)(Vector3));
+// A pistol or a rifle on the floor, for single play and for a session: the ring and beam, and over them the gun the hands hold, bobbing and
+// turning. placeLight as lightAt gives it. False, and nothing drawn, for any other kind.
+bool Pickups_DrawGun(PickupKind kind, float x, float z, float phase, float timeSecs, Vector3 eye, float placeLight);
 
 #endif

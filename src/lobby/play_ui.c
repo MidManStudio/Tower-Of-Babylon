@@ -90,14 +90,13 @@ static float g_vitFlash;                    // drawing only: the red flash after
 static float g_vitLast = -1.0f;             // and the hp + extra the server last said, to see a loss
 
 // A weapon lying on the floor (docs/items.md): a small bar that bobs and glows a little, in the colour of what it is. Lit like everything else.
-static void DrawItem(const NetClientItem *it, double nowMs)
+static void DrawItem(const NetClientItem *it, double nowMs, Vector3 eye)
 {
+    if (Pickups_DrawGun((PickupKind)it->kind, it->pos.x, it->pos.z, (float)it->id, (float)(nowMs / 1000.0), eye, Lighting_AtPoint((Vector3){ it->pos.x, 0.62f, it->pos.z }))) return;
     Color col; Vector3 size = { 0.55f, 0.10f, 0.12f };
     switch (it->kind) {
         case PICKUP_PIPE:    col = (Color){ 150, 150, 165, 255 }; size = (Vector3){ 0.70f, 0.07f, 0.07f }; break;
-        case PICKUP_PISTOL:  col = (Color){ 70, 75, 95, 255 };    size = (Vector3){ 0.30f, 0.12f, 0.08f }; break;
         case PICKUP_SHOTGUN: col = (Color){ 200, 115, 50, 255 };  size = (Vector3){ 0.75f, 0.10f, 0.10f }; break;
-        case PICKUP_RIFLE:   col = (Color){ 95, 140, 75, 255 };   size = (Vector3){ 0.80f, 0.09f, 0.09f }; break;
         case PICKUP_MEDKIT:     col = (Color){ 225, 60, 60, 255 };   size = (Vector3){ 0.32f, 0.20f, 0.24f }; break;
         case PICKUP_STIM:       col = (Color){ 90, 220, 230, 255 };  size = (Vector3){ 0.28f, 0.07f, 0.07f }; break;
         case PICKUP_FLASHLIGHT: col = (Color){ 235, 220, 140, 255 }; size = (Vector3){ 0.30f, 0.09f, 0.09f }; break;
@@ -317,7 +316,7 @@ void PlayUI_Draw3D(const NetSession *s, const Camera3D *cam, double nowMs, const
     {
         NetClientItem items[NET_ITEMS_SENT];                                                           // the weapons on the floor near the player (the server lists the nearest few)
         const int ni = NetClient_Items(c, items, NET_ITEMS_SENT);
-        for (int i = 0; i < ni; ++i) DrawItem(&items[i], nowMs);
+        for (int i = 0; i < ni; ++i) DrawItem(&items[i], nowMs, cam->position);
     }
     for (int id = 0; id < NET_MAX_PLAYERS; ++id) {
         if (id == c->id) continue;

@@ -1866,6 +1866,13 @@ int main(void)
         g_srv.c[0].arsenal.mag[WEAPON_RIFLE] = 1;
         NetClient_SendCheat(&g_cl[0], CHEAT_GIVE_RIFLE); Run(300.0);
         Check(g_srv.c[0].arsenal.mag[WEAPON_RIFLE] == Weapon_Def(WEAPON_RIFLE)->pickupAmmo, "giving a weapon already held loads it again");
+        // the rounds to reload with: a box in the bag for every GIVE of a gun, as single play gives
+        const ItemId rounds = Item_ForAmmo(Weapon_Def(WEAPON_RIFLE)->ammo);
+        const int box = Ammo_BoxAmount(Weapon_Def(WEAPON_RIFLE)->ammo);
+        Check(Inventory_Count(&g_srv.c[0].inv, rounds) == 2 * box && g_cl[0].gear.ammo == 2 * box, "GIVE RIFLE twice put two boxes of its rounds in the bag, and the screen has the reserve");
+        g_srv.c[0].arsenal.mag[WEAPON_RIFLE] = 0;
+        g_press[0] = NET_BTN_RELOAD; Run(4000.0);
+        Check(g_srv.c[0].arsenal.mag[WEAPON_RIFLE] == Weapon_Def(WEAPON_RIFLE)->magSize && Inventory_Count(&g_srv.c[0].inv, rounds) == 2 * box - Weapon_Def(WEAPON_RIFLE)->magSize, "and RELOAD fills the empty magazine from it");
         Finish();
 
         // the world
