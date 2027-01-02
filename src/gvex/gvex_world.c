@@ -35,7 +35,7 @@ typedef struct { float radius, height; } GvBody;
 typedef struct { float hp, maxHp; } GvHealth;
 typedef struct { uint16_t id; uint8_t kind, variant; } GvIdent;
 typedef struct { float sight, alert; } GvSenses;                  // alert: seconds of chasing left
-typedef struct { float speed, attackRange; } GvMove;
+typedef struct { float speed, attackRange, stagger; } GvMove;      // stagger: seconds left of standing still after a hit
 typedef struct { uint8_t v; } GvState;
 typedef struct { float x, y, z, dist; uint8_t has; int8_t idx; } GvTarget;   // who it is after this tick (idx: its index in the targets of GvexWorld_Step)
 typedef struct { float windup, cooldown; int8_t target; } GvAttack;       // a windup in progress (windup > 0) and who it is for; the wait after a blow
@@ -48,6 +48,7 @@ struct GvexWorld {
     ecs_entity_t byId[GVEX_MAX_CREATURES];
     GvexTarget targets[GVEX_MAX_TARGETS];
     int nTargets;
+    float eye[GVEX_MAX_TARGETS];            // how high above its feet each target is seen (GvexWorld_SetEyes)
     GvexHit hits[GVEX_MAX_CREATURES];       // the blows of the last step
     int nHits;
     float rage;                             // how many times faster they walk now (0 or 1: as they are)
@@ -83,7 +84,7 @@ static void GhoulSense(ecs_iter_t *it)
             if (!p->present || (p->downed && anyStanding)) continue;
             const float dx = p->x - pos[i].x, dz = p->z - pos[i].z, d = sqrtf(dx * dx + dz * dz);
             if (d < dNearest) { dNearest = d; nearest = t; }
-            const bool sees = d <= sn[i].sight && EnemyWalk_LineOfSight(g->map, (Vector3){ pos[i].x, pos[i].y, pos[i].z }, (Vector3){ p->x, p->y, p->z });
+            const bool sees = d <= sn[i].sight && EnemyWalk_LineOfSightEyes(g->map, (Vector3){ pos[i].x, pos[i].y + ENEMY_EYE_STAND, pos[i].z }, (Vector3){ p->x, p->y + g->eye[t], p->z });
             const bool hears = d <= p->noise;                                   // noise carries through walls
             if ((sees || hears) && d < dSensed) { dSensed = d; nearestSensed = t; }
         }
@@ -109,14 +110,15 @@ static void GhoulMove(ecs_iter_t *it)
     GvPos *pos = ecs_field(it, GvPos, 0);
     GvYaw *yaw = ecs_field(it, GvYaw, 1);
     const GvBody *body = ecs_field(it, GvBody, 2);
-    const GvMove *mv = ecs_field(it, GvMove, 3);
+    GvMove *mv = ecs_field(it, GvMove, 3);
     const GvState *st = ecs_field(it, GvState, 4);
     const GvTarget *tg = ecs_field(it, GvTarget, 5);
     for (int i = 0; i < it->count; ++i) {
         Vector3 at = { pos[i].x, pos[i].y, pos[i].z };
         EnemyWalk_FollowGround(g->map, &at, it->delta_time);
         pos[i].y = at.y;
-        if (!tg[i].has || st[i].v == GVEX_STATE_IDLE) continue;
+        if (mv[i].stagger > 0.0f) mv[i].stagger -= it->delta_time;
+        if (!tg[i].has || st[i].v == GVEX_STATE_IDLE || mv[i].stagger > 0.0f) continue;       // (staggered by a hit)
         float mx = tg[i].x - at.x, mz = tg[i].z - at.z;
         float ml = sqrtf(mx * mx + mz * mz);
         if (ml < 0.01f) continue;
@@ -212,7 +214,7 @@ static void SpawnGhoul(GvexWorld *g, int index, const EnemySpawn *sp, int tier)
     SET(g, e, cHealth, GvHealth, { hp, hp });
     SET(g, e, cIdent, GvIdent, { (uint16_t)index, (uint8_t)GVEX_KIND_GHOUL, (uint8_t)grade });
     SET(g, e, cSenses, GvSenses, { mc->sightRange, 0.0f });
-    SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), mc->attackRange });
+    SET(g, e, cMove, GvMove, { base * Gvex_GradeSpeedFactor(grade), mc->attackRange, 0.0f });
     SET(g, e, cState, GvState, { GVEX_STATE_IDLE });
     SET(g, e, cTarget, GvTarget, { 0.0f, 0.0f, 0.0f, 0.0f, 0, -1 });
     SET(g, e, cAttack, GvAttack, { -1.0f, 0.0f, -1 });
@@ -226,6 +228,7 @@ GvexWorld *GvexWorld_Create(const FloorMap *map, int tier)
     GvexWorld *g = (GvexWorld *)calloc(1, sizeof *g);
     if (!g) return NULL;
     g->map = map;
+    for (int t = 0; t < GVEX_MAX_TARGETS; ++t) g->eye[t] = ENEMY_EYE_STAND;
     g->w = ecs_init();
     if (!g->w || !SetUp(g)) { GvexWorld_Destroy(g); return NULL; }
     EnemySpawn plan[GVEX_MAX_CREATURES];
@@ -320,6 +323,19 @@ bool GvexWorld_Damage(GvexWorld *g, int id, float amount)
     if (hp->hp > 0.0f) return false;
     ecs_delete(g->w, g->byId[id]);
     return true;
+}
+
+void GvexWorld_Stagger(GvexWorld *g, int id, float secs)
+{
+    if (!g || id < 0 || id >= GVEX_MAX_CREATURES || !g->byId[id] || !ecs_is_alive(g->w, g->byId[id])) return;
+    GvMove *mv = (GvMove *)ecs_get_mut_id(g->w, g->byId[id], g->cMove);
+    if (mv) mv->stagger = secs;
+}
+
+void GvexWorld_SetEyes(GvexWorld *g, const float *eyes, int n)
+{
+    if (!g || !eyes) return;
+    for (int t = 0; t < GVEX_MAX_TARGETS && t < n; ++t) g->eye[t] = eyes[t] < 0.2f ? 0.2f : (eyes[t] > 1.2f ? 1.2f : eyes[t]);     // single play's limits
 }
 
 bool GvexWorld_Knock(GvexWorld *g, int id, float fromX, float fromZ, float metres)

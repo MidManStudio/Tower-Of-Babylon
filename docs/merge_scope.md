@@ -160,17 +160,18 @@ The differential test now also runs with the session's creature world (`gvex_che
 
 WP4 is done except the deletion of `enemy_manager` and the file-scope enemy state, which single play still uses: that goes with WP8.
 
-## What is left (after the ghouls' stairs)
+## What is left (after WP7)
 
 | Package | What is left | Size (opinion) |
 |---|---|---|
 | WP6 shots | **decided: instant for now** (the owner, 2026-12-30), and always the server's call; travelling bullets come back per weapon in the weapon rework. Left: single play takes the judged shot at the switch; its one leftover test crate (`obstacles.c`) goes | with WP8 |
-| WP7 events | creature and other sounds, markers, toasts posted by the server (the stair clock's are done) | 1 |
 | WP8 the switch | single play runs as a local session (the SOLO mode: no downed state); HUD merges; shots become the judged ones; `GameSim` and the old enemy code are deleted; their tests move. The cheat panel is merged already | 2 |
 
 Done: WP0, WP1's floor side, WP3, WP4, WP5, and WP2 (every rule takes several players). In effort about two thirds.
 
-**Creatures on stairs are done** (2027-01-01): both programs walk their ghouls with `enemies/enemy_walk.h`; the differential test has one follow a player two runs up a flight, with no difference. Two small ghoul rules single play still has alone, to move before the switch: the stagger after a blow, and the lower eye of a lying player.
+**WP7, events, is done** (2027-01-01): the server sends triggers, the phone makes the words and sounds (`net.md`, `net_note.h`; `audio.md`). The ghoul's stagger and the lying player's lower eye came with it.
+
+**Creatures on stairs are done** (2027-01-01): both programs walk their ghouls with `enemies/enemy_walk.h`; the differential test has one follow a player two runs up a flight, with no difference.
 
 **WP5 is done** (`floor_run.md`, "In a session"). The differential test climbs a floor in both programs, once by console and portal and once by generator and elevator: no difference.
 

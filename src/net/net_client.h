@@ -110,6 +110,9 @@ bool NetClient_Link(const NetClient *c, NetLinkInfo *out);
 // The creatures the server told us about, interpolated like the other players (shown NET_INTERP_TICKS behind the newest snapshot). A creature is shown once two
 // snapshots have it (or held where the newest one has it, when only one does); one that is gone from the newest snapshots goes at once. Returns how many were written.
 int  NetClient_MonsterViews(const NetClient *c, double nowMs, NetMonsterView *out, int max);
+// The nearest creature that is after somebody (chasing or attacking) within `maxDist` metres (plan distance) of `from`: what the growl and the
+// skittering are made from, as single play's Enemies_NearestAwake. Nothing is sent for it: the snapshot already says who is awake.
+bool NetClient_NearestAwake(const NetClient *c, double nowMs, Vector3 from, float maxDist, Vector3 *at, float *dist);
 
 // The floor's worm swarm, interpolated like the creatures (the box is shown NET_INTERP_TICKS behind). False when the newest snapshot has none.
 bool NetClient_SwarmSeen(const NetClient *c, double nowMs, NetSwarmSeen *out);

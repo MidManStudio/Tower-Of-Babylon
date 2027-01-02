@@ -38,7 +38,7 @@ Done in a session: walking with prediction (the shared `PlayerController`), the 
 
 The stairs are instance code (they take the `FloorMap`), so a client, a server and the single player share them, and `play_ui.c` draws the four flights with no
 code of its own. `FloorRun` (pure rules, no raylib) now holds the portals, the generator and the elevator, so a server can host the same rules; `floor_elevator.h`
-is header only and works on any `FloorMap`. Both programs now run `FloorGame`: single play one per `GameSim`, a session one in `NetServer` (`floor_run.md`, "In a session"). The two programs' ghouls walk by one rule (`enemies/enemy_walk.h`). Still two paths: single play staggers a ghoul for a moment when it is hit and looks at a lying player's lower eye; a session does neither.
+is header only and works on any `FloorMap`. Both programs now run `FloorGame`: single play one per `GameSim`, a session one in `NetServer` (`floor_run.md`, "In a session"). The two programs' ghouls walk by one rule (`enemies/enemy_walk.h`). A hit ghoul's stagger and a lying player's lower eye are in both (2027-01-01).
 
 ## Round R5 follow-up: broken railings
 

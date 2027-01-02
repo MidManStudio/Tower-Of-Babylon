@@ -73,6 +73,9 @@ Two more, each a few lines in `main.c`:
 
 Being hurt (`AudioEvents_Hurt` when health plus extra health falls, not when it regenerates), the heartbeat when low and the death sound (`AudioEvents_Health`), the air of the place (`AudioEvents_Ambience`), picking something up (the bag or the hands hold more than the frame before), using something (extra health jumps by a medkit's worth, or a stim shot starts), a new life (`AudioEvents_Reset`), and every other player through `remote_audio`. All of it is read from the snapshots the screen already has.
 
+### The rest, as triggers (2027-01-01)
+**The ghouls' growl and skittering** are single play's own `AudioEvents_Enemies`, fed by `NetClient_NearestAwake` from the creatures already in the snapshot: nothing new travels. **A punch or a pipe that lands** adds its thud when the server's hit count moves (`AudioEvents_MeleeLanded`). **A weapon breaking** arrives as a note (`net.md`, `net_note.h`). **The portal door** was already rung by the server. Swarm and Aracnid make no sound in either program.
+
 ### `tests/remote_audio_headless.c`
 
 No sound card: the first sight and a respawn are silent, a forgotten player is silent when they come back, an id that does not exist, the steps (5 in 10 m walking, 4 sprinting, none in the air or sliding or creeping or down or out), where a step is heard, the slide's edge, jump and landing (soft, hard, down), the swing's edge and the hand bit, and a shot (the hands, a weapon that does not exist, none). Under the sanitizers like the other pure tests.

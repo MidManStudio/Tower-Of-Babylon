@@ -167,7 +167,7 @@ size_t NetProto_Encode(const NetMsg *m, uint8_t *buf, size_t cap)
         const NetFloorEvent *e = &m->u.floor;
         size_t len = 0;
         while (len < NET_FLOOR_TEXT && e->text[len]) ++len;
-        if (e->kind > 1 || len >= NET_FLOOR_TEXT) return 0;
+        if (e->kind > 2 || len >= NET_FLOOR_TEXT) return 0;
         NetW_U8(&w, 21); NetW_U8(&w, e->kind); NetW_U8(&w, e->sound); NetW_I16(&w, e->arg); NetW_U8(&w, (uint8_t)len); NetW_Bytes(&w, e->text, len);
         break; }
     case NET_MSG_INPUT: {
@@ -278,7 +278,7 @@ bool NetProto_Decode(const uint8_t *buf, size_t len, NetMsg *out)
         out->kind = NET_MSG_FLOOR;
         e->kind = NetR_U8(&r); e->sound = NetR_U8(&r); e->arg = NetR_I16(&r);
         const uint8_t len = NetR_U8(&r);
-        if (e->kind > 1 || len >= NET_FLOOR_TEXT) return false;
+        if (e->kind > 2 || len >= NET_FLOOR_TEXT) return false;
         NetR_Bytes(&r, e->text, len);
         e->text[len] = 0;
         break; }

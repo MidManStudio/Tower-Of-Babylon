@@ -14,12 +14,14 @@
 #include "../dungeon/stair_collision.h"
 #include "net_floor.h"
 #include "../floor/floor_places.h"
+#include "../enemies/enemy_manager.h"      // ENEMY_HURT_SECS
 #include "../enemies/enemy_plan.h"
 #include "../inventory/bag_rules.h"
 #include "../inventory/torch_rules.h"
 #include "../gvex/gvex_world.h"
 #include "net_gear.h"
 #include "net_modes.h"
+#include "net_note.h"
 #include "net_shoot.h"
 #include "net_shot.h"
 #include "net_spiders.h"
@@ -431,12 +433,16 @@ static int StepCreatures(NetServer *s, NetMonster *out)
 {
     if (!s->gvex) return 0;
     GvexTarget targets[GVEX_MAX_TARGETS];
+    float eyes[GVEX_MAX_TARGETS];
     memset(targets, 0, sizeof targets);
+    for (int i = 0; i < GVEX_MAX_TARGETS; ++i) eyes[i] = ENEMY_EYE_STAND;
     for (int i = 0; i < NET_MAX_PLAYERS && i < GVEX_MAX_TARGETS; ++i) {
         const NetServerClient *cl = &s->c[i];
         if (!cl->used || !cl->welcomed || !cl->started || cl->vit.status == NETV_AUDIENCE || cl->up) continue;       // the audience is out of the game; one gone up is off the floor
         targets[i] = (GvexTarget){ true, cl->player.position.x, cl->player.position.y, cl->player.position.z, NetServer_Noise(cl), cl->vit.status == NETV_DOWNED };
+        eyes[i] = cl->player.camera.position.y - cl->player.position.y;        // lying or diving, the player is lower and a low wall hides them (single play's rule)
     }
+    GvexWorld_SetEyes(s->gvex, eyes, GVEX_MAX_TARGETS);
     GvexWorld_Step(s->gvex, targets, GVEX_MAX_TARGETS, NET_TICK_SECS);
     // The blows the creatures landed: the extra health takes them first, then the health; a player who is hit is shoved away from the creature (as in single play).
     GvexHit hits[GVEX_MAX_CREATURES];
@@ -488,10 +494,30 @@ static void StepSwarm(NetServer *s)
 // The player's hands for this tick: the fire button works the arsenal (the same timing as the single-player game: a windup, then the blow connects, then a
 // cooldown), and when a blow connects it is judged against the creatures as the puncher's screen showed them and does its damage and knockback.
 // Hands only for now; a player at the eye height of a standing one (height * 0.4, as the single-player camera starts).
+// What one player is told (defined with the floor's messages below): a note (net_note.h), or a sound, for their screen only (`only` -1: everyone).
+static void Note(NetServer *s, const NetServerClient *cl, NetNote note, int arg);
+static void Ring(NetServer *s, int only, SimSound sound, int arg);
+
+// What the torch rules said, as single play words it (the click and the battery's sound the screen makes itself from the owner state).
+static void NoteTorch(NetServer *s, NetServerClient *cl, TorchResult r, float added)
+{
+    if (r == TORCH_NO_FLASHLIGHT)        Note(s, cl, NOTE_NO_FLASHLIGHT, 0);
+    else if (r == TORCH_FULL)            Note(s, cl, NOTE_TORCH_FULL, 0);
+    else if (r == TORCH_FLAT_NO_BATTERY) Note(s, cl, NOTE_TORCH_FLAT, 0);
+    else if (r == TORCH_LOADED)        { Note(s, cl, NOTE_BATTERY_LOADED, (int)(added + 0.5f)); cl->torchLow = false; }
+}
+
+static void ToggleTorch(NetServer *s, NetServerClient *cl)
+{
+    float added = 0.0f;
+    const TorchResult r = TorchRules_Toggle(&cl->inv, &cl->torch, cl->vit.status == NETV_ALIVE, &added);
+    NoteTorch(s, cl, r, added);
+}
+
 // USE of something in the bag (NetCmd.useItem: the heal button, or USE in the inventory screen): the first slot that holds it, under single play's rules
 // (inventory/bag_rules.h): a second stim shot while one works is refused and kept. A medkit gives EXTRA health here (a session's health, docs/vitals.md) and is kept when
 // the extra health is full; the flashlight is switched and a battery loaded by the torch rules (inventory/torch_rules.h). A client that asks for what it does not carry gets nothing.
-static void UseFromBag(NetServerClient *cl, ItemId item)
+static void UseFromBag(NetServer *s, NetServerClient *cl, ItemId item)
 {
     const int slot = BagRules_FirstSlot(&cl->inv, item);
     if (slot < 0) return;
@@ -499,11 +525,13 @@ static void UseFromBag(NetServerClient *cl, ItemId item)
     switch (BagRules_Use(item)) {
         case BAGUSE_TIMED: used = PlayerTryStim(&cl->player, Item_EffectSecs(item), Item_StaminaRate(item), Item_HealAmount(item)); break;
         case BAGUSE_HEAL:  used = NetVitals_GiveExtra(&cl->vit, VitalsConfig_Get(), Item_HealAmount(item)); break;
-        case BAGUSE_TORCH:    TorchRules_Toggle(&cl->inv, &cl->torch, cl->vit.status == NETV_ALIVE, NULL); return;       // (nothing is used up)
-        case BAGUSE_BATTERY:  TorchRules_LoadBattery(&cl->inv, &cl->torch, NULL); return;                              // (the rule takes the battery out)
-        default: break;
+        case BAGUSE_TORCH:    ToggleTorch(s, cl); return;                                                             // (nothing is used up)
+        case BAGUSE_BATTERY:  { float added = 0.0f; const TorchResult r = TorchRules_LoadBattery(&cl->inv, &cl->torch, &added); NoteTorch(s, cl, r, added); return; }   // (the rule takes the battery out)
+        default: return;
     }
-    if (used) Inventory_RemoveAt(&cl->inv, slot, 1);
+    if (used) { Inventory_RemoveAt(&cl->inv, slot, 1); Note(s, cl, NOTE_USED, (int)item); }
+    else if (BagRules_Use(item) == BAGUSE_TIMED) Note(s, cl, NOTE_STILL_WORKING, (int)item);
+    else Note(s, cl, NOTE_EXTRA_FULL, 0);
 }
 
 // What a player asks for with a button press (docs/items.md): USE takes the nearest weapon on the floor within reach, SWAP changes the weapon in hand, DROP puts it down.
@@ -511,18 +539,24 @@ static void UseFromBag(NetServerClient *cl, ItemId item)
 static void RunGear(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
 {
     if (cmd->buttons & NET_BTN_USE) {
+        if (!FloorGame_PortalOpen(&s->clock) && Stair_PortalNear(&s->map, cl->player.position) >= 0) Note(s, cl, NOTE_PORTAL_LOCKED, 0);
         const int i = PickupPool_NearestWeapon(&s->items, cl->player.position, PICKUP_REACH);          // the nearest thing that is not a box of rounds
         const Pickup *pk = i >= 0 ? PickupPool_Get(&s->items, i) : NULL;
         if (pk && Pickup_Weapon(pk->kind) == WEAPON_HANDS) {                                            // not a weapon: into the bag, when it fits
             ItemId item; int count;
-            if (BagRules_Take(&cl->inv, &s->items, i, &item, &count) && item == ITEM_FLASHLIGHT) Flashlight_Give(&cl->torch, (float)count);   // (with the charge it held)
+            if (!BagRules_Take(&cl->inv, &s->items, i, &item, &count)) Note(s, cl, NOTE_INV_FULL, 0);
+            else if (item == ITEM_FLASHLIGHT) { Flashlight_Give(&cl->torch, (float)count); cl->torchLow = false; Note(s, cl, NOTE_GOT_FLASHLIGHT, 0); }   // (with the charge it held)
         } else NetGear_Pickup(&cl->arsenal, &s->items, &s->map, cl->player.position, cl->player.yaw);
     }
     if (cmd->dropSlot) {                                                                               // DROP in the inventory screen: that slot onto the floor
         const int slot = (int)cmd->dropSlot - 1;
         const bool light = slot < INV_SLOTS && cl->inv.slots[slot].item == ITEM_FLASHLIGHT;
-        if (BagRules_Drop(&cl->inv, slot, &s->items, &s->map, cl->player.position, sinf(cl->player.yaw), cosf(cl->player.yaw), (int)(cl->torch.charge + 0.5f)) == BAGDROP_DONE && light)
-            Flashlight_Init(&cl->torch);                                                               // (it lies there with the charge it had; the player has none now)
+        const ItemId item = slot < INV_SLOTS ? cl->inv.slots[slot].item : ITEM_NONE;
+        const BagDrop dropped = BagRules_Drop(&cl->inv, slot, &s->items, &s->map, cl->player.position, sinf(cl->player.yaw), cosf(cl->player.yaw), (int)(cl->torch.charge + 0.5f));
+        if (dropped == BAGDROP_DONE) Note(s, cl, NOTE_DROPPED, (int)item);
+        else if (dropped == BAGDROP_STAIRS) Note(s, cl, NOTE_CANNOT_DROP, 0);
+        else if (dropped == BAGDROP_NO_ROOM) Note(s, cl, NOTE_NO_ROOM, 0);
+        if (dropped == BAGDROP_DONE && light) Flashlight_Init(&cl->torch);                             // (it lies there with the charge it had; the player has none now)
     }
     if (cmd->buttons & NET_BTN_SWAP) Arsenal_Cycle(&cl->arsenal);
     if (cmd->equip) {                                                                                  // the weapon wheel: that weapon in hand, if it is held (the fists always are)
@@ -666,6 +700,7 @@ static int FireGun(NetServer *s, NetServerClient *cl, const NetCmd *cmd, const W
         if (!s->gvex) continue;
         ++landed;
         if (GvexWorld_Damage(s->gvex, hits[i].id, hits[i].damage)) { *killed += 1; continue; }              // (a creature at 0 health is gone)
+        GvexWorld_Stagger(s->gvex, hits[i].id, ENEMY_HURT_SECS);
         GvexWorld_Knock(s->gvex, hits[i].id, cl->player.position.x, cl->player.position.z, def->knockback);    // a small push away from the shooter, once per body per shot (weapons.mdix)
     }
     return landed;
@@ -715,6 +750,7 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
     int n = nc, killed = 0;
     for (int i = 0; i < nc; ++i) {
         if (GvexWorld_Damage(s->gvex, ids[i], ev.def->damage)) { ++killed; continue; }          // killed: gone
+        GvexWorld_Stagger(s->gvex, ids[i], ENEMY_HURT_SECS * 1.6f);                           // single play's stagger after a blow
         GvexWorld_Knock(s->gvex, ids[i], eye.x, eye.z, ev.def->knockback);
     }
     if (s->spiders)   // the Aracnids, where the attacker saw them
@@ -737,7 +773,7 @@ static void RunHands(NetServer *s, NetServerClient *cl, const NetCmd *cmd)
         }
     }
     if (n > 0) { ++cl->hitSeq; if (killed > 0) ++cl->killSeq; }                                  // the hit marker
-    if (n > 0) NetGear_Blows(&cl->arsenal, ev.def->id, 1);                             // a swing that lands wears a melee weapon, and it breaks (single play's rule)
+    if (n > 0 && NetGear_Blows(&cl->arsenal, ev.def->id, 1)) Note(s, cl, NOTE_BROKE, (int)Item_ForWeapon(ev.def->id));   // a swing that lands wears a melee weapon, and it breaks (single play's rule)
 #else
     (void)s; (void)ev;
 #endif
@@ -774,6 +810,7 @@ static void FreshPlayer(NetServer *s, NetServerClient *cl)
     NetVitals_Init(&cl->vit, VitalsConfig_Get());
     cl->hurtSeen = cl->vit.hp + cl->vit.extra;                                          // coming back at full health is not a fall of it
     Inventory_Init(&cl->inv); Flashlight_Init(&cl->torch);
+    cl->torchLow = false;
     cl->gunNoiseT = cl->gunNoiseM = 0.0f;
     cl->outT = 0.0f;
 }
@@ -805,11 +842,18 @@ static void Tell(NetServer *s, int only, const char *text)
     Broadcast(s, only, &e);
 }
 
-static void Ring(NetServer *s, SimSound sound, int arg)
+static void Ring(NetServer *s, int only, SimSound sound, int arg)
 {
     NetFloorEvent e; memset(&e, 0, sizeof e);
     e.kind = 1; e.sound = (uint8_t)sound; e.arg = (int16_t)arg;
-    Broadcast(s, -1, &e);
+    Broadcast(s, only, &e);
+}
+
+static void Note(NetServer *s, const NetServerClient *cl, NetNote note, int arg)
+{
+    NetFloorEvent e; memset(&e, 0, sizeof e);
+    e.kind = 2; e.sound = (uint8_t)note; e.arg = (int16_t)arg;
+    Broadcast(s, (int)(cl - s->c), &e);
 }
 
 // restart: everyone starts over, with nothing. jump: a tester's: the same gear, full health, up again.
@@ -854,7 +898,7 @@ static void StepClimb(NetServer *s)
         if (!InGame(cl)) continue;
         if (open && !cl->up && cl->vit.status == NETV_ALIVE && Stair_PortalNear(&s->map, cl->player.position) >= 0) {
             cl->up = true; cl->upByLift = false;
-            Ring(s, SIMSND_DOOR, 0);
+            Ring(s, -1, SIMSND_DOOR, 0);
             char text[NET_FLOOR_TEXT]; snprintf(text, sizeof text, "P%d WENT UP", i + 1);
             for (int j = 0; j < NET_MAX_PLAYERS; ++j) if (j != i && s->c[j].used && s->c[j].welcomed) Tell(s, j, text);
         }
@@ -904,7 +948,7 @@ static void StepClock(NetServer *s)
     SimEvent ev;
     while (SimEvents_Pop(&q, &ev)) {
         if (ev.kind == SIMEV_TOAST) Tell(s, -1, ev.text);
-        else if (ev.kind == SIMEV_SOUND) Ring(s, (SimSound)ev.sound, ev.arg);
+        else if (ev.kind == SIMEV_SOUND) Ring(s, -1, (SimSound)ev.sound, ev.arg);
     }
 #if TOWER_GVEX
     for (int i = 0; i < out.monsterCount; ++i)                                   // the ones the console and the generator call, already hunting
@@ -989,8 +1033,8 @@ void NetServer_Tick(NetServer *s, double nowMs)
         cmd = NetVitals_Allow(cmd, cl->vit.status);                                         // a downed player crawls and presses nothing; the audience does neither
         if (cl->up) { cmd.moveX = cmd.moveY = 0; cmd.buttons = 0; cmd.equip = cmd.useItem = cmd.dropSlot = 0; }    // gone up: only looking is left
         cl->buttons = cmd.buttons;
-        if (cmd.useItem) UseFromBag(cl, (ItemId)cmd.useItem);                               // before the step, as single play does it: a stim shot works from this tick on
-        if (cmd.buttons & NET_BTN_LIGHT) TorchRules_Toggle(&cl->inv, &cl->torch, cl->vit.status == NETV_ALIVE, NULL);   // the LIGHT button
+        if (cmd.useItem) UseFromBag(s, cl, (ItemId)cmd.useItem);                               // before the step, as single play does it: a stim shot works from this tick on
+        if (cmd.buttons & NET_BTN_LIGHT) ToggleTorch(s, cl);                                // the LIGHT button
         const float stimBefore = cl->player.stimLeft;
         if (!Arsenal_AimReady(&cl->arsenal)) cmd.buttons = (uint16_t)(cmd.buttons & ~NET_BTN_AIM);   // the sights are for a gun in hand that is ready (docs/aim_lean.md); the client takes the bit out the same way before it predicts
         NetSim_SetGun(&cl->player, cl->arsenal.current, cl->vit.status == NETV_ALIVE);              // and the lean is for a gun in hand too
@@ -1014,7 +1058,9 @@ void NetServer_Tick(NetServer *s, double nowMs)
         if (c->vit.status != NETV_ALIVE) { PlayerStopStim(&c->player); if (c->torch.on) Flashlight_Toggle(&c->torch); }    // a stim shot ends and the light goes out where its player goes down
         const Vector3 ahead = { sinf(c->player.yaw), 0.0f, cosf(c->player.yaw) };
         Flashlight_Update(&c->torch, NET_TICK_SECS, ahead);                                        // the charge drains while it is on, and the light goes out when it is flat
+        if (c->torch.died) Note(s, c, NOTE_TORCH_DIED, Inventory_Has(&c->inv, ITEM_BATTERY) ? 1 : 0);
         c->torch.died = false;
+        if (c->torch.on && Flashlight_IsLow(&c->torch) && !c->torchLow) { c->torchLow = true; Note(s, c, NOTE_TORCH_LOW, 0); }
     }
     PickupPool_Update(&s->items, NET_TICK_SECS);
 #if TOWER_GVEX

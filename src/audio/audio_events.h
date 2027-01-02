@@ -24,6 +24,7 @@ void AudioEvents_DryFire(void);
 void AudioEvents_Reload(int stage);                                             // 0 started, 1 a round went in, 2 magazine in, 3 tube-fed gun loaded (built from the existing click and pump recipes)
 void AudioEvents_Break(void);                                                   // a melee weapon wore out
 void AudioEvents_Melee(bool hitSomething);                                      // a swing connected with the air or with an enemy
+void AudioEvents_MeleeLanded(void);                                             // the thud alone: a session learns a swing landed after the swing itself was heard
 void AudioEvents_HitMarker(bool kill);                                          // the player's shot or blow landed on an enemy
 // Another player of a session (audio/remote_audio.h): the sound that module worked out, in the room where it happened (Audio_PlayAt: the side and the distance come from the
 // listener). A shot is the gun's own sound.

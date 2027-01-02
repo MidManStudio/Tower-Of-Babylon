@@ -49,6 +49,12 @@ float Gvex_GradeSpeedFactor(int grade);          // times the floor's chase spee
 GvexWorld *GvexWorld_Create(const FloorMap *map, int tier);
 void GvexWorld_Destroy(GvexWorld *w);
 
+// A creature just hit stands still for this long (single play's stagger: enemy_manager.c).
+void GvexWorld_Stagger(GvexWorld *w, int id, float secs);
+// How high above their feet each target is seen, in the order of the next Step's targets (a lying player is lower and a low wall hides them).
+// Targets never told about are seen at a standing eye.
+void GvexWorld_SetEyes(GvexWorld *w, const float *eyes, int n);
+
 // One fixed step: every creature senses the targets and moves. dt is NET_TICK_SECS.
 void GvexWorld_Step(GvexWorld *w, const GvexTarget *targets, int nTargets, float dt);
 

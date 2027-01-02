@@ -61,6 +61,7 @@ typedef struct {
     int8_t      margin;              // newest command's tick minus the tick about to be run: how early it came
     // What happened, for the tests and for tuning.
     unsigned    cmdsAccepted, cmdsLate, cmdsTooFar, cmdsDuplicate, ticksFed, ticksRepeated, ticksNeutral, badPackets;
+    bool        torchLow;            // the failing-flashlight note was sent for this charge
     bool        up, upByLift;        // gone up by a portal or the elevator: out of the floor, waiting for the others (docs/floor_run.md, "In a session")
 } NetServerClient;
 

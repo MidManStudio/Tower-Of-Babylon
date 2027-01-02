@@ -11,6 +11,7 @@
 #include "../dungeon/floor_elevator.h"
 #include "net_driver.h"
 #include "net_modes.h"
+#include "../gvex/gvex_world.h"
 #include "net_vitals.h"
 
 #define TICK_MS (1000.0 / (double)NET_TICK_RATE)
@@ -546,6 +547,23 @@ int NetClient_MonsterViews(const NetClient *c, double nowMs, NetMonsterView *out
         out[n++] = v;
     }
     return n;
+}
+
+bool NetClient_NearestAwake(const NetClient *c, double nowMs, Vector3 from, float maxDist, Vector3 *at, float *dist)
+{
+    NetMonsterView views[NET_MAX_MONSTERS];
+    const int n = NetClient_MonsterViews(c, nowMs, views, NET_MAX_MONSTERS);
+    float best = maxDist;
+    int pick = -1;
+    for (int i = 0; i < n; ++i) {
+        if (views[i].state == GVEX_STATE_IDLE) continue;
+        const float dx = views[i].pos.x - from.x, dz = views[i].pos.z - from.z, d = sqrtf(dx * dx + dz * dz);
+        if (d < best) { best = d; pick = i; }
+    }
+    if (pick < 0) return false;
+    if (at) *at = (Vector3){ views[pick].pos.x, views[pick].pos.y + 1.4f, views[pick].pos.z };     // about the middle of a ghoul
+    if (dist) *dist = best;
+    return true;
 }
 
 static Vector3 SwarmPos(const NetSwarmRec *r) { return (Vector3){ (float)r->px / 100.0f, (float)r->py / 100.0f, (float)r->pz / 100.0f }; }

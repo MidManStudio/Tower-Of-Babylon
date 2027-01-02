@@ -99,6 +99,7 @@ void AudioEvents_Reload(int stage)
 
 void AudioEvents_Break(void) { Audio_PlayEx(SND_PIPE_HIT, 1.0f, 0.60f, 0.0f); Audio_PlayIn(SND_PIPE_HIT, 0.09f, 0.7f); }
 void AudioEvents_Melee(bool hit) { Audio_Play(SND_PIPE_SWING, 1.0f); if (hit) Audio_PlayIn(SND_PIPE_HIT, 0.06f, 1.0f); }
+void AudioEvents_MeleeLanded(void) { Audio_Play(SND_PIPE_HIT, 1.0f); }
 void AudioEvents_HitMarker(bool kill) { Audio_Play(kill ? SND_KILL_CONFIRM : SND_HIT_CONFIRM, 1.0f); }
 void AudioEvents_Hurt(void)     { Audio_Play(SND_HURT, 1.0f); }
 void AudioEvents_Pickup(void)   { Audio_Play(SND_PICKUP, 1.0f); }

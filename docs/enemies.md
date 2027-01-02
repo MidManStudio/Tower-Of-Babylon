@@ -29,7 +29,7 @@ Spawn counts: cylinder enemies `6 + 2 * floor` up to 24, spiders `1 + floor / 4`
 
 ### `enemy_walk.h`
 **What it does:** one tick of how a ghoul walks, called by single play (`enemy_manager.c`) and by the session's world (`gvex/gvex_world.c`): `EnemyWalk_FollowGround` (the floor, a flight's step or a deck under it; falls at 9 m/s when that drops away), `EnemyWalk_Heading` (straight at the target, or the next corner of a corner flight, or the stacked zone's stair), `EnemyWalk_Advance` (one axis at a time; walls, stair blocks and railings stop it, it does not walk off a ledge), `EnemyWalk_Shove` (a knockback: the same walls and stairs, but a ledge does not stop it) and `EnemyWalk_SameLevel` (a blow needs the two bodies to overlap in height).
-**Decisions:** header-only, but apart from `enemy_plan.h` because it needs `staircase.c` and `stair_collision.c` in the build; the functions were moved out of `enemy_manager.c` unchanged. **Not shared yet:** the stagger after a blow (single play stands still for a moment, a session's ghoul does not), and the height a crouching or lying player is seen at (a session always looks at a standing eye).
+**Decisions:** header-only, but apart from `enemy_plan.h` because it needs `staircase.c` and `stair_collision.c` in the build; the functions were moved out of `enemy_manager.c` unchanged. **In a session too (2027-01-01):** a ghoul hit by a blow or a shot stands still for single play's moment (`GvexWorld_Stagger`), and a lying or diving player is seen at their lower eye (`GvexWorld_SetEyes`), so low cover hides them.
 
 ### `monsters.mdix`: one set of numbers for the ghoul and the Aracnid
 

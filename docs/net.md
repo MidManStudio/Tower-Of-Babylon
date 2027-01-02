@@ -201,6 +201,10 @@ Protocol 6: the owner state carries `hp`, `extra`, `status`, `bleed`, `heal` and
 
 **Finding a server without typing its address.** The server prints the addresses it can be reached at (`address: 192.168.1.23:7777`, best first) and, unless `--no-discovery`, announces itself on UDP 7778 (`--discovery-port` changes it, 0 picks a free one; if the port is taken it says discovery is off and carries on; `--name` is what players see). `tower_bot --find [--wait 5]` looks for a game for up to `--wait` seconds, prints what answered and **joins the first one that can be joined**; `--list` only lists (exit 0 if anything answered); `--probe IP` asks one address directly (another subnet, or where broadcasts are filtered); `--discovery-port` must match. Exit code 3: nothing found, or nothing joinable (full, or another version of the game). `--find` with a host and port is refused (exit 2).
 
+### `net_note.h`
+**What it does:** the numbers of the things ONE player is told (inventory full, used a medkit, the light is failing, a weapon broke, the portal is locked, ...) and `NetNote_Text`, which makes the words from a number and its argument.
+**Decisions:** the server sends a trigger, never the content (the owner, 2027-01-01): the message is kind 2 of `NET_MSG_FLOOR` (protocol 23), and the phone makes the words, plays the sound (`NOTE_BROKE`) or flashes (`NOTE_USED` with a medkit). What the phone already knows it does not ask for: `MAGAZINE FULL`, `NO SPARE AMMO` and the two `TOO TIRED` notes are raised by `main.c` itself and never travel. Still sent as text: the stair clock's own messages (kind 0).
+
 ### `net_loopback.h` and `net_loopback.c`
 A pretend link between two ends with time that only moves when the test says so. Per direction: latency, jitter (which reorders), loss, doubling. The reliable channel never loses and keeps order (a late message holds up the ones behind). A blackout loses datagrams and holds reliable messages until it ends. Datagrams over the limit are refused.
 

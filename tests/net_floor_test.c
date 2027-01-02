@@ -24,6 +24,8 @@
 #include "net/net_floor.h"
 #include "net/net_loopback.h"
 #include "net/net_modes.h"
+#include "inventory/bag_rules.h"
+#include "net/net_note.h"
 #include "net/net_server.h"
 #include "net/net_spiders.h"
 #include "net/net_swarm.h"
@@ -154,6 +156,14 @@ static void OpenPortals(void)
 static float Flat(Vector3 a, Vector3 b) { return hypotf(a.x - b.x, a.z - b.z); }
 static bool Told(int k, const char *part) { for (int i = 0; i < g_evN[k]; ++i) if (g_ev[k][i].kind == 0 && strstr(g_ev[k][i].text, part)) return true; return false; }
 static bool Rang(int k, SimSound s) { for (int i = 0; i < g_evN[k]; ++i) if (g_ev[k][i].kind == 1 && g_ev[k][i].sound == s) return true; return false; }
+// Notes (net_note.h): how often client k was told this one, and the argument of the last.
+static int Noted(int k, NetNote note, int *arg)
+{
+    int n = 0;
+    for (int i = 0; i < g_evN[k]; ++i) if (g_ev[k][i].kind == 2 && g_ev[k][i].sound == note) { ++n; if (arg) *arg = g_ev[k][i].arg; }
+    return n;
+}
+static void PressUse(ItemId useItem) { NetCmd c = Press(0); c.useItem = (uint8_t)useItem; TickWith(c, Press(0)); Ticks(2); }
 static void Gods(void) { g_s.c[0].cheat = g_s.c[1].cheat = NET_CHEAT_GOD; }
 static bool SameTiles(const FloorMap *a, const FloorMap *b)
 {
@@ -487,10 +497,114 @@ int main(void)
         m.kind = NET_MSG_FLOOR; m.u.floor.kind = 1; m.u.floor.sound = SIMSND_COUNT_TICK; m.u.floor.arg = -5; snprintf(m.u.floor.text, sizeof m.u.floor.text, "THE POWER IS ON");
         const size_t e = NetProto_Encode(&m, buf, sizeof buf);
         Check(e > 0 && NetProto_Decode(buf, e, &back) && back.kind == NET_MSG_FLOOR && back.u.floor.kind == 1 && back.u.floor.sound == SIMSND_COUNT_TICK && back.u.floor.arg == -5 && !strcmp(back.u.floor.text, "THE POWER IS ON"), "a message of the clock comes back as it went");
-        memcpy(bad, buf, e); bad[3] = 2;
+        memcpy(bad, buf, e); bad[3] = 3;
         Check(!NetProto_Decode(bad, e, &back) && !NetProto_Decode(buf, e - 1, &back), "an unknown kind or a cut message is refused");
         memset(m.u.floor.text, 'A', sizeof m.u.floor.text);
         Check(NetProto_Encode(&m, buf, sizeof buf) == 0, "and a text with no end is not sent");
+    }
+
+
+    printf("what one player is told (notes)\n");
+    {
+        char text[NET_FLOOR_TEXT];
+        int missing = 0;
+        for (int n = NOTE_NONE + 1; n < NOTE_COUNT; ++n) if (!NetNote_Text(n, ITEM_MEDKIT, text, sizeof text)) ++missing;
+        Check(missing == 0 && !NetNote_Text(NOTE_COUNT, 0, text, sizeof text) && !NetNote_Text(NOTE_USED, ITEM_COUNT, text, sizeof text), "every note has words; an unknown one, or an unknown item, has none");
+
+        World("ffa");
+        NetServerClient *cl = &g_s.c[0];
+        int arg = -1;
+        Place(0, PortalSpot());
+        TickWith(Press(NET_BTN_USE), Press(0)); Ticks(2);
+        Check(Noted(0, NOTE_PORTAL_LOCKED, NULL) == 1 && Noted(1, NOTE_PORTAL_LOCKED, NULL) == 0, "USE at a locked portal tells that player, and only that one");
+
+        Place(0, Landing());
+        Inventory_Add(&cl->inv, ITEM_MEDKIT, 8);
+        PressUse(ITEM_MEDKIT);
+        Check(Noted(0, NOTE_USED, &arg) == 1 && arg == ITEM_MEDKIT, "a medkit used: USED, with the item");
+        for (int i = 0; i < 7 && !Noted(0, NOTE_EXTRA_FULL, NULL); ++i) PressUse(ITEM_MEDKIT);
+        Check(Noted(0, NOTE_EXTRA_FULL, NULL) == 1 && Noted(1, NOTE_USED, NULL) == 0, "one too many: the extra health is full");
+
+        const int slot = BagRules_FirstSlot(&cl->inv, ITEM_MEDKIT);
+        NetCmd drop = Press(0); drop.dropSlot = (uint8_t)(slot + 1);
+        TickWith(drop, Press(0)); Ticks(2);
+        Check(slot >= 0 && Noted(0, NOTE_DROPPED, &arg) == 1 && arg == ITEM_MEDKIT, "DROP: what was put down");
+
+        Inventory_Add(&cl->inv, ITEM_FLASHLIGHT, 1);
+        Flashlight_Give(&cl->torch, 100.0f);
+        TickWith(Press(NET_BTN_LIGHT), Press(0)); Ticks(2);
+        Check(cl->torch.on && Noted(0, NOTE_TORCH_LOW, NULL) == 0, "the light goes on, with nothing to say about it");
+        while (cl->torch.on && !Flashlight_IsLow(&cl->torch)) cl->torch.charge -= 1.0f;
+        Ticks(5);
+        Check(Noted(0, NOTE_TORCH_LOW, NULL) == 1, "running low: told once, not every tick");
+        cl->torch.charge = 0.01f;
+        Ticks(3);
+        Check(!cl->torch.on && Noted(0, NOTE_TORCH_DIED, &arg) == 1 && arg == 0, "it dies, and there is no battery");
+        TickWith(Press(NET_BTN_LIGHT), Press(0)); Ticks(2);
+        Check(Noted(0, NOTE_TORCH_FLAT, NULL) == 1, "LIGHT on a flat one with no battery: why nothing happened");
+        Inventory_Add(&cl->inv, ITEM_BATTERY, 1);
+        PressUse(ITEM_BATTERY);
+        Check(cl->torch.on && Noted(0, NOTE_BATTERY_LOADED, &arg) == 1 && arg > 0, "a battery goes in: how many seconds");
+
+        // a pipe on its last blow, into the other player
+        const Vector3 at = Landing();
+        Place(0, at); Place(1, (Vector3){ at.x, at.y, at.z + 1.2f });
+        g_s.c[0].shieldT = g_s.c[1].shieldT = 0.0f;
+        Arsenal_Give(&cl->arsenal, WEAPON_PIPE);
+        Arsenal_Equip(&cl->arsenal, WEAPON_PIPE);
+        cl->arsenal.wear[WEAPON_PIPE] = Weapon_Def(WEAPON_PIPE)->durability - 1;
+        for (int i = 0; i < 90 && !Noted(0, NOTE_BROKE, NULL); ++i) TickWith(Press((i % 30) == 10 ? NET_BTN_FIRE : 0), Press(0));
+        Check(Noted(0, NOTE_BROKE, &arg) == 1 && arg == (int)Item_ForWeapon(WEAPON_PIPE) && !cl->arsenal.owned[WEAPON_PIPE] && Noted(1, NOTE_BROKE, NULL) == 0, "a weapon that breaks: its owner is told which");
+        Finish();
+    }
+    printf("the nearest creature that is awake (the growl)\n");
+    {
+        World("ffa");
+        Gods();
+        const Vector3 at = Landing();
+        Place(0, at);
+        Vector3 where = { 0 };
+        float dist = 0.0f;
+        Run(600.0);
+        Check(!NetClient_NearestAwake(&g_cl[0], g_now, at, 40.0f, &where, &dist), "no creature: no growl");
+        GvexWorld_SpawnAt(g_s.gvex, at.x, at.z + 5.0f, 1, 0x01000007u);
+        for (int i = 0; i < 12; ++i) TickWith(Press(0), Press(0));
+        const bool heard = NetClient_NearestAwake(&g_cl[0], g_now, at, 40.0f, &where, &dist);
+        Check(heard && dist < 6.0f && where.y > at.y + 1.0f, "a ghoul after somebody is found on the screen's own copy, with where it is");
+        Check(!NetClient_NearestAwake(&g_cl[0], g_now, at, 0.5f, &where, &dist), "and not past the distance asked for");
+        g_s.c[0].vit.status = g_s.c[1].vit.status = NETV_AUDIENCE;                 // nobody to be after: it stands idle
+        for (int i = 0; i < 12; ++i) TickWith(Press(0), Press(0));
+        NetMonsterView views[NET_MAX_MONSTERS];
+        Check(NetClient_MonsterViews(&g_cl[0], g_now, views, NET_MAX_MONSTERS) == 1 && !NetClient_NearestAwake(&g_cl[0], g_now, at, 40.0f, &where, &dist), "an idle one is on the screen and makes no growl");
+        Finish();
+    }
+    {   // single play's stagger, through the server: knocked out of reach by a pipe, the ghoul does not walk straight back in
+        World("ffa");
+        Gods();
+        const Vector3 at = Landing();
+        Place(0, at); Place(1, (Vector3){ at.x - 3.0f, at.y, at.z - 3.0f });
+        NetServerClient *cl = &g_s.c[0];
+        Arsenal_Give(&cl->arsenal, WEAPON_PIPE);
+        Arsenal_Equip(&cl->arsenal, WEAPON_PIPE);
+        g_s.c[1].vit.status = NETV_AUDIENCE;
+        GvexWorld_SpawnAt(g_s.gvex, at.x, at.z + 3.0f, 3, 0x01000007u);
+        Ticks(45);
+        GvexRecord was, rec;
+        GvexWorld_Records(g_s.gvex, &was, 1);
+        bool hit = false;
+        for (int i = 0; i < 60 && !hit; ++i) {
+            TickWith(Press(i == 0 ? NET_BTN_FIRE : 0), Press(0));
+            GvexWorld_Records(g_s.gvex, &rec, 1);
+            hit = rec.health < was.health;
+        }
+        const GvexRecord struck = rec;
+        Ticks(5);
+        GvexWorld_Records(g_s.gvex, &rec, 1);
+        Check(hit && hypotf(rec.x - struck.x, rec.z - struck.z) < 1e-4f && hypotf(struck.x - was.x, struck.z - was.z) > 0.2f, "a ghoul knocked back by a blow stands for a moment");
+        Ticks(30);
+        GvexWorld_Records(g_s.gvex, &rec, 1);
+        Check(hypotf(rec.x - struck.x, rec.z - struck.z) > 0.1f, "and then comes back in");
+        Finish();
     }
 
     printf("\n%s (%d failure%s of %d checks)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures, g_failures == 1 ? "" : "s", g_checks);

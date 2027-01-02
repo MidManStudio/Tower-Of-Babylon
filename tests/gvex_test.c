@@ -629,6 +629,58 @@ int main(void)
         GvexWorld_Destroy(w);
     }
 
+    printf("staggered by a hit, and a lying player behind low cover\n");
+    {
+        GvexWorld *w = GvexWorld_Create(&g_map, 1);
+        int c = 0;
+        while (c < CORNERS - 1 && !Floor_StairActive(&g_map, c)) ++c;
+        const float x = Bay_WorldX(g_map.w, c, 74.5f), z = Bay_WorldZ(g_map.h, c, 8.0f);
+        const int id = OnlyGhoulAt(w, x, z);
+        GvexTarget t = { true, x, 0.0f, z + (Bay_WorldZ(g_map.h, c, 13.0f) > z ? 5.0f : -5.0f), 80.0f, false };
+        GvexWorld_Step(w, &t, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        GvexWorld_Stagger(w, id, 0.24f);
+        const float x0 = rec[0].x, z0 = rec[0].z;
+        for (int i = 0; i < 6; ++i) GvexWorld_Step(w, &t, 1, DT);            // 0.2 s: still staggered
+        GvexWorld_Records(w, rec, 1);
+        const float held = hypotf(rec[0].x - x0, rec[0].z - z0);
+        for (int i = 0; i < 6; ++i) GvexWorld_Step(w, &t, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        Check(held < 1e-4f && hypotf(rec[0].x - x0, rec[0].z - z0) > 0.3f, "a ghoul just hit stands still for that long, then comes on");
+        GvexWorld_Destroy(w);
+
+        // find a ghoul and a silent player who sees it over a low wall when standing and not when lying
+        float gx = 0.0f, gz = 0.0f, px = 0.0f, pz = 0.0f;
+        bool found = false;
+        for (int iz = 2; iz < g_map.h - 2 && !found; ++iz)
+            for (int ix = 2; ix < g_map.w - 2 && !found; ++ix) {
+                const float ax = (float)ix * TILE_SIZE + TILE_SIZE * 0.5f, az = (float)iz * TILE_SIZE + TILE_SIZE * 0.5f;
+                if (EnemyWalk_Blocked(&g_map, ax, az, 0.8f)) continue;
+                for (int d = 2; d <= 5 && !found; ++d) {
+                    const float bx = ax + (float)d * TILE_SIZE;
+                    if (bx >= (float)(g_map.w - 2) * TILE_SIZE || EnemyWalk_Blocked(&g_map, bx, az, 0.4f)) continue;
+                    const Vector3 eye = { ax, ENEMY_EYE_STAND, az };
+                    if (bx - ax <= 10.0f && EnemyWalk_LineOfSightEyes(&g_map, eye, (Vector3){ bx, ENEMY_EYE_STAND, az }) &&
+                        !EnemyWalk_LineOfSightEyes(&g_map, eye, (Vector3){ bx, 0.2f, az })) { gx = ax; gz = az; px = bx; pz = az; found = true; }
+                }
+            }
+        Check(found, "(the floor has a low wall to hide behind)");
+        const float standing = ENEMY_EYE_STAND, lying = 0.2f;
+        const GvexTarget quiet = { true, px, 0.0f, pz, 0.0f, false };
+        w = GvexWorld_Create(&g_map, 1);
+        OnlyGhoulAt(w, gx, gz);
+        GvexWorld_Step(w, NULL, 0, DT);                                 // (a spawned one arrives hunting: with nobody there it calms down)
+        GvexWorld_SetEyes(w, &lying, 1);
+        GvexWorld_Step(w, &quiet, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        const int hidden = rec[0].state;
+        GvexWorld_SetEyes(w, &standing, 1);
+        GvexWorld_Step(w, &quiet, 1, DT);
+        GvexWorld_Records(w, rec, 1);
+        Check(hidden == GVEX_STATE_IDLE && rec[0].state != GVEX_STATE_IDLE, "lying behind it the player is not seen; standing up they are");
+        GvexWorld_Destroy(w);
+    }
+
     printf("stairs\n");
     {
         // A corner flight of g_map: the ghoul at the foot of its first run, the player on the landing two runs (8 m) up, then the same spot

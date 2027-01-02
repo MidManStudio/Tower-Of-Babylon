@@ -65,6 +65,7 @@
 #include "security/tower_gindema.h"
 #include "net/net_session.h"
 #include "net/net_play.h"
+#include "net/net_note.h"
 #include "enemies/monsters_config.h"
 #include "swarm/swarm.h"
 #include "swarm/swarm_config.h"
@@ -125,6 +126,15 @@ static void PlaySimSound(int sound, int arg)
         case SIMSND_RELOAD:        AudioEvents_Reload(arg); break;
         case SIMSND_BREAK:         AudioEvents_Break(); break;
     }
+}
+
+// A note the server sent to this player (or one the phone worked out itself): the words, and the sound or flash that goes with it (net/net_note.h).
+static void SessionNote(int note, int arg)
+{
+    char text[NET_FLOOR_TEXT];
+    if (NetNote_Text(note, arg, text, sizeof text)) PlayUI_Toast(text);
+    if (note == NOTE_BROKE) AudioEvents_Break();
+    if (note == NOTE_USED && arg == ITEM_MEDKIT) healFlash = 1.0f;      // single play's green flash
 }
 
 static void ApplySimEvents(void)
@@ -518,6 +528,14 @@ static void NetWalkFrame(void)
         if (hev.reloadStart) AudioEvents_Reload(0);
         if (hev.reloadRound) AudioEvents_Reload(1);
         if (hev.reloadDone && hev.def) AudioEvents_Reload(hev.def->reloadPerRound ? 3 : 2);
+        // what single play says when a press does nothing: the phone knows all of it, so nothing is asked of the server
+        const WeaponDef *held = Weapon_Def(g_hands.arsenal.current);
+        if (standing && in.reload && !hev.reloadStart && held->kind == WEAPON_KIND_GUN && held->magSize > 0 && !g_hands.arsenal.reloading) {
+            if (g_hands.arsenal.mag[g_hands.arsenal.current] >= held->magSize) SessionNote(NOTE_MAG_FULL, 0);
+            else if (g_hands.arsenal.ammo <= 0) SessionNote(NOTE_NO_AMMO, 0);
+        }
+        if (standing && in.slide && PlayerSprintingForward(me) && me->stamina < STAMINA_SLIDE_COST) SessionNote(NOTE_TIRED_SLIDE, 0);
+        if (standing && in.dive && PlayerDiveAvailable(me) && (me->exhausted || me->stamina < STAMINA_DIVE_COST)) SessionNote(NOTE_TIRED_DIVE, 0);
     }
     g_session.client.aimReady = standing && !g_netBagOpen && Arsenal_AimReady(&g_hands.arsenal);   // the sights need a gun in hand that is ready, and no screen over the game (single play's gate)
     {
@@ -548,10 +566,14 @@ static void NetWalkFrame(void)
     NetSession_Update(&g_session, nowMs);                 // runs the ticks that are due, asking NetPlay for each command
     if (leave) { EndNet(false); return; }
     if (g_session.state == NETS_FAILED || g_session.state == NETS_ENDED) { EndNet(true); return; }
-    {   // what the floor's stair clock said since the last frame: its messages and its sounds, as single play has them
+    {   // what the server said since the last frame: messages, sounds and this player's notes, as single play has them
         NetFloorEvent ev[16];
         const int n = NetClient_TakeFloorEvents(&g_session.client, ev, 16);
-        for (int i = 0; i < n; ++i) { if (ev[i].kind == 0) PlayUI_Toast(ev[i].text); else PlaySimSound(ev[i].sound, ev[i].arg); }
+        for (int i = 0; i < n; ++i) {
+            if (ev[i].kind == 0) PlayUI_Toast(ev[i].text);
+            else if (ev[i].kind == 1) PlaySimSound(ev[i].sound, ev[i].arg);
+            else SessionNote(ev[i].sound, ev[i].arg);
+        }
     }
 
     Camera3D cam;
@@ -582,6 +604,12 @@ static void NetWalkFrame(void)
         if (g_audWasUp && g_audVitLast >= 0.0f && total < g_audVitLast - 1.0f) AudioEvents_Hurt();     // lost some (regenerating is silent)
         AudioEvents_Health((float)hp / 255.0f, upNow);
         AudioEvents_Ambience(upNow);
+        {   // the ghouls' growl and skittering, single play's own, from what the screen already knows of them
+            Vector3 awakeAt = { 0 };
+            float awakeDist = 0.0f;
+            const bool awake = g_session.client.vit.status != NETV_AUDIENCE && NetClient_NearestAwake(&g_session.client, nowMs, me->position, 40.0f, &awakeAt, &awakeDist);
+            AudioEvents_Enemies(dt, awake, awakeAt, awakeDist);
+        }
         int bagTotal = 0;
         for (int k = 0; k < NET_BAG_SLOTS; ++k) bagTotal += g_session.client.bag.count[k];
         const int guns = (g_session.client.gear.w0 != 0) + (g_session.client.gear.w1 != 0);
@@ -614,7 +642,10 @@ static void NetWalkFrame(void)
         }
         uint8_t hc, kc; bool killed;
         NetClient_HitCounts(&g_session.client, &hc, &kc);
-        if (PlayFx_NoteHits(hc, kc, &killed)) AudioEvents_HitMarker(killed);                      // the server says an attack of theirs hurt a creature
+        if (PlayFx_NoteHits(hc, kc, &killed)) {                                                    // the server says an attack of theirs hurt a creature
+            AudioEvents_HitMarker(killed);
+            if (Weapon_Def(g_hands.arsenal.current)->kind != WEAPON_KIND_GUN) AudioEvents_MeleeLanded();
+        }
         NetMonsterView views[NET_MAX_MONSTERS];
         PlayFx_SetBodies(views, NetClient_MonsterViews(&g_session.client, nowMs, views, NET_MAX_MONSTERS), g_session.client.map.seed, cam.position);
         PlayFx_Step(dt, &g_session.client.map);
@@ -651,6 +682,7 @@ static void NetWalkFrame(void)
                 InvUI_Draw(&bag, &lo);
             } else if (standing) { const UiRect ib = SessionUI_Inv(); InvUI_DrawOpenButtonAt(&bag, (Rectangle){ ib.x, ib.y, ib.w, ib.h }, false); }
         }
+        if (healFlash > 0.0f) { DrawRectangle(0, 0, screenWidth, screenHeight, Fade((Color){ 60, 220, 100, 255 }, 0.22f * healFlash)); healFlash -= dt * 2.0f; }
         {   // the hit marker: white for a hit, red for a kill
             float hitM, killM;
             PlayFx_Marker(dt, &hitM, &killM);
